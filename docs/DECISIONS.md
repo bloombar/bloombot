@@ -14918,4 +14918,5 @@ A sync (or scaffold) of such a course tried to add a 51st, and failed with a bar
   existing `temp` is still matched and its access repaired (SRV-9).
 - A channel the course does list, in a category already full, fails before the request is sent, permanently, and
   names the channel and category. Both names come from the course, not from Discord.
-- A 400 now says what it usually means. Discord's response body still never reaches a message.
+- A refused write names what it was creating or repairing, and Discord's numeric error code. A 400 also says what
+  it usually means. Nothing else of Discord's response reaches a message.

@@ -52,6 +52,7 @@ export function CourseDetailView({
   notFound,
   failed,
   decidingCourseId,
+  denying,
   deletingId,
   navigate,
   onApprove,
@@ -66,6 +67,8 @@ export function CourseDetailView({
   notFound: boolean
   failed: boolean
   decidingCourseId: string | undefined
+  /** ADMIN-16 — whether the decision in flight is a denial, so Approve does not claim it. */
+  denying: boolean
   /** WEB-72/DATA-7 — the course id currently mid-delete, the same `deletingId` shape `admin/OrganizationDetail.tsx` already uses for ADMIN-5. */
   deletingId: string | undefined
   navigate: (route: Route, options?: { replace?: boolean }) => void
@@ -128,7 +131,7 @@ export function CourseDetailView({
                     ? ` by ${course.aiApprovedByEmail}`
                     : ''
                 }`
-              : course.aiApprovalDeniedAt !== null
+              : course.aiApprovalDeniedAt != null
                 ? `Denied ${new Date(course.aiApprovalDeniedAt).toLocaleString()}${
                     course.aiApprovalDeniedByEmail
                       ? ` by ${course.aiApprovalDeniedByEmail}`
@@ -144,16 +147,16 @@ export function CourseDetailView({
               onClick={() => onApprove(course)}
               disabled={deciding}
             >
-              {deciding ? 'Approving…' : 'Approve'}
+              {deciding && !denying ? 'Approving…' : 'Approve'}
             </Button>
             {/* ADMIN-16 — nothing left to deny once denied. */}
-            {course.aiApprovalDeniedAt === null && (
+            {course.aiApprovalDeniedAt == null && (
               <Button
                 variant="destructive"
                 onClick={() => onDeny(course)}
                 disabled={deciding}
               >
-                Deny
+                {deciding && denying ? 'Denying…' : 'Deny'}
               </Button>
             )}
           </div>

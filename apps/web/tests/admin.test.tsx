@@ -2210,6 +2210,52 @@ describe('Admin — ADMIN-16’s denying a course', () => {
     ).toHaveAttribute('aria-current', 'page')
   })
 
+  it('does not take a course from an API that predates denial as denied', async () => {
+    const older: Record<string, unknown> = { ...PENDING }
+    delete older['aiApprovalDeniedAt']
+    delete older['aiApprovalDeniedByEmail']
+    fetchAdminCourses.mockResolvedValue({ courses: [older] })
+    renderAdmin({ route: { kind: 'admin-courses' } })
+
+    expect(
+      await screen.findByTestId('admin-courses-pending')
+    ).toHaveTextContent('Web Design')
+    expect(
+      screen.getByRole('link', { name: 'View archived courses (0)' })
+    ).toBeInTheDocument()
+    expect(screen.queryByText(/denied/)).not.toBeInTheDocument()
+  })
+
+  it('says Denying, not Approving, while a denial is being sent', async () => {
+    fetchAdminCourses.mockResolvedValue({ courses: [PENDING] })
+    denyAdminCourse.mockReturnValue(new Promise(() => {}))
+    renderAdmin({ route: { kind: 'admin-courses' } })
+
+    const dialog = await openDenyDialog()
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Deny' }))
+
+    expect(
+      await screen.findByRole('button', { name: 'Denying…' })
+    ).toBeDisabled()
+    expect(screen.getByRole('button', { name: 'Approve' })).toBeDisabled()
+  })
+
+  it('says so and refreshes when somebody else approved the course first', async () => {
+    fetchAdminCourses.mockResolvedValue({ courses: [PENDING] })
+    denyAdminCourse.mockRejectedValue(
+      new ApiError(409, { error: 'course_already_approved' })
+    )
+    renderAdmin({ route: { kind: 'admin-courses' } })
+
+    const dialog = await openDenyDialog()
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Deny' }))
+
+    expect(await screen.findByRole('alert')).toHaveTextContent(
+      'approved before it could be denied'
+    )
+    await waitFor(() => expect(fetchAdminCourses).toHaveBeenCalledTimes(2))
+  })
+
   it('searches the archived list and approves from it', async () => {
     fetchAdminCourses.mockResolvedValue({ courses: [PENDING, DENIED] })
     approveAdminCourse.mockResolvedValue({ approved: true })

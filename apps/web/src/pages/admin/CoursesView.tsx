@@ -28,6 +28,7 @@ export function CoursesView({
   courses,
   failed,
   decidingCourseId,
+  denying,
   navigate,
   onApprove,
   onUnapprove,
@@ -38,6 +39,8 @@ export function CoursesView({
   /** See `OrganizationsList`'s own `failed` — same reason, same treatment. */
   failed: boolean
   decidingCourseId: string | undefined
+  /** ADMIN-16 — whether the decision in flight is a denial, so Approve does not claim it. */
+  denying: boolean
   navigate: (route: Route, options?: { replace?: boolean }) => void
   // ADMIN-13 — the whole course, not only its id: `Admin.tsx`'s own
   // `handleApprove` names the course in its own confirmation, the same
@@ -50,7 +53,9 @@ export function CoursesView({
   // ADMIN-12 — title, project, organization or owner email, joined into
   // one string this hook's own single substring test matches against.
   // ADMIN-16 — a denied course is on the archived screen, not this one.
-  const listed = courses?.filter((course) => course.aiApprovalDeniedAt === null)
+  // `== null`: during a deploy the previous API sends no such field at all,
+  // which must not read as denied.
+  const listed = courses?.filter((course) => course.aiApprovalDeniedAt == null)
   const search = useListSearch(listed, courseSearchText)
 
   if (courses === undefined) {
@@ -122,7 +127,7 @@ export function CoursesView({
                   onClick={() => onApprove(course)}
                   disabled={decidingCourseId === course.courseId}
                 >
-                  {decidingCourseId === course.courseId
+                  {decidingCourseId === course.courseId && !denying
                     ? 'Approving…'
                     : 'Approve'}
                 </Button>
@@ -131,7 +136,9 @@ export function CoursesView({
                   onClick={() => onDeny(course)}
                   disabled={decidingCourseId === course.courseId}
                 >
-                  Deny
+                  {decidingCourseId === course.courseId && denying
+                    ? 'Denying…'
+                    : 'Deny'}
                 </Button>
               </div>
             </li>
@@ -264,7 +271,7 @@ export function CourseRowDetail({
           ` · approved ${new Date(course.aiApprovedAt).toLocaleString()}${
             course.aiApprovedByEmail ? ` by ${course.aiApprovedByEmail}` : ''
           }`}
-        {course.aiApprovalDeniedAt !== null &&
+        {course.aiApprovalDeniedAt != null &&
           ` · denied ${new Date(course.aiApprovalDeniedAt).toLocaleString()}${
             course.aiApprovalDeniedByEmail
               ? ` by ${course.aiApprovalDeniedByEmail}`

@@ -160,7 +160,7 @@ export function ProjectDetail({
                     <td className="py-1 pr-4 text-neutral-700">
                       {course.aiApprovedAt !== null
                         ? 'Approved'
-                        : course.aiApprovalDeniedAt !== null
+                        : course.aiApprovalDeniedAt != null
                           ? 'Denied'
                           : 'Pending approval'}
                     </td>

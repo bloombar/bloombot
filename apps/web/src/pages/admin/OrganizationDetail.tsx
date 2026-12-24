@@ -270,7 +270,7 @@ export function OrganizationDetail({
                           ·{' '}
                           {course.aiApprovedAt !== null
                             ? 'Approved'
-                            : course.aiApprovalDeniedAt !== null
+                            : course.aiApprovalDeniedAt != null
                               ? 'Denied'
                               : 'Pending approval'}{' '}
                           · {course.enrolmentCount} enrolled ·{' '}

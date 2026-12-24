@@ -27,8 +27,10 @@ export function ArchivedCoursesView({
   onApprove: (course: { courseId: string; courseTitle: string }) => void
   onBack: () => void
 }) {
+  // `!= null`: an API still on the previous release sends no such field, which
+  // is not a denial.
   const archived = courses?.filter(
-    (course) => course.aiApprovalDeniedAt !== null
+    (course) => course.aiApprovalDeniedAt != null
   )
   const search = useListSearch(archived, courseSearchText)
 

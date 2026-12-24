@@ -170,6 +170,8 @@ export function Admin({ route, navigate, onBack }: AdminScreenProps) {
   // WEB-53 — the one course currently mid-approve/unapprove, the same
   // "disable this row's own button while its own request is in flight"
   // shape `deletingId` above already gives Delete.
+  // ADMIN-16 — whether that decision is a denial.
+  const [denying, setDenying] = useState(false)
   const [decidingCourseId, setDecidingCourseId] = useState<string | undefined>(
     undefined
   )
@@ -607,6 +609,7 @@ export function Admin({ route, navigate, onBack }: AdminScreenProps) {
     if (!confirmed) return
 
     setDecidingCourseId(course.courseId)
+    setDenying(true)
     try {
       await denyAdminCourse(course.courseId)
       refreshCurrentCourseScreen()
@@ -618,6 +621,7 @@ export function Admin({ route, navigate, onBack }: AdminScreenProps) {
       } else throw caught
     } finally {
       setDecidingCourseId(undefined)
+      setDenying(false)
     }
   }
 
@@ -704,6 +708,7 @@ export function Admin({ route, navigate, onBack }: AdminScreenProps) {
           courses={courses}
           failed={error !== undefined}
           decidingCourseId={decidingCourseId}
+          denying={denying}
           navigate={navigate}
           onApprove={handleApprove}
           onUnapprove={handleUnapprove}
@@ -726,6 +731,7 @@ export function Admin({ route, navigate, onBack }: AdminScreenProps) {
           notFound={courseNotFound}
           failed={error !== undefined}
           decidingCourseId={decidingCourseId}
+          denying={denying}
           deletingId={deletingId}
           navigate={navigate}
           onApprove={handleApprove}

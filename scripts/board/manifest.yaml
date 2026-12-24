@@ -5234,7 +5234,7 @@
   section: §45 The Administrator Console as a Map of the Platform
   family: ADMIN
   phase: 52
-  status: In review
+  status: Done
   review: false
 - id: SRV-14
   title: A course's categories and channels can be synced with Discord, adding only
@@ -5251,7 +5251,7 @@
   section: §21 Server Scaffolding on the Platform
   family: SRV
   phase: 53
-  status: Backlog
+  status: In review
   review: false
 - id: WEB-84
   title: The course editor can sync its categories and channels with Discord
@@ -5268,5 +5268,5 @@
   section: §51 Courses Without Discord
   family: WEB
   phase: 53
-  status: Backlog
+  status: In review
   review: false

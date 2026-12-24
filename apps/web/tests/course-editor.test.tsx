@@ -2798,10 +2798,12 @@ describe('CourseEditor unsaved-changes guard (WEB-16)', () => {
     // `CourseInstructions`'s own dirty effect (reading the `text`/`baseline`
     // that just settled) runs, then calls `onDirtyChange`, which is a
     // *second* component's state update (`pages/CourseEditor.tsx`'s own
-    // `setInstructionsDirty`) — a tick lets that propagate before Cancel is
-    // clicked, the same wait `tests/navigation-guard.test.tsx` already uses
-    // for the same "a guard's own effect needs a tick" reason.
-    await new Promise((resolve) => setTimeout(resolve, 0))
+    // `setInstructionsDirty`). `Save course` is disabled exactly when the
+    // page has nothing unsaved, so waiting for that waits for the update
+    // itself; a fixed single tick was too short on a slow CI machine.
+    await waitFor(() =>
+      expect(screen.getByRole('button', { name: 'Save course' })).toBeDisabled()
+    )
 
     fireEvent.click(screen.getByRole('button', { name: /Fall 2026/ }))
     await waitFor(() => expect(onCancel).toHaveBeenCalledTimes(1))
@@ -3081,7 +3083,8 @@ describe('CourseEditor category-name uniqueness feedback (WEB-51)', () => {
     expect(categoryInput.getAttribute('aria-describedby')).toContain(
       conflictError!.id
     )
-    expect(document.activeElement).toBe(categoryInput)
+    // Focus moves in an effect after the render that shows the message.
+    await waitFor(() => expect(document.activeElement).toBe(categoryInput))
 
     fireEvent.change(categoryInput, {
       target: { value: 'Web Design - GLOBAL 2' },

@@ -20,9 +20,9 @@
  * exactly what the first call created. That is what lets SRV-7's
  * idempotence test assert against this fake's own recorded requests (zero
  * creates on a second run), not only against the handler's own report.
- * This fake implements no route that edits or deletes a channel or
- * category *as a whole* — SRV-8's "never delete" has nothing to call even
- * if a test wanted to prove otherwise by accident. Its one exception, `PUT
+ * This fake implements no route that edits a channel or category *as a
+ * whole*; `DELETE /channels/{id}` (SRV-13) is the one that removes one, so a
+ * scaffold or roster test can assert it was never called. The other write, `PUT
  * /channels/{id}/permissions/{overwriteId}` (rework finding 5 of the
  * ROST-9..12 rework), is as narrow at this layer as
  * `DiscordRestClient#grantChannelMemberAccess` is at `client.ts`'s own —
@@ -89,6 +89,11 @@ export class FakeDiscordGuildServer {
   private permissionPutFailureQueue: { status: number; body: unknown }[] = []
   private roleCreateFailureQueue: { status: number; body: unknown }[] = []
 
+  private channelDeleteFailureQueue: ({
+    status: number
+    body: unknown
+  } | null)[] = []
+
   private constructor(server: Server) {
     this.server = server
   }
@@ -148,6 +153,14 @@ export class FakeDiscordGuildServer {
   /** Queue one failure response for the next `POST /guilds/{id}/roles` — SRV-10 requirement 6: a bot missing Manage Roles gets a 403 that must be reported and must not abort the rest of the run. */
   failNextRoleCreate(status: number, body: unknown): void {
     this.roleCreateFailureQueue.push({ status, body })
+  }
+
+  /** SRV-13 — queue one failure for a `DELETE /channels/{id}`, after letting `afterSuccesses` deletions through first, to test a partial failure. */
+  failChannelDelete(status: number, body: unknown, afterSuccesses = 0): void {
+    for (let i = 0; i < afterSuccesses; i++) {
+      this.channelDeleteFailureQueue.push(null)
+    }
+    this.channelDeleteFailureQueue.push({ status, body })
   }
 
   /** `guildId`'s channels/categories as they stand right now — including anything a create call has appended since `setGuildChannels`, and with a `GUILD_TEXT` channel's name already slugged — the same escape hatch `packages/discord-rest`'s own `FakeDiscordServer#guildChannelsFor` provides, for a test that wants to assert on the guild's actual state rather than only on `requests`/`writeRequests()`. */
@@ -333,6 +346,36 @@ export class FakeDiscordGuildServer {
       res.writeHead(204)
       res.end()
       return
+    }
+
+    // SRV-13 — "Delete/Close Channel", for a category too. Deleting a
+    // category leaves its children behind with no parent, as Discord does.
+    const channelMatch = /^\/channels\/([^/]+)$/.exec(pathname ?? '')
+    if (req.method === 'DELETE' && channelMatch) {
+      const queuedFailure = this.channelDeleteFailureQueue.shift()
+      if (queuedFailure) {
+        this.respondJson(res, queuedFailure.status, queuedFailure.body)
+        return
+      }
+      const channelId = channelMatch[1] ?? ''
+      for (const [guildId, channels] of this.guildChannels) {
+        const found = channels.find(
+          (channel) => (channel as { id?: string }).id === channelId
+        )
+        if (!found) continue
+        this.guildChannels.set(
+          guildId,
+          channels
+            .filter((channel) => channel !== found)
+            .map((channel) =>
+              (channel as { parent_id?: string }).parent_id === channelId
+                ? { ...(channel as object), parent_id: null }
+                : channel
+            )
+        )
+        this.respondJson(res, 200, found)
+        return
+      }
     }
 
     res.writeHead(404)

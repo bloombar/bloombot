@@ -587,3 +587,11 @@ shows invitations not yet accepted on the course's People list.
 
 **In scope:** ROST-21, WEB-82
 
+## Phase 51 — Deleting categories and channels from Discord
+
+Removing a category or channel in the course editor only ever changed Bloombot's own record, leaving the
+instructor to delete it in Discord by hand. This phase offers to delete it from the Discord server too, behind
+a second confirmation.
+
+**In scope:** SRV-13, WEB-83
+

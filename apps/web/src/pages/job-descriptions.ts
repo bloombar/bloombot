@@ -5,7 +5,7 @@
  * readable title and a plain-language sentence of what the work actually
  * did, for `pages/Jobs.tsx` to render instead of the raw `kind`.
  *
- * The eight entries below are the eight job kinds `apps/worker/src/index.ts`
+ * The entries below are the job kinds `apps/worker/src/index.ts`
  * registers a handler for (that file's own `handlers.register` calls, one
  * per kind) — this app cannot import that app's source (`apps/web` depends
  * on `@bloombot/actions`, never on `apps/worker`, the same app/package
@@ -44,6 +44,12 @@ export function describeJob(kind: string): JobDescription {
         title: 'Set up Discord channels',
         detail:
           "Created the course's Discord categories and channels, leaving anything that already existed untouched.",
+      }
+    case 'discordServers.delete':
+      return {
+        title: 'Delete from Discord',
+        detail:
+          'Deleted a category or channel, and the messages in it, from the course’s Discord server, if one with that name was found there.',
       }
     case 'roster.import':
       return {

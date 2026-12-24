@@ -65,6 +65,14 @@ afterEach(() => {
   vi.resetAllMocks()
 })
 
+// Send does nothing until the course's history has loaded, which on a slow
+// machine can be after the thread is on screen — so wait until it is usable.
+const clickSend = async () => {
+  const send = screen.getByRole('button', { name: 'Send' })
+  await waitFor(() => expect(send).toBeEnabled())
+  fireEvent.click(send)
+}
+
 describe('Chat (WEB-10)', () => {
   it('an unconnected account sees an invitation, not an error banner', async () => {
     listChatCourses.mockRejectedValue(
@@ -337,7 +345,7 @@ describe('Chat — thread scroll behaviour (WEB-24)', () => {
     fireEvent.change(screen.getByLabelText('Ask a question'), {
       target: { value: 'When is the midterm?' },
     })
-    fireEvent.click(screen.getByRole('button', { name: 'Send' }))
+    await clickSend()
 
     // Fails without the fix: the previous `scrollIntoView({ block: 'end' })`
     // call targeted an end-of-thread marker `<div>`, not the thread
@@ -375,7 +383,7 @@ describe('Chat — thread scroll behaviour (WEB-24)', () => {
     fireEvent.change(screen.getByLabelText('Ask a question'), {
       target: { value: 'Hi' },
     })
-    fireEvent.click(screen.getByRole('button', { name: 'Send' }))
+    await clickSend()
     await waitFor(() => expect(thread.scrollTop).toBe(100))
     // `resolvePost` is assigned by `postChatMessage`'s own mock when the
     // component calls it. The thread scrolls as soon as the student's own
@@ -436,7 +444,7 @@ describe('Chat — thread scroll behaviour (WEB-24)', () => {
     fireEvent.change(screen.getByLabelText('Ask a question'), {
       target: { value: 'Hi' },
     })
-    fireEvent.click(screen.getByRole('button', { name: 'Send' }))
+    await clickSend()
     await waitFor(() => expect(thread.scrollTop).toBe(100))
     // `resolvePost` is assigned by `postChatMessage`'s own mock when the
     // component calls it. The thread scrolls as soon as the student's own
@@ -509,7 +517,7 @@ describe('Chat — declined-not-approved notice (COST-8/SURF-10)', () => {
     fireEvent.change(screen.getByLabelText('Ask a question'), {
       target: { value: 'Anybody there?' },
     })
-    fireEvent.click(screen.getByRole('button', { name: 'Send' }))
+    await clickSend()
 
     expect(await screen.findByRole('status')).toHaveTextContent(
       "This course hasn't been approved to answer questions yet. The course owner should contact Bloombot support at support@bloombot.example.edu to request approval."

@@ -20,17 +20,14 @@
  * `get_user_id` performs today (matching a member's username or display
  * name, case-insensitively). It is read-only, the same shape
  * `listGuildChannels`/`listGuildRoles` already are, and does not weaken
- * SRV-8's structural "never delete or edit": nothing about a member's own
+ * SRV-8's "never delete or edit": nothing about a member's own
  * roles or nickname is written by this call or any caller of it.
  *
- * SRV-8's "never delete" is made structural here, not merely by convention:
- * this interface has no method that edits or removes a category or channel
- * at all — a category or channel this client creates cannot later be
- * renamed or deleted through it, whatever a handler built on top of it might
- * otherwise want to do. `apps/worker/src/handlers/discord-scaffold.ts` is
- * this slice's only caller of the four guild-write calls below, and it is
- * refused the means to delete anything by this file, not merely asked
- * nicely not to.
+ * SRV-8 ("scaffolding never deletes") is kept by what each caller may use:
+ * nothing here renames or edits a category or channel, and the one method that
+ * removes one, `deleteGuildChannel` (SRV-13), exists only for a person's own
+ * explicit request (`apps/worker/src/handlers/discord-delete.ts`, its only
+ * caller). `discord-scaffold.ts` and `roster-import.ts` must never call it.
  *
  * `grantChannelMemberAccess` (rework finding 5 of the ROST-9..12 rework) is
  * this file's one deliberate exception, added for `roster-import.ts`'s own
@@ -43,9 +40,9 @@
  * target's own `allow`/`deny` bits and nothing else about the channel —
  * not its name, not its parent category, not any other target's own
  * overwrite. It cannot rename, move, archive or delete a channel or
- * category, so SRV-8's own guarantee (a channel or category's *shape and
- * existence*, once created, are never rewritten or removed through this
- * client) is unbroken; what SRV-8 never covered in the first place is *who
+ * category, so SRV-8's own guarantee (scaffolding and roster import never
+ * rewrite or remove a channel or category's *shape and existence*) is
+ * unbroken; what SRV-8 never covered in the first place is *who
  * can read* a channel already granted to admins, and that is exactly the
  * one thing this method now can, narrowly, change. See `docs/DECISIONS.md`
  * for the fuller reasoning, including why the alternative (refusing ROST-5
@@ -72,6 +69,7 @@ import {
 } from './channel-overwrites.js'
 import type { DiscordPermissionOverwrite } from './channel-overwrites.js'
 import {
+  deleteRequest,
   getJson,
   postForm,
   postJson,
@@ -103,7 +101,7 @@ function explainDiscordStatus(status: number): string {
     case 401:
       return ' — the bot token was rejected. Check BOT_TOKEN, and that the token was not reset in the developer portal.'
     case 403:
-      return ' — Discord refused this on permissions. Either the bot is missing a permission the action needs (scaffolding needs Manage Channels and Manage Roles), or a channel or category overwrite denies the bot itself, or the role it is trying to manage sits above the bot in the guild role order.'
+      return ' — Discord refused this on permissions. Either the bot is missing a permission the action needs (scaffolding needs Manage Channels and Manage Roles; deleting needs Manage Channels), or a channel or category overwrite denies the bot itself, or the role it is trying to manage sits above the bot in the guild role order.'
     case 404:
       return ' — Discord has no such guild, channel, role or member. It may have been deleted, or the bot may not be in that server.'
     case 429:
@@ -131,6 +129,9 @@ export class DiscordRequestError extends Error {
    * clears on its own. Everything 5xx stays retryable.
    */
   readonly permanent: boolean
+
+  /** How long Discord asked to be left alone before trying again (a `429`), when it said. Set only by `deleteGuildChannel` (SRV-13). */
+  retryAfterMs?: number
 
   constructor(status: number, body: unknown) {
     super(
@@ -337,9 +338,7 @@ export interface DiscordRestClient {
    * Create a category (SRV-1, SRV-2) with `permissionOverwrites` applied at
    * creation — `discord_manager.py`'s own create-then-`category.edit(
    * overwrites=...)` two-step, done here in the one call Discord's create
-   * endpoint already supports. See this file's own module comment for why
-   * SRV-8's "never delete" needs no guard here: there is no companion method
-   * that edits or removes a category this (or any previous) call created.
+   * endpoint already supports.
    */
   createGuildCategory(
     botToken: string,
@@ -409,6 +408,18 @@ export interface DiscordRestClient {
     channelId: string,
     overwrite: DiscordPermissionOverwrite
   ): Promise<void>
+
+  /**
+   * SRV-13: delete one channel — `DELETE /channels/{id}`, which Discord uses
+   * for a category too (it does not delete the channels inside one; the
+   * caller does that first). A `404` resolves as success: the channel is
+   * already gone, which is what was asked for. Every other refusal throws
+   * `DiscordRequestError`.
+   *
+   * Destructive and irreversible: only a person's explicit request reaches it
+   * (this file's own module comment).
+   */
+  deleteGuildChannel(botToken: string, channelId: string): Promise<void>
 
   /**
    * Create a role (SRV-10) — `POST /guilds/{guildId}/roles`, sent with
@@ -933,6 +944,27 @@ export function createDiscordRestClient(
       if (!response.ok) {
         throw new DiscordRequestError(response.status, response.body)
       }
+    },
+
+    async deleteGuildChannel(botToken, channelId): Promise<void> {
+      const response = await deleteRequest(
+        `${apiBase}/channels/${channelId}`,
+        `Bot ${botToken}`,
+        requestOptions
+      )
+      if (response.ok || response.status === 404) return
+      const error = new DiscordRequestError(response.status, response.body)
+      if (response.status === 429) {
+        // Discord says how long in the body; the header is the fallback.
+        const inBody = (response.body as { retry_after?: unknown } | null)
+          ?.retry_after
+        const seconds =
+          typeof inBody === 'number' ? inBody : response.retryAfterSeconds
+        if (seconds !== undefined) {
+          error.retryAfterMs = Math.ceil(seconds * 1000)
+        }
+      }
+      throw error
     },
 
     async createGuildRole(botToken, guildId, input): Promise<DiscordRole> {

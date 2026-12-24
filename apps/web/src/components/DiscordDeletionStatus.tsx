@@ -1,0 +1,128 @@
+/**
+ * SRV-13/WEB-83: the progress of one category or channel being deleted from
+ * Discord. By the time this shows, the row has already left the course, so
+ * this line is what still says what was asked for — and, on failure, that
+ * Discord may still have it.
+ */
+
+import { useCallback, useState } from 'react'
+
+import type { ApiError } from '../api/client.js'
+import type { JobStatus } from '../api/types.js'
+import { useJobPolling } from '../hooks/useJobPolling.js'
+import { FailureIcon, PendingIcon, SpinnerIcon, SuccessIcon } from '../icons.js'
+import { ErrorMessage } from './ErrorMessage.js'
+
+export interface DiscordDeletionStatusProps {
+  organizationId: string
+  jobId: string
+  target: 'category' | 'channel'
+  /** What is being deleted, e.g. `the category “Week 1”`. */
+  label: string
+  /** Test-only override. */
+  pollIntervalMs?: number
+  /** Test-only override. */
+  stillQueuedHintAfterMs?: number
+}
+
+const ICONS = {
+  pending: <PendingIcon aria-hidden="true" className="size-4 shrink-0" />,
+  running: (
+    <SpinnerIcon aria-hidden="true" className="size-4 shrink-0 animate-spin" />
+  ),
+  succeeded: (
+    <SuccessIcon
+      aria-hidden="true"
+      className="size-4 shrink-0 text-success-600"
+    />
+  ),
+  failed: (
+    <FailureIcon
+      aria-hidden="true"
+      className="size-4 shrink-0 text-danger-600"
+    />
+  ),
+}
+
+function sentence(
+  job: Pick<JobStatus, 'status' | 'attempts' | 'result'>,
+  target: 'category' | 'channel',
+  label: string
+): string {
+  const retrying = job.attempts > 0
+  switch (job.status) {
+    case 'pending':
+      return retrying
+        ? `Deleting ${label} from Discord did not finish. It will be tried again.`
+        : `Waiting to delete ${label} from Discord…`
+    case 'running':
+      return `Deleting ${label} from Discord…`
+    case 'succeeded':
+      if ((job.result as { notFound?: boolean } | null)?.notFound !== true) {
+        return `Deleted ${label} from Discord.`
+      }
+      // Not "already gone": a rename in Discord looks the same from here.
+      return `Looked for ${label}: no ${target} with that name was found in Discord. If it was renamed in Discord, it is still there.${
+        job.attempts > 1 ? ' An earlier attempt may have deleted it.' : ''
+      }`
+    case 'failed':
+      return `Could not finish deleting ${label} from Discord. Discord may still have all or part of it — check there.`
+  }
+}
+
+export function DiscordDeletionStatus({
+  organizationId,
+  jobId,
+  target,
+  label,
+  pollIntervalMs = 2_000,
+  stillQueuedHintAfterMs = 8_000,
+}: DiscordDeletionStatusProps) {
+  const [job, setJob] = useState<
+    Pick<JobStatus, 'id' | 'status' | 'attempts' | 'lastError' | 'result'>
+  >({
+    id: jobId,
+    status: 'pending',
+    attempts: 0,
+    lastError: null,
+    result: null,
+  })
+  const [error, setError] = useState<ApiError | undefined>(undefined)
+  const handleStatus = useCallback((status: JobStatus) => {
+    setError(undefined)
+    setJob(status)
+  }, [])
+  const { stillQueued } = useJobPolling({
+    organizationId,
+    job,
+    onStatus: handleStatus,
+    onError: setError,
+    pollIntervalMs,
+    stillQueuedHintAfterMs,
+  })
+
+  return (
+    <div
+      className="flex flex-col gap-1 text-sm"
+      data-testid="discord-deletion-status"
+    >
+      <p
+        role="status"
+        className="flex items-start gap-1.5 text-neutral-700 [&>svg]:mt-0.5"
+      >
+        {ICONS[job.status]}
+        {sentence(job, target, label)}
+      </p>
+      {job.status === 'failed' && job.lastError && (
+        <p className="text-danger-700">{job.lastError}</p>
+      )}
+      {stillQueued && (
+        <p role="status" className="text-warning-600">
+          Still queued — make sure the background worker (
+          <code>npm run worker:dev</code>) is running.
+        </p>
+      )}
+      {error && <ErrorMessage error={error} />}
+    </div>
+  )
+}

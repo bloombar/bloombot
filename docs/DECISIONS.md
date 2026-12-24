@@ -14817,3 +14817,25 @@ Save sent `null`. A slow network could do the same to a real owner.
   edit. A successful save or clear, and Discard, drop the edit.
 - **Kept behaviour.** An unsaved edit and its WEB-69 dirty flag still survive applying a filter.
 - **Test.** A deferred fetch types before the report lands, then resolves it (`usage.test.tsx`); it fails without the fix.
+
+## D-154 — SRV-13: deleting a category or channel from Discord, on explicit request
+
+- **SRV-8 is narrowed to scaffolding.** Scaffolding and roster import still never delete. The REST client now has
+  `deleteGuildChannel`, so "never delete" is no longer structural; `apps/worker`'s `discord-delete.ts` is its only
+  caller.
+- **The declaration is removed with the enqueue, not after the job.** One transaction does both. Waiting for the job
+  would leave a row that a later save or scaffold could act on while the deletion was pending. The cost: a failed job
+  leaves Discord structure Bloombot no longer lists, which the panel says.
+- **Undeclared channels go with their category.** Discord has no "delete category and contents", and leaving handmade
+  or student channels orphaned is not what "delete the category" says. The confirmation states it.
+- **Ambiguity refuses.** Two matches in the server, any course using the server (the edited one included) that still
+  declares the name, a course that might be using it, or a server that is gone or undecidable: nothing is deleted.
+- **The request carries what was confirmed.** A rename keeps a row's id, so an id alone could delete something the
+  dialog never named. Names and server id are required and compared exactly.
+- **The job re-checks before each deletion.** The name may be declared again while it waits or retries. The check is
+  one function, `discordDeclarations.findDiscordDeclaration` in `packages/db`, shared with the action; the channel
+  normalizer is passed in so `db` gains no dependency. A save landing while Discord is performing a call is not caught.
+- **Not found is not "already gone".** A rename in Discord looks the same as a deletion, so the panel says so.
+- **Rate limits are waited out in the handler**, up to 30s an attempt, because `JobContext` carries no deadline.
+- **Not on MCP.** Messages are lost for good; an assistant keeps the declaration-only removals.
+

@@ -21,6 +21,7 @@
   },
   "dependencies": {
     "@bloombot/db": "*",
+    "@bloombot/discord-rest": "*",
     "@bloombot/schemas": "*",
     "yaml": "^2.5.0",
     "zod": "^4.5.4"

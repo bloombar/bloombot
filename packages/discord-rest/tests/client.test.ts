@@ -699,3 +699,76 @@ describe('putChannelPermissionOverwrite (ROST-15)', () => {
     )
   })
 })
+
+describe('deleteGuildChannel (SRV-13)', () => {
+  it('sends DELETE /channels/{id} with the bot token, and the channel is gone', async () => {
+    server.setGuildChannels('guild-1', [
+      { id: 'chan-1', type: 0, name: 'general', parent_id: null },
+    ])
+
+    await client.deleteGuildChannel('bot-token', 'chan-1')
+
+    expect(server.requests[0]).toMatchObject({
+      method: 'DELETE',
+      path: '/channels/chan-1',
+      headers: expect.objectContaining({
+        authorization: 'Bot bot-token',
+      }) as unknown,
+    })
+    expect(server.guildChannelsFor('guild-1')).toEqual([])
+  })
+
+  it('accepts a 204 No Content answer', async () => {
+    server.respondToChannelDelete({ status: 204, body: undefined })
+
+    await expect(
+      client.deleteGuildChannel('bot-token', 'chan-1')
+    ).resolves.toBeUndefined()
+  })
+
+  it('treats a 404 as already deleted', async () => {
+    await expect(
+      client.deleteGuildChannel('bot-token', 'no-such-channel')
+    ).resolves.toBeUndefined()
+  })
+
+  it('carries how long a 429 asks to wait', async () => {
+    server.respondToChannelDelete({ status: 429, body: { retry_after: 1.5 } })
+
+    await expect(
+      client.deleteGuildChannel('bot-token', 'chan-1')
+    ).rejects.toMatchObject({
+      status: 429,
+      permanent: false,
+      retryAfterMs: 1500,
+    })
+  })
+
+  it('falls back to the Retry-After header', async () => {
+    const limited = createDiscordRestClient({
+      clientId: 'unused',
+      clientSecret: 'unused',
+      apiBase: server.baseUrl,
+      oauthBase: server.baseUrl,
+      fetchFn: () =>
+        Promise.resolve(
+          new Response('{}', { status: 429, headers: { 'Retry-After': '2' } })
+        ),
+    })
+
+    await expect(
+      limited.deleteGuildChannel('bot-token', 'chan-1')
+    ).rejects.toMatchObject({ retryAfterMs: 2000 })
+  })
+
+  it('throws DiscordRequestError for a 403', async () => {
+    server.respondToChannelDelete({
+      status: 403,
+      body: { message: 'Missing Permissions' },
+    })
+
+    await expect(
+      client.deleteGuildChannel('bot-token', 'chan-1')
+    ).rejects.toMatchObject({ status: 403, permanent: true })
+  })
+})

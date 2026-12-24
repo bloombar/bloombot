@@ -18,11 +18,11 @@
  * policy in this catalog refuses with (ACT-3) — never a distinct error a
  * caller could use to probe whether the id exists elsewhere.
  *
- * Nothing here touches Discord. These actions edit the declaration only —
- * SRV-6's scaffold remains the only thing that creates, renames or deletes
- * anything in a live server, and SRV-8's "scaffolding never deletes" is
- * unchanged: a channel dropped from the declaration here is reported by the
- * next scaffold, never removed from the server it already reached.
+ * Nothing here touches Discord. These actions edit the declaration only, and
+ * SRV-8's "scaffolding never deletes" is unchanged: a channel dropped from the
+ * declaration here is reported by the next scaffold, never removed from the
+ * server it already reached. Deleting it there too is a separate, explicit
+ * request (SRV-13, `discord-deletions.ts`).
  */
 
 import { courses } from '@bloombot/db'

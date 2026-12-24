@@ -2008,7 +2008,9 @@
   full: Creating structure is not the same operation as removing it. A category or
     channel the configuration no longer mentions is reported, never deleted — a
     student's messages live in those channels, and DATA-4's transcript is not a
-    substitute for them.
+    substitute for them. This governs scaffolding, which never infers a deletion
+    from what a configuration leaves out. A person explicitly asking for one
+    named category or channel to be deleted is a different operation (SRV-13).
   section: §21 Server Scaffolding on the Platform
   family: SRV
   phase: 8
@@ -4132,7 +4134,7 @@
     channel must not discover it removed six. Editing the declaration is not the
     same operation as changing Discord: nothing here creates, renames or deletes
     anything in a live server. SRV-6's scaffold remains the one thing that does,
-    and SRV-8's…"
+    except for SRV-13's…"
   section: §36 Course Administration Through an Assistant
   family: SRV
   phase: 30
@@ -5181,4 +5183,39 @@
   family: WEB
   phase: 50
   status: Done
+  review: false
+- id: SRV-13
+  title: A category or channel can be deleted from Discord, when a person
+    explicitly asks
+  full: Removing a category or channel from a course leaves Discord alone
+    (SRV-12). Deleting it from the course's Discord server too is a separate
+    action, requiring the same access as editing the course. It removes the
+    stored declaration and queues the Discord deletion together, so neither
+    happens without the other being requested, and the deletion runs as a job
+    (JOB-1) whose outcome is reported. Deleting a category deletes every channel
+    inside it in Discord, including channels the course does not declare, and
+    then the category. Deleting a channel deletes only that channel, found
+    inside its own category. The request states the names and the server the
+    person confirmed, and is refused if any of them…
+  section: §21 Server Scaffolding on the Platform
+  family: SRV
+  phase: 51
+  status: In review
+  review: false
+- id: WEB-83
+  title: Removing a category or channel asks whether to delete it from Discord too
+  full: Removing a saved category or channel from a course that uses Discord asks
+    whether to remove it from Bloombot only, or to delete it from the Discord
+    server as well. Removing it from Bloombot only takes effect when the form is
+    saved, as before. Choosing Discord too asks for one final confirmation,
+    which names what will be deleted, says that its messages are lost
+    permanently and, for a category, that every channel inside it goes too,
+    including any not listed in the course. It names the Discord server, and the
+    deletion is offered only when one connected server can be told. Cancelling
+    either dialog changes nothing. Once confirmed, the deletion starts
+    immediately rather than waiting for the form…
+  section: §51 Courses Without Discord
+  family: WEB
+  phase: 51
+  status: In review
   review: false

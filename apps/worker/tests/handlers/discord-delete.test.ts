@@ -1,0 +1,426 @@
+/**
+ * SRV-13: the `discordServers.delete` handler, against a real throwaway
+ * database and the loopback fake of Discord's guild endpoints. Deleting is
+ * irreversible, so most of these assert what is *left* in the guild.
+ */
+
+import { randomUUID } from 'node:crypto'
+
+import { courses, discordServers, jobs } from '@bloombot/db'
+import { createDiscordRestClient } from '@bloombot/discord-rest'
+import { HandlerRegistry, runNextJob } from '@bloombot/jobs'
+import { afterEach, beforeEach, describe, expect, it } from 'vitest'
+
+import {
+  createDiscordDeleteHandler,
+  DISCORD_DELETE_JOB_KIND,
+} from '../../src/handlers/discord-delete.js'
+import { createFakeLogger } from '../helpers/fake-logger.js'
+import { FakeDiscordGuildServer } from '../helpers/fake-discord-guild-server.js'
+import { seedOrganizationWithBoundCourse } from '../helpers/seed.js'
+import { createTestDatabase, type TestDatabase } from '../helpers/test-db.js'
+
+let testDb: TestDatabase
+let discordServer: FakeDiscordGuildServer
+let organizationId: string
+let guildId: string
+let courseId: string
+
+const category = (id: string, name: string) => ({
+  id,
+  type: 4,
+  name,
+  parent_id: null,
+})
+const channel = (id: string, name: string, parent: string | null) => ({
+  id,
+  type: 0,
+  name,
+  parent_id: parent,
+})
+
+beforeEach(async () => {
+  testDb = createTestDatabase()
+  discordServer = await FakeDiscordGuildServer.start()
+  const seeded = seedOrganizationWithBoundCourse(testDb.db, [])
+  ;({ organizationId, guildId, courseId } = seeded)
+  discordServer.setGuildChannels(guildId, [
+    category('cat-1', 'Week 1'),
+    channel('c-general', 'general', 'cat-1'),
+    channel('c-office', 'office-hours', 'cat-1'),
+    channel('c-undeclared', 'ada-lovelace', 'cat-1'),
+    category('cat-2', 'Week 2'),
+    channel('c-general-2', 'general', 'cat-2'),
+    channel('c-loose', 'general', null),
+  ])
+})
+
+afterEach(async () => {
+  testDb.cleanup()
+  await discordServer.stop()
+})
+
+function handler(
+  options: {
+    rateLimitBudgetMs?: number
+    rateLimitMinWaitMs?: number
+    afterDelete?: (channelId: string) => void
+  } = {}
+) {
+  const client = createDiscordRestClient({
+    clientId: 'unused',
+    clientSecret: 'unused',
+    apiBase: discordServer.baseUrl,
+    oauthBase: discordServer.baseUrl,
+  })
+  return createDiscordDeleteHandler({
+    rateLimitMinWaitMs: options.rateLimitMinWaitMs ?? 10,
+    ...(options.rateLimitBudgetMs !== undefined
+      ? { rateLimitBudgetMs: options.rateLimitBudgetMs }
+      : {}),
+    discordRestClient: {
+      ...client,
+      // Lets a test change the database between two deletions.
+      async deleteGuildChannel(token, channelId) {
+        await client.deleteGuildChannel(token, channelId)
+        options.afterDelete?.(channelId)
+      },
+    },
+    botToken: 'bot-token',
+  })
+}
+
+function run(payload: Record<string, unknown>, asOrganization?: string) {
+  return handler()(
+    { courseId, guildId, ...payload },
+    {
+      organizationId: asOrganization ?? organizationId,
+      jobId: randomUUID(),
+      attempts: 1,
+      db: testDb.db,
+      logger: createFakeLogger(),
+    }
+  )
+}
+
+const remainingIds = () =>
+  (discordServer.guildChannelsFor(guildId) as { id: string }[]).map(
+    (entry) => entry.id
+  )
+const deletedPaths = () =>
+  discordServer.requests
+    .filter((request) => request.method === 'DELETE')
+    .map((request) => request.path)
+
+const ALL = [
+  'cat-1',
+  'c-general',
+  'c-office',
+  'c-undeclared',
+  'cat-2',
+  'c-general-2',
+  'c-loose',
+]
+
+describe('discordServers.delete handler (SRV-13)', () => {
+  it('deletes every channel in the category, declared or not, then the category, and nothing else', async () => {
+    const report = await run({ target: 'category', categoryName: ' week1 ' })
+
+    expect(deletedPaths()).toEqual([
+      '/channels/c-general',
+      '/channels/c-office',
+      '/channels/c-undeclared',
+      '/channels/cat-1',
+    ])
+    expect(remainingIds()).toEqual(['cat-2', 'c-general-2', 'c-loose'])
+    expect(report).toEqual({
+      courseId,
+      guildId,
+      target: 'category',
+      notFound: false,
+      deletedChannelCount: 3,
+    })
+    // A count only: channel names can be students' names.
+    expect(JSON.stringify(report)).not.toContain('ada')
+  })
+
+  it('deletes one channel inside its own category, leaving the same name elsewhere', async () => {
+    const report = await run({
+      target: 'channel',
+      categoryName: 'Week 1',
+      channelName: 'General',
+    })
+
+    expect(deletedPaths()).toEqual(['/channels/c-general'])
+    expect(remainingIds()).toEqual(ALL.filter((id) => id !== 'c-general'))
+    expect(report).toMatchObject({ deletedChannelCount: 1 })
+  })
+
+  it('matches a declared channel name the way Discord slugs it', async () => {
+    await run({
+      target: 'channel',
+      categoryName: 'Week 1',
+      channelName: 'Office Hours',
+    })
+
+    expect(deletedPaths()).toEqual(['/channels/c-office'])
+  })
+
+  it('deletes nothing when two categories match', async () => {
+    discordServer.setGuildChannels(guildId, [
+      category('cat-1', 'Week 1'),
+      category('cat-9', 'WEEK1'),
+      channel('c-general', 'general', 'cat-1'),
+    ])
+
+    await expect(
+      run({ target: 'category', categoryName: 'Week 1' })
+    ).rejects.toMatchObject({
+      message: expect.stringContaining('2 categories named "Week 1"') as string,
+      permanent: true,
+    })
+    expect(deletedPaths()).toEqual([])
+  })
+
+  it('deletes nothing when two channels in the category match', async () => {
+    discordServer.setGuildChannels(guildId, [
+      category('cat-1', 'Week 1'),
+      channel('a', 'general', 'cat-1'),
+      channel('b', 'general', 'cat-1'),
+    ])
+
+    await expect(
+      run({
+        target: 'channel',
+        categoryName: 'Week 1',
+        channelName: 'general',
+      })
+    ).rejects.toMatchObject({
+      message: expect.stringContaining('2 channels named "general"') as string,
+      permanent: true,
+    })
+    expect(deletedPaths()).toEqual([])
+  })
+
+  it.each([
+    [{ target: 'category', categoryName: 'Week 9' }],
+    [{ target: 'channel', categoryName: 'Week 9', channelName: 'general' }],
+    [{ target: 'channel', categoryName: 'Week 1', channelName: 'gone' }],
+  ])('succeeds when nothing by that name is found: %o', async (payload) => {
+    await expect(run(payload)).resolves.toMatchObject({
+      notFound: true,
+      deletedChannelCount: 0,
+    })
+    expect(remainingIds()).toEqual(ALL)
+  })
+
+  it('refuses when the server has been disconnected', async () => {
+    discordServers.removeDiscordServerBinding(
+      organizationId,
+      guildId,
+      testDb.db
+    )
+
+    await expect(
+      run({ target: 'category', categoryName: 'Week 1' })
+    ).rejects.toMatchObject({
+      message: expect.stringContaining('no longer connected') as string,
+      permanent: true,
+    })
+    expect(discordServer.requests).toEqual([])
+  })
+
+  it("never touches another organization's server", async () => {
+    const other = seedOrganizationWithBoundCourse(testDb.db, [])
+
+    await expect(
+      run({ target: 'category', categoryName: 'Week 1' }, other.organizationId)
+    ).rejects.toThrow(/no longer connected/)
+    expect(discordServer.requests).toEqual([])
+  })
+
+  it('rejects a malformed payload', async () => {
+    await expect(
+      run({ target: 'channel', categoryName: 'Week 1' })
+    ).rejects.toMatchObject({
+      message: expect.stringContaining('payload') as string,
+      permanent: true,
+    })
+    expect(discordServer.requests).toEqual([])
+  })
+})
+
+describe('discordServers.delete through the queue', () => {
+  const runQueued = (options: Parameters<typeof handler>[0] = {}) => {
+    const handlers = new HandlerRegistry()
+    handlers.register(DISCORD_DELETE_JOB_KIND, handler(options))
+    return runNextJob({
+      db: testDb.db,
+      logger: createFakeLogger(),
+      handlers,
+      owner: 'test-worker',
+      leaseMs: 60_000,
+      handlerTimeoutMs: 60_000,
+      // No delay, so the retry is claimable at once.
+      retryPolicy: { baseDelayMs: 0, backoffFactor: 1 },
+    })
+  }
+  const enqueue = (payload: Record<string, unknown> = {}) =>
+    jobs.enqueueJob(
+      organizationId,
+      {
+        kind: DISCORD_DELETE_JOB_KIND,
+        payload: {
+          target: 'category',
+          courseId,
+          guildId,
+          categoryName: 'Week 1',
+          ...payload,
+        },
+        maxAttempts: 5,
+      },
+      testDb.db
+    )
+  const stored = (id: string) => jobs.getJob(organizationId, id, testDb.db)
+
+  /** Declares `name` in a course using this guild, as a person might while a job waits. */
+  const redeclare = (name: string, channels: string[] = []) => {
+    const added = courses.addCourseCategory(
+      organizationId,
+      courseId,
+      name,
+      testDb.db
+    )
+    if (!added?.ok) throw new Error('setup: could not declare the category')
+    for (const channelName of channels) {
+      courses.addCourseChannel(
+        organizationId,
+        added.category.id,
+        { name: channelName, adminsOnly: false },
+        testDb.db
+      )
+    }
+  }
+
+  it('deletes nothing, for good, when the category was declared again before it ran', async () => {
+    const job = enqueue()
+    redeclare('week1')
+
+    await runQueued()
+
+    expect(deletedPaths()).toEqual([])
+    expect(stored(job.id)).toMatchObject({ status: 'failed', attempts: 1 })
+    expect(stored(job.id)?.lastError).toMatch(/declares it again/)
+  })
+
+  it('checks again on a retry, and stops with what is left', async () => {
+    const job = enqueue()
+    discordServer.failChannelDelete(500, { message: 'boom' }, 1)
+    await runQueued()
+    redeclare('Week 1')
+
+    await runQueued()
+
+    expect(deletedPaths()).toHaveLength(2) // one deletion, one failure
+    expect(remainingIds()).toContain('cat-1')
+    expect(stored(job.id)).toMatchObject({ status: 'failed', attempts: 2 })
+    expect(stored(job.id)?.lastError).not.toMatch(/nothing was deleted/i)
+  })
+
+  it('checks between one deletion and the next', async () => {
+    const job = enqueue()
+    let declared = false
+
+    await runQueued({
+      afterDelete: () => {
+        if (!declared) redeclare('Week 1')
+        declared = true
+      },
+    })
+
+    expect(deletedPaths()).toEqual(['/channels/c-general'])
+    expect(stored(job.id)?.status).toBe('failed')
+  })
+
+  it('will not delete `temp` once the category is declared bare', async () => {
+    discordServer.setGuildChannels(guildId, [
+      category('cat-1', 'Week 1'),
+      channel('c-temp', 'temp', 'cat-1'),
+    ])
+    const job = enqueue({ target: 'channel', channelName: 'temp' })
+    redeclare('Week 1')
+
+    await runQueued()
+
+    expect(deletedPaths()).toEqual([])
+    expect(stored(job.id)?.status).toBe('failed')
+  })
+
+  it('waits out a rate limit as long as Discord asks, then carries on', async () => {
+    const job = enqueue()
+    discordServer.failChannelDelete(429, { retry_after: 0.05 }, 1)
+    const started = Date.now()
+
+    await runQueued()
+
+    expect(Date.now() - started).toBeGreaterThanOrEqual(45)
+    expect(stored(job.id)).toMatchObject({ status: 'succeeded', attempts: 1 })
+    expect(remainingIds()).toEqual(['cat-2', 'c-general-2', 'c-loose'])
+  })
+
+  it('leaves it to a later attempt once the waits would pass its budget', async () => {
+    const job = enqueue()
+    // Each wait fits the budget; the two together do not.
+    discordServer.failChannelDelete(429, { retry_after: 0.06 })
+    discordServer.failChannelDelete(429, { retry_after: 0.06 })
+
+    await runQueued({ rateLimitBudgetMs: 100 })
+
+    expect(stored(job.id)).toMatchObject({ status: 'pending', attempts: 1 })
+    expect(deletedPaths()).toHaveLength(2)
+  })
+
+  it('does not hammer Discord when it asks for no wait at all', async () => {
+    const job = enqueue()
+    discordServer.failChannelDelete(429, { retry_after: 0 })
+    for (let i = 0; i < 20; i += 1) {
+      discordServer.failChannelDelete(429, { retry_after: 0 })
+    }
+
+    await runQueued({ rateLimitBudgetMs: 60, rateLimitMinWaitMs: 20 })
+
+    // Three waits of 20 ms spend the budget; the fourth refusal ends it.
+    expect(stored(job.id)).toMatchObject({ status: 'pending', attempts: 1 })
+    expect(deletedPaths()).toHaveLength(4)
+  })
+
+  it('finishes on retry after failing part way through', async () => {
+    const job = enqueue()
+    discordServer.failChannelDelete(500, { message: 'boom' }, 2)
+
+    await runQueued()
+    expect(stored(job.id)?.status).toBe('pending')
+    // The category is still there for the retry to find.
+    expect(remainingIds()).toContain('cat-1')
+
+    await runQueued()
+    expect(stored(job.id)?.status).toBe('succeeded')
+    expect(remainingIds()).toEqual(['cat-2', 'c-general-2', 'c-loose'])
+  })
+
+  it('fails at once on a missing permission, readably and without naming an undeclared channel', async () => {
+    const job = enqueue()
+    discordServer.failChannelDelete(403, { message: 'Missing Permissions' }, 2)
+
+    await runQueued()
+
+    const failed = stored(job.id)
+    expect(failed?.status).toBe('failed')
+    expect(failed?.attempts).toBe(1)
+    expect(failed?.lastError).toMatch(
+      /category "Week 1" \(2 channels deleted by this attempt\)/
+    )
+    expect(failed?.lastError).toMatch(/Manage Channels/)
+    expect(failed?.lastError).not.toContain('ada-lovelace')
+  })
+})

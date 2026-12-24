@@ -98,6 +98,12 @@
  * no deletion) bound its blast radius the way `discordServers.remove` and
  * `roster.import` are not yet bounded.
  *
+ * `discordServers.deleteCategory` and `.deleteChannel` (SRV-13) are excluded
+ * for good, not merely for now: they destroy messages in a live Discord server
+ * with no way back, and SPEC says they are not offered to assistants.
+ * `courseChannels.removeCategory`/`.removeChannel`, which only edit the
+ * declaration, remain the tools an assistant has.
+ *
  * `jobs.get` is on the surface, but its output is reduced to an allowlist
  * (`sanitizeOutput`, below: `allowlistJobFields`) — never a denylist of one
  * field at a time. A job's own `payload` can carry whatever the action that
@@ -131,8 +137,9 @@
  * `lastError` is on the allowlist — checked directly, not merely assumed
  * safe: every `throw` in every handler this catalog registers today
  * (`roster.import`, `courseAttachments.attach`/`.detach`,
- * `discordServers.scaffold`) names a course, an organization, a job kind or
- * a malformed-payload shape, never a row from a roster or a specific
+ * `discordServers.scaffold`/`.delete`) names a course, an organization, a job
+ * kind, a declared category or channel, or a malformed-payload shape, never a
+ * row from a roster or a specific
  * student — a per-row failure in `roster.import` (a Discord API error
  * creating one student's channel, say) is caught and pushed into
  * `report.channelsFailed` (still a `result` field, still excluded), never

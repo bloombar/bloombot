@@ -53,6 +53,10 @@ import {
   COURSE_APPROVAL_NOTIFY_PENDING_JOB_KIND,
 } from './handlers/course-approval-notifications.js'
 import {
+  createDiscordDeleteHandler,
+  DISCORD_DELETE_JOB_KIND,
+} from './handlers/discord-delete.js'
+import {
   createDiscordScaffoldHandler,
   DISCORD_SCAFFOLD_JOB_KIND,
 } from './handlers/discord-scaffold.js'
@@ -214,6 +218,20 @@ async function main(): Promise<void> {
         clientSecret: discordClientSecret,
       }),
       botToken: discordBotToken,
+    })
+  )
+  // SRV-13 — deletes the one category or channel a person asked to have
+  // deleted (`handlers/discord-delete.ts`).
+  handlers.register(
+    DISCORD_DELETE_JOB_KIND,
+    createDiscordDeleteHandler({
+      discordRestClient: createDiscordRestClient({
+        clientId: discordClientId,
+        clientSecret: discordClientSecret,
+      }),
+      botToken: discordBotToken,
+      // Waiting out a rate limit must end well before the handler timeout.
+      rateLimitBudgetMs: Math.min(30_000, Math.floor(handlerTimeoutMs / 4)),
     })
   )
   // ROST-9..12 — this process's second real handler, the same shape the

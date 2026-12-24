@@ -14839,3 +14839,19 @@ Save sent `null`. A slow network could do the same to a real owner.
 - **Rate limits are waited out in the handler**, up to 30s an attempt, because `JobContext` carries no deadline.
 - **Not on MCP.** Messages are lost for good; an assistant keeps the declaration-only removals.
 
+## D-155 — ADMIN-16: a denial is a timestamp on the course that any later decision supersedes
+
+- **One column, no "who".** `courses.ai_approval_denied_at`; the denying account is read from the `'deny'` row in
+  `course_approval_events`, so there is no new foreign key to an account and no deletion rule to add.
+- **It counts only while it equals `ai_approval_decided_at` and the course is unapproved.** Migrations run while the
+  previous code still serves, and a rollback leaves the column behind. That code approves and revokes without clearing
+  it, but it does move `ai_approval_decided_at`, so a stale denial is ignored instead of resurfacing.
+- **Owner reads never select it** (`schema.ts#courseColumns`). Owner-facing actions return course rows whole, so
+  leaving the column out of the repository's select is the one place that covers them all.
+- **The automatic rule refuses a denied course** inside `approveCourse` as well as through the decided timestamp,
+  because `answerQuestion` reads the course before it approves it.
+- **Unapprove on a denied course revokes it** rather than being the usual no-op, leaving it plainly pending (and, as
+  for any revoke, sending the ADMIN-14 notification).
+- **Migration 0042** rebuilds `course_approval_events` to widen its `CHECK` to `'deny'` (SQLite cannot alter one) and
+  adds the nullable column. Every row, key and index is carried over; no table references the rebuilt one.
+- **Limit.** After a rollback the previous panel shows a `'deny'` history entry as "Auto-approved".

@@ -199,6 +199,8 @@ export type AdminRoute =
   // every organization, the same "no organization of its own" shape
   // `admin-organizations` already has.
   | { kind: 'admin-courses' }
+  // ADMIN-16 — the denied courses, `/platform-admin/courses/archived`.
+  | { kind: 'admin-courses-archived' }
   // ADMIN-6 — one course's own settings, read-only, reached by clicking a
   // row on `admin-courses` — the same "own address, reached from the list"
   // shape `admin-organization` already has for an organization.
@@ -329,6 +331,11 @@ export function parseRoute(pathname: string): Route {
     }
     if (second === 'courses' && rest.length === 0) {
       return { kind: 'admin-courses' }
+    }
+    // ADMIN-16 — matched before the `:courseId` rule below, so `archived` is
+    // never read as a course id.
+    if (second === 'courses' && rest.length === 1 && rest[0] === 'archived') {
+      return { kind: 'admin-courses-archived' }
     }
     // ADMIN-6 — `/platform-admin/courses/:courseId`, matched after the
     // bare `/platform-admin/courses` above, the same "no segment, then one
@@ -559,6 +566,8 @@ export function buildPath(route: Route): string {
       return '/platform-admin/deletions'
     case 'admin-courses':
       return '/platform-admin/courses'
+    case 'admin-courses-archived':
+      return '/platform-admin/courses/archived'
     case 'admin-course':
       return `/platform-admin/courses/${route.courseId}`
     case 'admin-project':
@@ -651,6 +660,7 @@ export function isAdminRoute(route: Route): route is AdminRoute {
     case 'admin-organization':
     case 'admin-deletions':
     case 'admin-courses':
+    case 'admin-courses-archived':
     case 'admin-course':
     case 'admin-project':
     case 'admin-accounts':

@@ -209,9 +209,11 @@ describe('runMigrations', () => {
     // ENRL-13/ENRL-14 — `self_enrol_from_discord`/`answer_unenrolled` added
     // by this slice.
     // DATA-7 — `deleted_at`/`deleted_by_account_id` added by this slice.
+    // ADMIN-16 — `ai_approval_denied_at` added by this slice.
     expect(schema.courses).toEqual([
       'admins_role',
       'ai_approval_decided_at',
+      'ai_approval_denied_at',
       'ai_approved_at',
       'ai_approved_by_account_id',
       'answer_unenrolled',
@@ -1305,6 +1307,83 @@ describe('runMigrations', () => {
     // The migration under test: 0026 — must now refuse rather than commit
     // silently alongside an orphan it never even touches.
     expect(() => runMigrations(db as Database)).toThrow(/foreign_key_check/)
+  })
+
+  // ADMIN-16 — 0042 rebuilds `course_approval_events` to widen its CHECK, so
+  // the history already recorded has to come through it intact.
+  it('applies 0042 to a database with approval history, keeping every event, key and index and accepting a deny', () => {
+    dir = mkdtempSync(join(tmpdir(), 'bloombot-db-migrate-'))
+    db = openDatabase(join(dir, 'test.db'))
+
+    const journal = JSON.parse(
+      readFileSync(join(REAL_MIGRATIONS_DIR, 'meta', '_journal.json'), 'utf8')
+    ) as { entries: { idx: number; tag: string }[] }
+    const earlier = journal.entries.filter(
+      (entry) => Number(entry.tag.slice(0, 4)) <= 41
+    )
+    const partialMigrationsDir = join(dir, 'partial-migrations')
+    mkdirSync(join(partialMigrationsDir, 'meta'), { recursive: true })
+    for (const entry of earlier) {
+      copyFileSync(
+        join(REAL_MIGRATIONS_DIR, `${entry.tag}.sql`),
+        join(partialMigrationsDir, `${entry.tag}.sql`)
+      )
+    }
+    writeFileSync(
+      join(partialMigrationsDir, 'meta', '_journal.json'),
+      JSON.stringify({ version: '7', dialect: 'sqlite', entries: earlier })
+    )
+    migrate(db, { migrationsFolder: partialMigrationsDir })
+
+    const client = db.$client
+    client.exec(`
+      insert into organizations (id, name, is_personal, created_at) values ('org', 'Org', 0, 1);
+      insert into accounts (id, email, display_name, created_at) values ('acc', 'a@example.edu', 'A', 1);
+      insert into projects (id, organization_id, name, created_at) values ('proj', 'org', 'P', 1);
+      insert into courses (id, organization_id, project_id, title, enabled, created_at, ai_approval_decided_at)
+        values ('course', 'org', 'proj', 'C', 1, 1, 30);
+      insert into course_approval_events (id, organization_id, course_id, action, account_id, created_at) values
+        ('e1', 'org', 'course', 'auto-approve', null, 10),
+        ('e2', 'org', 'course', 'approve', 'acc', 20),
+        ('e3', 'org', 'course', 'revoke', 'acc', 30);
+    `)
+    const history = () =>
+      client.prepare('select * from course_approval_events order by id').all()
+    const before = history()
+
+    expect(() => runMigrations(db as Database)).not.toThrow()
+
+    expect(history()).toEqual(before)
+    expect(
+      client.prepare('select * from courses where id = ?').get('course')
+    ).toMatchObject({
+      ai_approval_decided_at: 30,
+      ai_approval_denied_at: null,
+    })
+    expect(
+      client.pragma('foreign_key_list(course_approval_events)')
+    ).toHaveLength(3)
+    expect(
+      (
+        client.pragma('index_list(course_approval_events)') as {
+          name: string
+        }[]
+      ).map((index) => index.name)
+    ).toEqual(
+      expect.arrayContaining([
+        'course_approval_events_course_id_idx',
+        'course_approval_events_organization_id_idx',
+      ])
+    )
+    const insert = (id: string, action: string, courseId: string) =>
+      client
+        .prepare(
+          'insert into course_approval_events (id, organization_id, course_id, action, account_id, created_at) values (?, ?, ?, ?, ?, ?)'
+        )
+        .run(id, 'org', courseId, action, 'acc', 40)
+    expect(() => insert('e4', 'deny', 'course')).not.toThrow()
+    expect(() => insert('e5', 'bogus', 'course')).toThrow(/CHECK/)
+    expect(() => insert('e6', 'deny', 'nowhere')).toThrow(/FOREIGN KEY/)
   })
 })
 

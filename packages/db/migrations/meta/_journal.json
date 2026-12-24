@@ -295,6 +295,13 @@
       "when": 1791899385296,
       "tag": "0041_powerful_titanium_man",
       "breakpoints": true
+    },
+    {
+      "idx": 42,
+      "version": "6",
+      "when": 1798071302423,
+      "tag": "0042_colossal_captain_britain",
+      "breakpoints": true
     }
   ]
 }

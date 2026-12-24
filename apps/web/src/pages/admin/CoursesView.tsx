@@ -31,6 +31,7 @@ export function CoursesView({
   navigate,
   onApprove,
   onUnapprove,
+  onDeny,
   onBack,
 }: {
   courses: AdminCourseSummary[] | undefined
@@ -43,15 +44,14 @@ export function CoursesView({
   // shape `onUnapprove` below already takes.
   onApprove: (course: { courseId: string; courseTitle: string }) => void
   onUnapprove: (course: { courseId: string; courseTitle: string }) => void
+  onDeny: (course: { courseId: string; courseTitle: string }) => void
   onBack: () => void
 }) {
   // ADMIN-12 — title, project, organization or owner email, joined into
   // one string this hook's own single substring test matches against.
-  const search = useListSearch(
-    courses,
-    (course) =>
-      `${course.courseTitle} ${course.projectName} ${course.organizationName} ${course.owners.map((owner) => owner.email).join(' ')}`
-  )
+  // ADMIN-16 — a denied course is on the archived screen, not this one.
+  const listed = courses?.filter((course) => course.aiApprovalDeniedAt === null)
+  const search = useListSearch(listed, courseSearchText)
 
   if (courses === undefined) {
     if (failed) {
@@ -74,6 +74,7 @@ export function CoursesView({
   const filtered = search.filtered ?? []
   const pending = filtered.filter((course) => course.aiApprovedAt === null)
   const approved = filtered.filter((course) => course.aiApprovedAt !== null)
+  const archivedCount = courses.length - (listed?.length ?? 0)
 
   return (
     <div className="flex flex-col gap-4">
@@ -81,7 +82,7 @@ export function CoursesView({
         ← Organizations
       </Button>
 
-      {courses.length > 0 && (
+      {search.totalCount > 0 && (
         <SearchField
           id="admin-courses"
           label="Search courses"
@@ -115,19 +116,37 @@ export function CoursesView({
               className="flex flex-col gap-2 rounded-md border border-neutral-200 p-3 sm:flex-row sm:items-center sm:justify-between"
             >
               <CourseRowDetail course={course} navigate={navigate} />
-              <Button
-                variant="primary"
-                onClick={() => onApprove(course)}
-                disabled={decidingCourseId === course.courseId}
-              >
-                {decidingCourseId === course.courseId
-                  ? 'Approving…'
-                  : 'Approve'}
-              </Button>
+              <div className="flex shrink-0 flex-wrap gap-2">
+                <Button
+                  variant="primary"
+                  onClick={() => onApprove(course)}
+                  disabled={decidingCourseId === course.courseId}
+                >
+                  {decidingCourseId === course.courseId
+                    ? 'Approving…'
+                    : 'Approve'}
+                </Button>
+                <Button
+                  variant="destructive"
+                  onClick={() => onDeny(course)}
+                  disabled={decidingCourseId === course.courseId}
+                >
+                  Deny
+                </Button>
+              </div>
             </li>
           ))}
         </ul>
       )}
+
+      {/* ADMIN-16 — always here, with nothing pending or nothing archived. */}
+      <AppLink
+        to={{ kind: 'admin-courses-archived' }}
+        navigate={navigate}
+        className="self-start text-sm font-medium text-brand-700 underline-offset-2 hover:underline"
+      >
+        View archived courses ({archivedCount})
+      </AppLink>
 
       <h2 className="text-sm font-semibold text-neutral-900">Approved</h2>
       {approved.length === 0 ? (
@@ -165,6 +184,11 @@ export function CoursesView({
   )
 }
 
+/** ADMIN-12 — the text one course row is searched by, shared with the archived screen (ADMIN-16). */
+export function courseSearchText(course: AdminCourseSummary): string {
+  return `${course.courseTitle} ${course.projectName} ${course.organizationName} ${course.owners.map((owner) => owner.email).join(' ')}`
+}
+
 /**
  * WEB-53's own identifying detail for one course row — title, project,
  * organization, owner(s) and when created, plus (for an approved course)
@@ -181,7 +205,7 @@ export function CoursesView({
  * `packages/db`) now carrying `projectId` and each owner's `accountId`
  * alongside its name/email (`docs/DECISIONS.md` D-130).
  */
-function CourseRowDetail({
+export function CourseRowDetail({
   course,
   navigate,
 }: {
@@ -239,6 +263,12 @@ function CourseRowDetail({
         {course.aiApprovedAt !== null &&
           ` · approved ${new Date(course.aiApprovedAt).toLocaleString()}${
             course.aiApprovedByEmail ? ` by ${course.aiApprovedByEmail}` : ''
+          }`}
+        {course.aiApprovalDeniedAt !== null &&
+          ` · denied ${new Date(course.aiApprovalDeniedAt).toLocaleString()}${
+            course.aiApprovalDeniedByEmail
+              ? ` by ${course.aiApprovalDeniedByEmail}`
+              : ''
           }`}
       </p>
     </div>

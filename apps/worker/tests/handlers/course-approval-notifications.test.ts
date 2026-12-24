@@ -164,6 +164,48 @@ describe('courseApproval.notifyPending handler', () => {
     expect(emailSender.sent).toHaveLength(0)
   })
 
+  it('sends nothing, and still succeeds, when the course has since been denied (ADMIN-16)', async () => {
+    testDb = createTestDatabase()
+    const seeded = seedPendingCourse(testDb.db)
+    const administrator = accounts.createAccount(
+      seeded.organizationId,
+      { email: 'admin@example.edu', displayName: 'Admin', role: 'instructor' },
+      testDb.db
+    )
+    courseApproval.denyCourse(
+      seeded.organizationId,
+      seeded.courseId,
+      administrator.id,
+      Date.now(),
+      testDb.db
+    )
+    const emailSender = new RecordingEmailSender()
+    const handlers = new HandlerRegistry()
+    handlers.register(
+      COURSE_APPROVAL_NOTIFY_PENDING_JOB_KIND,
+      createCourseApprovalNotificationHandler({
+        emailSender,
+        supportContact: SUPPORT_CONTACT,
+        publicAppUrl: PUBLIC_APP_URL,
+        logger: createFakeLogger(),
+      })
+    )
+    jobs.enqueueJob(
+      seeded.organizationId,
+      {
+        kind: COURSE_APPROVAL_NOTIFY_PENDING_JOB_KIND,
+        payload: { courseId: seeded.courseId },
+        maxAttempts: 3,
+      },
+      testDb.db
+    )
+
+    const result = await runNotifyJob(testDb.db, handlers)
+
+    expect(result.outcome).toBe('succeeded')
+    expect(emailSender.sent).toHaveLength(0)
+  })
+
   it('sends nothing, and still succeeds, when the course has since been approved', async () => {
     testDb = createTestDatabase()
     const seeded = seedPendingCourse(testDb.db)

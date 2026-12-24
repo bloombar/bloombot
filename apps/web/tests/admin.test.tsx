@@ -52,6 +52,7 @@ const {
   fetchAdminCourse,
   approveAdminCourse,
   unapproveAdminCourse,
+  denyAdminCourse,
   fetchAdminOrganization,
   fetchAdminProject,
   fetchAdminAccounts,
@@ -68,6 +69,7 @@ const {
   fetchAdminCourse: vi.fn(),
   approveAdminCourse: vi.fn(),
   unapproveAdminCourse: vi.fn(),
+  denyAdminCourse: vi.fn(),
   // ADMIN-7..ADMIN-11 — this phase's own four new reads.
   fetchAdminOrganization: vi.fn(),
   fetchAdminProject: vi.fn(),
@@ -93,6 +95,7 @@ vi.mock('../src/api/client.js', async () => {
     fetchAdminCourse,
     approveAdminCourse,
     unapproveAdminCourse,
+    denyAdminCourse,
     fetchAdminOrganization,
     fetchAdminProject,
     fetchAdminAccounts,
@@ -530,6 +533,7 @@ describe('Admin — WEB-53’s Courses screen', () => {
     owners: [{ accountId: 'account-1', email: 'owner@example.edu' }],
     createdAt: Date.now(),
     aiApprovedAt: null,
+    aiApprovalDeniedAt: null,
     aiApprovedByAccountId: null,
     aiApprovedByEmail: null,
   }
@@ -543,6 +547,7 @@ describe('Admin — WEB-53’s Courses screen', () => {
     owners: [{ accountId: 'account-2', email: 'other-owner@example.edu' }],
     createdAt: Date.now(),
     aiApprovedAt: Date.now(),
+    aiApprovalDeniedAt: null,
     aiApprovedByAccountId: 'admin-1',
     aiApprovedByEmail: 'admin@bloombot.example',
   }
@@ -740,6 +745,7 @@ describe('Admin — WEB-54’s console navigation and health footer', () => {
       attachments: [],
       webSources: [],
       aiApprovedAt: null,
+      aiApprovalDeniedAt: null,
       aiApprovedByAccountId: null,
       aiApprovedByEmail: null,
       aiApprovalDecidedAt: null,
@@ -934,6 +940,7 @@ describe('Admin — ADMIN-6’s read-only course settings screen', () => {
     ],
     webSources: [{ domain: 'example.edu' }],
     aiApprovedAt: null,
+    aiApprovalDeniedAt: null,
     aiApprovedByAccountId: null,
     aiApprovedByEmail: null,
     aiApprovalDecidedAt: null,
@@ -1067,6 +1074,7 @@ describe('Admin — ADMIN-6’s read-only course settings screen', () => {
     fetchAdminCourse.mockResolvedValue({
       ...COURSE_DETAIL,
       aiApprovedAt: Date.now(),
+      aiApprovalDeniedAt: null,
       aiApprovedByEmail: 'admin@bloombot.example',
     })
 
@@ -1344,6 +1352,7 @@ describe('Admin — ADMIN-7’s organization console screen', () => {
             title: 'Web Design',
             enabled: true,
             aiApprovedAt: null,
+            aiApprovalDeniedAt: null,
             enrolmentCount: 4,
             totalCostMicros: 250_000,
           },
@@ -1412,6 +1421,7 @@ describe('Admin — ADMIN-8’s project console screen', () => {
         title: 'Web Design',
         enabled: true,
         aiApprovedAt: Date.now(),
+        aiApprovalDeniedAt: null,
         enrolmentCount: 4,
         totalCostMicros: 250_000,
       },
@@ -1885,6 +1895,7 @@ describe('Admin — ADMIN-12’s console search', () => {
           owners: [{ accountId: 'account-1', email: 'owner@example.edu' }],
           createdAt: Date.now(),
           aiApprovedAt: null,
+          aiApprovalDeniedAt: null,
           aiApprovedByAccountId: null,
           aiApprovedByEmail: null,
         },
@@ -1898,6 +1909,7 @@ describe('Admin — ADMIN-12’s console search', () => {
           owners: [{ accountId: 'account-2', email: 'zeta-owner@example.edu' }],
           createdAt: Date.now(),
           aiApprovedAt: null,
+          aiApprovalDeniedAt: null,
           aiApprovedByAccountId: null,
           aiApprovedByEmail: null,
         },
@@ -1911,6 +1923,7 @@ describe('Admin — ADMIN-12’s console search', () => {
           owners: [{ accountId: 'account-1', email: 'owner@example.edu' }],
           createdAt: Date.now(),
           aiApprovedAt: Date.now(),
+          aiApprovalDeniedAt: null,
           aiApprovedByAccountId: 'admin-1',
           aiApprovedByEmail: 'admin@bloombot.example',
         },
@@ -1924,6 +1937,7 @@ describe('Admin — ADMIN-12’s console search', () => {
           owners: [{ accountId: 'account-2', email: 'zeta-owner@example.edu' }],
           createdAt: Date.now(),
           aiApprovedAt: Date.now(),
+          aiApprovalDeniedAt: null,
           aiApprovedByAccountId: 'admin-1',
           aiApprovedByEmail: 'admin@bloombot.example',
         },
@@ -1980,6 +1994,7 @@ describe('Admin — ADMIN-12’s console search', () => {
           owners: [],
           createdAt: Date.now(),
           aiApprovedAt: null,
+          aiApprovalDeniedAt: null,
           aiApprovedByAccountId: null,
           aiApprovedByEmail: null,
         },
@@ -2077,5 +2092,191 @@ describe('Admin — ADMIN-12’s console search', () => {
     expect(screen.getByText('A Departed Tenant')).toBeInTheDocument()
     expect(screen.queryByText('Another Departure')).not.toBeInTheDocument()
     expect(screen.getByText('Showing 1 of 2 deletions')).toBeInTheDocument()
+  })
+})
+
+describe('Admin — ADMIN-16’s denying a course', () => {
+  const PENDING = {
+    courseId: 'course-1',
+    courseTitle: 'Web Design',
+    projectId: 'proj-1',
+    projectName: 'Fall 2026',
+    organizationId: 'org-1',
+    organizationName: 'A Real Tenant',
+    owners: [],
+    createdAt: Date.now(),
+    aiApprovedAt: null,
+    aiApprovalDeniedAt: null,
+    aiApprovalDeniedByEmail: null,
+    aiApprovedByAccountId: null,
+    aiApprovedByEmail: null,
+  }
+  const DENIED = {
+    ...PENDING,
+    courseId: 'course-3',
+    courseTitle: 'Basket Weaving',
+    aiApprovalDeniedAt: Date.now(),
+    aiApprovalDeniedByEmail: 'admin@bloombot.example',
+  }
+  const DETAIL = {
+    ...PENDING,
+    enabled: true,
+    adminsRole: null,
+    studentsRole: null,
+    categories: [],
+    conversationScope: 'per_person',
+    model: null,
+    promptId: null,
+    instructions: null,
+    maxRequestsPerDay: null,
+    selfEnrolFromDiscord: false,
+    answerUnenrolled: true,
+    attachments: [],
+    webSources: [],
+    aiApprovalDecidedAt: null,
+    approvalEvents: [],
+    usage: { totalCostMicros: 0, callCount: 0, bySurface: [] },
+    people: [],
+    rosterAcknowledgements: [],
+  }
+
+  beforeEach(() => {
+    fetchAdminOrganizations.mockResolvedValue({
+      organizations: [],
+      platformHealth: PLATFORM_HEALTH,
+    })
+    denyAdminCourse.mockResolvedValue({ denied: true })
+  })
+
+  const openDenyDialog = async () => {
+    fireEvent.click(await screen.findByRole('button', { name: 'Deny' }))
+    return screen.findByRole('dialog')
+  }
+
+  it('denies from the pending list once confirmed, naming the course', async () => {
+    fetchAdminCourses.mockResolvedValue({ courses: [PENDING] })
+    renderAdmin({ route: { kind: 'admin-courses' } })
+
+    const dialog = await openDenyDialog()
+    expect(dialog).toHaveTextContent('Deny Web Design?')
+    expect(dialog).toHaveTextContent('archived courses')
+    expect(dialog).toHaveTextContent('can still be approved later')
+    expect(denyAdminCourse).not.toHaveBeenCalled()
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Deny' }))
+
+    await waitFor(() =>
+      expect(denyAdminCourse).toHaveBeenCalledWith('course-1')
+    )
+    await waitFor(() => expect(fetchAdminCourses).toHaveBeenCalledTimes(2))
+  })
+
+  it('sends nothing when the confirmation is cancelled', async () => {
+    fetchAdminCourses.mockResolvedValue({ courses: [PENDING] })
+    renderAdmin({ route: { kind: 'admin-courses' } })
+
+    const dialog = await openDenyDialog()
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Cancel' }))
+
+    await waitFor(() =>
+      expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
+    )
+    expect(denyAdminCourse).not.toHaveBeenCalled()
+  })
+
+  it('leaves a denied course off this screen and links to the archived ones, even with nothing pending', async () => {
+    fetchAdminCourses.mockResolvedValue({ courses: [DENIED] })
+    renderAdmin({ route: { kind: 'admin-courses' } })
+
+    const link = await screen.findByRole('link', {
+      name: 'View archived courses (1)',
+    })
+    expect(link).toHaveAttribute('href', '/platform-admin/courses/archived')
+    expect(
+      screen.getByText('No courses awaiting approval.')
+    ).toBeInTheDocument()
+    expect(screen.queryByText('Basket Weaving')).not.toBeInTheDocument()
+
+    fireEvent.click(link)
+
+    const archived = await screen.findByTestId('admin-courses-archived')
+    expect(archived).toHaveTextContent('Basket Weaving')
+    expect(archived).toHaveTextContent('denied')
+    expect(archived).toHaveTextContent('by admin@bloombot.example')
+    expect(
+      within(screen.getByRole('navigation', { name: 'Console' })).getByRole(
+        'link',
+        { name: 'Courses' }
+      )
+    ).toHaveAttribute('aria-current', 'page')
+  })
+
+  it('searches the archived list and approves from it', async () => {
+    fetchAdminCourses.mockResolvedValue({ courses: [PENDING, DENIED] })
+    approveAdminCourse.mockResolvedValue({ approved: true })
+    renderAdmin({ route: { kind: 'admin-courses-archived' } })
+
+    const archived = await screen.findByTestId('admin-courses-archived')
+    expect(archived).not.toHaveTextContent('Web Design')
+    fireEvent.change(screen.getByLabelText('Search archived courses'), {
+      target: { value: 'nothing like it' },
+    })
+    expect(
+      screen.getByText('No archived courses match “nothing like it”.')
+    ).toBeInTheDocument()
+    fireEvent.click(screen.getByRole('button', { name: 'Clear' }))
+
+    fireEvent.click(screen.getByRole('button', { name: 'Approve' }))
+    const dialog = await screen.findByRole('dialog')
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Approve' }))
+
+    await waitFor(() =>
+      expect(approveAdminCourse).toHaveBeenCalledWith('course-3')
+    )
+    await waitFor(() => expect(fetchAdminCourses).toHaveBeenCalledTimes(2))
+  })
+
+  it('denies from the course’s own screen and refreshes it', async () => {
+    fetchAdminCourse.mockResolvedValue(DETAIL)
+    renderAdmin({ route: { kind: 'admin-course', courseId: 'course-1' } })
+
+    const dialog = await openDenyDialog()
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Deny' }))
+
+    await waitFor(() =>
+      expect(denyAdminCourse).toHaveBeenCalledWith('course-1')
+    )
+    await waitFor(() => expect(fetchAdminCourse).toHaveBeenCalledTimes(2))
+  })
+
+  it('shows a denied course as Denied, in its status and history, still approvable and not deniable', async () => {
+    fetchAdminCourse.mockResolvedValue({
+      ...DETAIL,
+      aiApprovalDeniedAt: Date.now(),
+      aiApprovalDeniedByEmail: 'admin@bloombot.example',
+      approvalEvents: [
+        {
+          id: 'event-1',
+          action: 'deny',
+          accountId: 'admin-1',
+          accountEmail: 'admin@bloombot.example',
+          createdAt: Date.now(),
+        },
+      ],
+    })
+    renderAdmin({ route: { kind: 'admin-course', courseId: 'course-1' } })
+
+    const history = await screen.findByRole('region', {
+      name: 'Approval history',
+    })
+    expect(history).toHaveTextContent(/^Approval historyDenied /)
+    expect(history).not.toHaveTextContent('Auto-approved')
+    expect(screen.queryByText('Pending approval')).not.toBeInTheDocument()
+    expect(
+      screen.getAllByText(/^Denied .* by admin@bloombot/)
+    ).not.toHaveLength(0)
+    expect(screen.getByRole('button', { name: 'Approve' })).toBeInTheDocument()
+    expect(
+      screen.queryByRole('button', { name: 'Deny' })
+    ).not.toBeInTheDocument()
   })
 })

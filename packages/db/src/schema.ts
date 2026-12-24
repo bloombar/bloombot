@@ -17,7 +17,7 @@
  * default would be one more thing to rewrite when the engine changes.
  */
 
-import { sql } from 'drizzle-orm'
+import { sql, getTableColumns } from 'drizzle-orm'
 import {
   check,
   index,
@@ -403,6 +403,15 @@ export const courses = sqliteTable(
       () => accounts.id
     ),
     aiApprovalDecidedAt: integer('ai_approval_decided_at'),
+    // ADMIN-16 — set when a platform administrator denies a pending course,
+    // which archives its approval request: it leaves the pending list for the
+    // archived one. `null` otherwise, and approving or revoking clears it.
+    // It counts only while it equals `aiApprovalDecidedAt` and the course is
+    // unapproved (`repos/course-approval.ts#isDenied`), so a decision written
+    // by a process that predates this column still supersedes it. Who denied
+    // it is in `course_approval_events`. Left out of `courseColumns` below:
+    // owner-facing reads never carry it.
+    aiApprovalDeniedAt: integer('ai_approval_denied_at'),
     // DATA-7 — the tombstone. A soft-deleted course answers nothing
     // (DATA-9's own "a record marked deleted answers no question on any
     // surface") — `@bloombot/core`'s own approval check refuses it the same
@@ -421,6 +430,14 @@ export const courses = sqliteTable(
     ),
   ]
 )
+
+// ADMIN-16 — every `courses` column an ordinary read returns. The denial is
+// the platform administrator's own note, so it is left out here and read only
+// through `repos/course-approval.ts`.
+// eslint-disable-next-line @typescript-eslint/no-unused-vars
+const { aiApprovalDeniedAt: _aiApprovalDeniedAt, ...ownerVisibleColumns } =
+  getTableColumns(courses)
+export const courseColumns = ownerVisibleColumns
 
 // CFG-4 — a Discord category belonging to a course. `ordering` is the
 // position categories are declared in — the YAML list's order today — kept
@@ -1048,12 +1065,14 @@ export const courseInstructionRevisions = sqliteTable(
 // would otherwise leave no trace that the course was ever revoked at all.
 // `accountId` is `null` for `'auto-approve'` — nobody decided it
 // (`repos/course-approval.ts`'s own module comment) — and always set for
-// `'approve'`/`'revoke'`, the two decisions a platform administrator makes
-// by hand (WEB-53, next slice).
+// `'approve'`/`'revoke'`/`'deny'`, the decisions a platform administrator
+// makes by hand (WEB-53, ADMIN-16).
 export const COURSE_APPROVAL_ACTIONS = [
   'auto-approve',
   'approve',
   'revoke',
+  // ADMIN-16 — a pending course's approval request was denied and archived.
+  'deny',
 ] as const
 export type CourseApprovalAction = (typeof COURSE_APPROVAL_ACTIONS)[number]
 
@@ -1078,7 +1097,7 @@ export const courseApprovalEvents = sqliteTable(
     ),
     check(
       'course_approval_events_action_check',
-      sql`${table.action} in ('auto-approve', 'approve', 'revoke')`
+      sql`${table.action} in ('auto-approve', 'approve', 'revoke', 'deny')`
     ),
   ]
 )

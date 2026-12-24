@@ -268,9 +268,11 @@ export function OrganizationDetail({
                         </AppLink>{' '}
                         <span className="text-neutral-500">
                           ·{' '}
-                          {course.aiApprovedAt === null
-                            ? 'Pending approval'
-                            : 'Approved'}{' '}
+                          {course.aiApprovedAt !== null
+                            ? 'Approved'
+                            : course.aiApprovalDeniedAt !== null
+                              ? 'Denied'
+                              : 'Pending approval'}{' '}
                           · {course.enrolmentCount} enrolled ·{' '}
                           {formatMicros(course.totalCostMicros)}
                         </span>

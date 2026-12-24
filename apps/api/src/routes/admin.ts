@@ -170,6 +170,8 @@ export interface AdminCourseBrief {
   title: string
   enabled: boolean
   aiApprovedAt: number | null
+  /** ADMIN-16 — set only while a denial stands, so these screens do not call a denied course pending. */
+  aiApprovalDeniedAt: number | null
   enrolmentCount: number
   totalCostMicros: number
 }
@@ -326,6 +328,9 @@ export interface AdminCourseDetail {
   aiApprovedByAccountId: string | null
   aiApprovedByEmail: string | null
   aiApprovalDecidedAt: number | null
+  // ADMIN-16 — both `null` unless the approval request stands denied.
+  aiApprovalDeniedAt: number | null
+  aiApprovalDeniedByEmail: string | null
   // ADMIN-9's own widening from ADMIN-6's settings-only read: the course's
   // approval history and its usage (COST-4/COST-7), and the people enrolled
   // in it (WEB-52's own naming) with their own usage — never a transcript
@@ -494,7 +499,8 @@ async function sweepStorage(
 function buildCourseBriefs(
   courseRows: courses.Course[],
   enrolmentCounts: enrolments.CourseEnrolmentCount[],
-  usageSummary: costLedger.OrganizationUsageSummary
+  usageSummary: costLedger.OrganizationUsageSummary,
+  denials: Map<string, courseApproval.CourseDenial>
 ): AdminCourseBrief[] {
   const enrolmentCountByCourseId = new Map(
     enrolmentCounts.map((row) => [row.courseId, row.count])
@@ -507,6 +513,7 @@ function buildCourseBriefs(
     title: course.title,
     enabled: course.enabled,
     aiApprovedAt: course.aiApprovedAt,
+    aiApprovalDeniedAt: denials.get(course.id)?.deniedAt ?? null,
     enrolmentCount: enrolmentCountByCourseId.get(course.id) ?? 0,
     totalCostMicros: usageByCourseId.get(course.id)?.costMicros ?? 0,
   }))
@@ -610,7 +617,8 @@ export function buildAdminRouter(deps: AdminRouterDependencies): Router {
       const courseBriefs = buildCourseBriefs(
         allCourseRows,
         enrolmentCounts,
-        usageSummary
+        usageSummary,
+        courseApproval.listDenialsForOrganization(organizationId, deps.db)
       )
       const courseBriefsByCourseId = new Map(
         courseBriefs.map((brief) => [brief.courseId, brief])
@@ -720,7 +728,12 @@ export function buildAdminRouter(deps: AdminRouterDependencies): Router {
       organizationName: organization.name,
       archivedAt: project.archivedAt,
       createdAt: project.createdAt,
-      courses: buildCourseBriefs(courseRows, enrolmentCounts, usageSummary),
+      courses: buildCourseBriefs(
+        courseRows,
+        enrolmentCounts,
+        usageSummary,
+        courseApproval.listDenialsForOrganization(organizationId, deps.db)
+      ),
     }
     res.status(200).json(body)
   })
@@ -948,6 +961,12 @@ export function buildAdminRouter(deps: AdminRouterDependencies): Router {
       approverEmails.set(accountId, email)
       return email
     }
+    // ADMIN-16 — the standing denial, if any.
+    const denial = courseApproval.findCourseDenial(
+      organizationId,
+      req.params.courseId,
+      deps.db
+    )
     const approvalEvents: AdminCourseApprovalEvent[] = approvalEventRows.map(
       (event) => ({
         id: event.id,
@@ -1072,6 +1091,10 @@ export function buildAdminRouter(deps: AdminRouterDependencies): Router {
       aiApprovedByAccountId: course.aiApprovedByAccountId,
       aiApprovedByEmail,
       aiApprovalDecidedAt: course.aiApprovalDecidedAt,
+      aiApprovalDeniedAt: denial?.deniedAt ?? null,
+      aiApprovalDeniedByEmail: denial?.accountId
+        ? resolveApproverEmail(denial.accountId)
+        : null,
       approvalEvents,
       usage: {
         totalCostMicros: courseUsage.totalCostMicros,
@@ -1213,6 +1236,46 @@ export function buildAdminRouter(deps: AdminRouterDependencies): Router {
   )
 
   /**
+   * ADMIN-16's Deny button: archives a pending course's approval request.
+   * Refused (409) for an approved course; denying twice succeeds without a
+   * second audit event. No email is sent. Approving (above) is how a denied
+   * course leaves the archived list.
+   */
+  router.post<{ courseId: string }>('/courses/:courseId/deny', (req, res) => {
+    if (!req.session) {
+      res.status(401).json({ error: 'not_signed_in' })
+      return
+    }
+    if (!isRequestFromPlatformAdministrator(req.session.accountId, deps.db)) {
+      res.status(403).json({ error: 'not_platform_administrator' })
+      return
+    }
+
+    const organizationId = courseApproval.findCourseOrganizationId(
+      req.params.courseId,
+      deps.db
+    )
+    const result = organizationId
+      ? courseApproval.denyCourse(
+          organizationId,
+          req.params.courseId,
+          req.session.accountId,
+          Date.now(),
+          deps.db
+        )
+      : 'not_found'
+    if (result === 'not_found') {
+      res.status(404).json({ error: 'course_not_found' })
+      return
+    }
+    if (result === 'already_approved') {
+      res.status(409).json({ error: 'course_already_approved' })
+      return
+    }
+    res.status(200).json({ denied: true })
+  })
+
+  /**
    * WEB-53's Unapprove button — always a deliberate revoke
    * (`courseApproval.revokeCourseApproval`'s own doc comment), which also
    * sets `aiApprovalDecidedAt` so `answerQuestion`'s lazy auto-approval
@@ -1284,7 +1347,17 @@ export function buildAdminRouter(deps: AdminRouterDependencies): Router {
       // route's own doc comment above). Not `course.aiApprovedAt === null`
       // alone: see that comment for why a never-decided course must still
       // fall through to `revokeCourseApproval` below.
-      if (course.aiApprovedAt === null && course.aiApprovalDecidedAt !== null) {
+      // ADMIN-16 — a denied course is decided too, but not plainly pending:
+      // it falls through, and the revoke clears the denial.
+      if (
+        course.aiApprovedAt === null &&
+        course.aiApprovalDecidedAt !== null &&
+        !courseApproval.findCourseDenial(
+          organizationId,
+          req.params.courseId,
+          deps.db
+        )
+      ) {
         res.status(200).json({ approved: false })
         return
       }

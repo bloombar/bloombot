@@ -8,7 +8,8 @@
  * `'auto-approve'` — the automatic rule (COST-8's own "a course belonging to
  * an administrator is approved automatically") has no human decision-maker
  * to record, unlike `'approve'`/`'revoke'`, which a platform administrator
- * always performs by hand (WEB-53). See `docs/DECISIONS.md` D-116.
+ * always performs by hand (WEB-53), as is `'deny'` (ADMIN-16). See
+ * `docs/DECISIONS.md` D-116 and D-155.
  *
  * Every function here is scoped by `organizationId`, its first parameter,
  * except `listCoursesForApproval` — a platform-administrator read spanning
@@ -16,12 +17,14 @@
  * `cost-ledger.ts#listOrganizationTotals` already is.
  */
 
-import { and, desc, eq, inArray, isNull } from 'drizzle-orm'
+import { and, desc, eq, inArray, isNotNull, isNull } from 'drizzle-orm'
 
-import type { Database, Executor } from '../client.js'
+import type { Database, Executor, TransactingExecutor } from '../client.js'
+import { writeTransaction } from '../client.js'
 import {
   accounts,
   courseApprovalEvents,
+  courseColumns,
   courses,
   memberships,
   organizations,
@@ -159,7 +162,12 @@ export function approveCourse(
 
   // Already approved — a no-op, not an error (this function's own doc
   // comment).
-  if (course.aiApprovedAt !== null) return course
+  if (course.aiApprovedAt !== null) return withoutDenial(course)
+
+  // ADMIN-16 — only an administrator's own `'approve'` overturns a denial.
+  // `answerQuestion` reads the course before calling this, so a denial can
+  // land in between; the automatic rule must not undo it.
+  if (action === 'auto-approve' && isDenied(course)) return undefined
 
   const updated = db
     .update(courses)
@@ -167,11 +175,12 @@ export function approveCourse(
       aiApprovedAt: now,
       aiApprovedByAccountId: accountId,
       aiApprovalDecidedAt: now,
+      aiApprovalDeniedAt: null,
     })
     .where(
       and(eq(courses.id, courseId), eq(courses.organizationId, organizationId))
     )
-    .returning()
+    .returning(courseColumns)
     .get()
   // Unreachable in practice — the same TEN-2 race every other repo function
   // in this package guards against rather than trusts away: the row was
@@ -210,6 +219,8 @@ export function revokeCourseApproval(
       aiApprovedAt: null,
       aiApprovedByAccountId: null,
       aiApprovalDecidedAt: now,
+      // ADMIN-16 — a revoked course is plainly pending, not denied.
+      aiApprovalDeniedAt: null,
     })
     .where(
       and(
@@ -218,7 +229,7 @@ export function revokeCourseApproval(
         isNull(courses.deletedAt)
       )
     )
-    .returning()
+    .returning(courseColumns)
     .get()
   if (!updated) return undefined
 
@@ -226,7 +237,134 @@ export function revokeCourseApproval(
   return updated
 }
 
-type Course = typeof courses.$inferSelect
+type Course = Omit<typeof courses.$inferSelect, 'aiApprovalDeniedAt'>
+
+/** Drops the administrator-only denial column from a full `courses` row. */
+function withoutDenial(row: typeof courses.$inferSelect): Course {
+  // eslint-disable-next-line @typescript-eslint/no-unused-vars
+  const { aiApprovalDeniedAt: _denied, ...course } = row
+  return course
+}
+
+/**
+ * ADMIN-16 — whether a course's approval request currently stands denied.
+ * A denial is superseded by any later decision: every one of those moves
+ * `aiApprovalDecidedAt`, including one written by code that does not know
+ * the denial column exists (a rollback, or a process still serving during a
+ * deploy), so the two timestamps are compared rather than the column trusted
+ * on its own.
+ */
+function isDenied(course: {
+  aiApprovedAt: number | null
+  aiApprovalDecidedAt: number | null
+  aiApprovalDeniedAt: number | null
+}): boolean {
+  return (
+    course.aiApprovedAt === null &&
+    course.aiApprovalDeniedAt !== null &&
+    course.aiApprovalDeniedAt === course.aiApprovalDecidedAt
+  )
+}
+
+/** ADMIN-16 — a standing denial: when, and which administrator. */
+export interface CourseDenial {
+  deniedAt: number
+  accountId: string | null
+}
+
+export type DenyCourseResult = 'denied' | 'already_approved' | 'not_found'
+
+/**
+ * ADMIN-16 — deny a pending course, archiving its approval request. The
+ * course itself is untouched: still unapproved, still enabled, still its
+ * owner's. Sets `aiApprovalDecidedAt`, so `answerQuestion`'s lazy
+ * auto-approval never approves it afterwards (COST-8).
+ *
+ * An approved course is refused (`'already_approved'`) and left as it was.
+ * Denying an already-denied course returns `'denied'` and writes nothing.
+ * `'not_found'` for a missing, soft-deleted or other organization's course.
+ */
+export function denyCourse(
+  organizationId: string,
+  courseId: string,
+  accountId: string,
+  now: number,
+  db: TransactingExecutor
+): DenyCourseResult {
+  return writeTransaction(db, (tx) => {
+    const scope = and(
+      eq(courses.id, courseId),
+      eq(courses.organizationId, organizationId),
+      isNull(courses.deletedAt)
+    )
+    const course = tx.select().from(courses).where(scope).get()
+    if (!course) return 'not_found'
+    if (course.aiApprovedAt !== null) return 'already_approved'
+    if (isDenied(course)) return 'denied'
+
+    tx.update(courses)
+      .set({ aiApprovalDecidedAt: now, aiApprovalDeniedAt: now })
+      .where(scope)
+      .run()
+    recordApprovalEvent(organizationId, courseId, 'deny', accountId, now, tx)
+    return 'denied'
+  })
+}
+
+/**
+ * ADMIN-16 — every course in `organizationId` whose denial still stands,
+ * keyed by course id. One read for the organization and project screens.
+ */
+export function listDenialsForOrganization(
+  organizationId: string,
+  db: Database
+): Map<string, CourseDenial> {
+  const rows = db
+    .select()
+    .from(courses)
+    .where(
+      and(
+        eq(courses.organizationId, organizationId),
+        isNotNull(courses.aiApprovalDeniedAt),
+        isNull(courses.deletedAt)
+      )
+    )
+    .all()
+  const events = db
+    .select()
+    .from(courseApprovalEvents)
+    .where(
+      and(
+        eq(courseApprovalEvents.organizationId, organizationId),
+        eq(courseApprovalEvents.action, 'deny')
+      )
+    )
+    .all()
+
+  return new Map(
+    rows.filter(isDenied).map((course) => [
+      course.id,
+      {
+        deniedAt: course.aiApprovalDeniedAt as number,
+        accountId:
+          events.find(
+            (event) =>
+              event.courseId === course.id &&
+              event.createdAt === course.aiApprovalDeniedAt
+          )?.accountId ?? null,
+      },
+    ])
+  )
+}
+
+/** ADMIN-16 — one course's standing denial, `undefined` when there is none. */
+export function findCourseDenial(
+  organizationId: string,
+  courseId: string,
+  db: Database
+): CourseDenial | undefined {
+  return listDenialsForOrganization(organizationId, db).get(courseId)
+}
 
 /**
  * `true` when `organizationId` is "an administrator's" own organization
@@ -350,6 +488,10 @@ export interface CourseForApproval {
    * "on" the moment `answerQuestion`'s lazy auto-approval next sees it.
    */
   aiApprovalDecidedAt: number | null
+  /** ADMIN-16 — when the approval request was denied; `null` unless the denial still stands, so it doubles as "is this course on the archived list". */
+  aiApprovalDeniedAt: number | null
+  /** ADMIN-16 — the denying account's email, `null` when not denied (or that account is deleted). */
+  aiApprovalDeniedByEmail: string | null
 }
 
 /**
@@ -373,6 +515,7 @@ export function listCoursesForApproval(db: Database): CourseForApproval[] {
       aiApprovedAt: courses.aiApprovedAt,
       aiApprovedByAccountId: courses.aiApprovedByAccountId,
       aiApprovalDecidedAt: courses.aiApprovalDecidedAt,
+      aiApprovalDeniedAt: courses.aiApprovalDeniedAt,
     })
     .from(courses)
     .innerJoin(projects, eq(projects.id, courses.projectId))
@@ -389,15 +532,34 @@ export function listCoursesForApproval(db: Database): CourseForApproval[] {
     .orderBy(desc(courses.createdAt))
     .all()
 
+  // ADMIN-16 — who denied each course whose denial still stands, from the
+  // history, in one read.
+  const denierByCourseId = new Map<string, string | null>()
+  if (rows.some(isDenied)) {
+    const deniedAtByCourseId = new Map(
+      rows.filter(isDenied).map((row) => [row.courseId, row.aiApprovalDeniedAt])
+    )
+    for (const event of db
+      .select()
+      .from(courseApprovalEvents)
+      .where(eq(courseApprovalEvents.action, 'deny'))
+      .all()) {
+      if (deniedAtByCourseId.get(event.courseId) === event.createdAt) {
+        denierByCourseId.set(event.courseId, event.accountId)
+      }
+    }
+  }
+
   // Approver emails, batched by id — the same "one extra query rather than
   // one per row" shape the owner-email lookup below already takes, over
   // only the (usually small) set of accounts this page's courses were
   // actually approved by.
   const approverAccountIds = [
     ...new Set(
-      rows
-        .map((row) => row.aiApprovedByAccountId)
-        .filter((id): id is string => id !== null)
+      [
+        ...rows.map((row) => row.aiApprovedByAccountId),
+        ...denierByCourseId.values(),
+      ].filter((id): id is string => id !== null)
     ),
   ]
   const approverEmailsByAccountId = new Map<string, string>()
@@ -460,6 +622,10 @@ export function listCoursesForApproval(db: Database): CourseForApproval[] {
     createdAt: row.createdAt,
     aiApprovedAt: row.aiApprovedAt,
     aiApprovalDecidedAt: row.aiApprovalDecidedAt,
+    aiApprovalDeniedAt: isDenied(row) ? row.aiApprovalDeniedAt : null,
+    aiApprovalDeniedByEmail:
+      approverEmailsByAccountId.get(denierByCourseId.get(row.courseId) ?? '') ??
+      null,
     aiApprovedByAccountId: row.aiApprovedByAccountId,
     aiApprovedByEmail:
       row.aiApprovedByAccountId === null

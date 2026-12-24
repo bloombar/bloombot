@@ -533,3 +533,196 @@ describe('courseApproval.findCourseOrganizationId (ADMIN-6, second review round)
     ).toBe(second.organizationId)
   })
 })
+
+describe('courseApproval.denyCourse (ADMIN-16)', () => {
+  /** Deny the seeded course at `now`, the owner standing in for an administrator. */
+  function seedDenied(now = 1000) {
+    testDb = createTestDatabase()
+    const seeded = seedOrganizationWithCourse(testDb)
+    const result = courseApproval.denyCourse(
+      seeded.organizationId,
+      seeded.course.id,
+      seeded.owner.id,
+      now,
+      testDb.db
+    )
+    expect(result).toBe('denied')
+    return seeded
+  }
+
+  const row = (courseId: string) =>
+    courseApproval
+      .listCoursesForApproval(testDb.db)
+      .find((course) => course.courseId === courseId)
+  const events = (organizationId: string, courseId: string) =>
+    courseApproval.listApprovalEventsForCourse(
+      organizationId,
+      courseId,
+      testDb.db
+    )
+
+  it('records who and when, leaving the course unapproved, enabled and decided', () => {
+    const { organizationId, course, owner } = seedDenied()
+
+    expect(row(course.id)).toMatchObject({
+      aiApprovedAt: null,
+      aiApprovalDecidedAt: 1000,
+      aiApprovalDeniedAt: 1000,
+      aiApprovalDeniedByEmail: owner.email,
+    })
+    expect(
+      courseApproval.findCourseDenial(organizationId, course.id, testDb.db)
+    ).toEqual({ deniedAt: 1000, accountId: owner.id })
+    expect(events(organizationId, course.id)).toMatchObject([
+      { action: 'deny', accountId: owner.id, createdAt: 1000 },
+    ])
+    expect(
+      courses.getCourse(organizationId, course.id, testDb.db)?.enabled
+    ).toBe(true)
+  })
+
+  it('denying twice writes nothing the second time', () => {
+    const { organizationId, course, owner } = seedDenied()
+
+    expect(
+      courseApproval.denyCourse(
+        organizationId,
+        course.id,
+        owner.id,
+        2000,
+        testDb.db
+      )
+    ).toBe('denied')
+    expect(events(organizationId, course.id)).toHaveLength(1)
+    expect(row(course.id)?.aiApprovalDeniedAt).toBe(1000)
+  })
+
+  it('refuses an approved course, changing nothing', () => {
+    testDb = createTestDatabase()
+    const { organizationId, course, owner } = seedOrganizationWithCourse(testDb)
+    courseApproval.approveCourse(
+      organizationId,
+      course.id,
+      owner.id,
+      'approve',
+      500,
+      testDb.db
+    )
+
+    expect(
+      courseApproval.denyCourse(
+        organizationId,
+        course.id,
+        owner.id,
+        1000,
+        testDb.db
+      )
+    ).toBe('already_approved')
+    expect(row(course.id)).toMatchObject({
+      aiApprovedAt: 500,
+      aiApprovalDecidedAt: 500,
+      aiApprovalDeniedAt: null,
+    })
+    expect(events(organizationId, course.id)).toHaveLength(1)
+  })
+
+  it('finds no course in another organization, or one that is soft-deleted', () => {
+    testDb = createTestDatabase()
+    const { organizationId, course, owner } = seedOrganizationWithCourse(testDb)
+    const deny = (orgId: string) =>
+      courseApproval.denyCourse(orgId, course.id, owner.id, 1000, testDb.db)
+
+    expect(deny(randomUUID())).toBe('not_found')
+    courses.softDeleteCourse(organizationId, course.id, owner.id, testDb.db)
+    expect(deny(organizationId)).toBe('not_found')
+    expect(events(organizationId, course.id)).toHaveLength(0)
+  })
+
+  it('is cleared by approving', () => {
+    const { organizationId, course, owner } = seedDenied()
+
+    courseApproval.approveCourse(
+      organizationId,
+      course.id,
+      owner.id,
+      'approve',
+      2000,
+      testDb.db
+    )
+
+    expect(row(course.id)).toMatchObject({
+      aiApprovedAt: 2000,
+      aiApprovalDeniedAt: null,
+      aiApprovalDeniedByEmail: null,
+    })
+  })
+
+  it('is cleared by revoking, leaving the course plainly pending', () => {
+    const { organizationId, course, owner } = seedDenied()
+
+    courseApproval.revokeCourseApproval(
+      organizationId,
+      course.id,
+      owner.id,
+      2000,
+      testDb.db
+    )
+
+    expect(row(course.id)).toMatchObject({
+      aiApprovedAt: null,
+      aiApprovalDeniedAt: null,
+    })
+  })
+
+  it('is superseded by a later decision that never touched the column (a rollback)', () => {
+    const { organizationId, course } = seedDenied()
+
+    // What the previous release's revoke writes.
+    testDb.db.$client
+      .prepare('update courses set ai_approval_decided_at = ? where id = ?')
+      .run(2000, course.id)
+
+    expect(row(course.id)?.aiApprovalDeniedAt).toBeNull()
+    expect(
+      courseApproval.findCourseDenial(organizationId, course.id, testDb.db)
+    ).toBeUndefined()
+  })
+
+  it('is not undone by the automatic approval rule', () => {
+    const { organizationId, course } = seedDenied()
+
+    expect(
+      courseApproval.approveCourse(
+        organizationId,
+        course.id,
+        null,
+        'auto-approve',
+        2000,
+        testDb.db
+      )
+    ).toBeUndefined()
+    expect(row(course.id)).toMatchObject({
+      aiApprovedAt: null,
+      aiApprovalDeniedAt: 1000,
+    })
+  })
+
+  it('never appears in an owner-facing course read', () => {
+    const { organizationId, course } = seedDenied()
+
+    const reads = [
+      courses.getCourse(organizationId, course.id, testDb.db),
+      courses.listCourses(organizationId, testDb.db)[0],
+      courses.setCourseInstructions(
+        organizationId,
+        course.id,
+        'Answer clearly.',
+        testDb.db
+      ),
+    ]
+    for (const read of reads) {
+      expect(read).toHaveProperty('aiApprovalDecidedAt', 1000)
+      expect(read).not.toHaveProperty('aiApprovalDeniedAt')
+    }
+  })
+})

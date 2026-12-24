@@ -1495,6 +1495,50 @@ describe('answerQuestion (COST-8): a course answers only once approved for AI us
     expect(model.calls).toHaveLength(0)
   })
 
+  it('never auto-approves a denied administrator-owned course (ADMIN-16)', async () => {
+    testDb = createTestDatabase()
+    const { organizationId, courseId, personId } = seedCourseAndPerson(
+      testDb.db,
+      { approve: false }
+    )
+    const owner = accounts.createAccount(
+      organizationId,
+      { email: 'admin@example.edu', displayName: 'Admin', role: 'owner' },
+      testDb.db
+    )
+    courseApproval.denyCourse(
+      organizationId,
+      courseId,
+      owner.id,
+      Date.now(),
+      testDb.db
+    )
+    const model = new FakeModelClient()
+
+    const result = await answerQuestion(
+      {
+        organizationId,
+        courseId,
+        personId,
+        surface: 'discord',
+        text: 'q',
+        day: '2026-01-01',
+      },
+      {
+        db: testDb.db,
+        model,
+        logger: createFakeLogger(),
+        isPlatformAdministratorEmail: (email) => email === owner.email,
+      }
+    )
+
+    expect(result).toEqual({ kind: 'declined-not-approved' })
+    expect(model.calls).toHaveLength(0)
+    expect(
+      courseApproval.findCourseDenial(organizationId, courseId, testDb.db)
+    ).toBeDefined()
+  })
+
   it('refuses a question in an unapproved, non-administrator-owned course even when the caller believes itself an administrator — no bypass', async () => {
     testDb = createTestDatabase()
     const { organizationId, courseId, personId } = seedCourseAndPerson(

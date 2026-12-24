@@ -1523,6 +1523,14 @@ export function unapproveAdminCourse(
   })
 }
 
+/** ADMIN-16's Deny button — archives a pending course's approval request. 409 for an approved course; idempotent otherwise. */
+export function denyAdminCourse(courseId: string): Promise<{ denied: true }> {
+  return request(`/admin/courses/${courseId}/deny`, {
+    method: 'POST',
+    body: {},
+  })
+}
+
 /** ADMIN-5's own "names exactly what will be deleted before it happens". */
 export function fetchDeletionPreview(
   organizationId: string

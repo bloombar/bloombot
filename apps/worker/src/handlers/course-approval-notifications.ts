@@ -18,7 +18,8 @@
  *    reasoning `@bloombot/mail#buildEmailSender`'s own module comment
  *    already applies to a missing mail transport, one level up.
  *  - **The course is no longer pending by the time this runs** — an
- *    administrator approved it while the job sat in the queue. Re-read here,
+ *    administrator approved or denied (ADMIN-16) it while the job sat in the
+ *    queue. Re-read here,
  *    not trusted from the payload: never send a stale "still pending"
  *    notification about a decision that has already been made.
  */
@@ -98,6 +99,22 @@ export function createCourseApprovalNotificationHandler(
       deps.logger.info(
         { organizationId: context.organizationId, courseId },
         'apps/worker: course was approved before this notification ran — not sending it'
+      )
+      return
+    }
+
+    // ADMIN-16 — denied while the job sat in the queue: the decision is made,
+    // so nothing is sent.
+    if (
+      courseApproval.findCourseDenial(
+        context.organizationId,
+        courseId,
+        context.db
+      )
+    ) {
+      deps.logger.info(
+        { organizationId: context.organizationId, courseId },
+        'apps/worker: course was denied before this notification ran — not sending it'
       )
       return
     }

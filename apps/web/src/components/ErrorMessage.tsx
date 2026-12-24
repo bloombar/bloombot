@@ -73,6 +73,13 @@ export function describeApiError(error: ApiError): {
     // ADMIN-5: the name typed to confirm a tenant deletion did not match —
     // named plainly so an administrator can just try again, not folded
     // into the generic `default` case below.
+    // ADMIN-16 — somebody else approved the course before it was denied.
+    case 'course_already_approved':
+      return {
+        headline:
+          'This course was approved before it could be denied, so nothing was changed. To withdraw the approval, use Unapprove.',
+        details: [],
+      }
     case 'confirmation_name_mismatch':
       return {
         headline: 'That name did not match — nothing was deleted.',

@@ -595,3 +595,10 @@ a second confirmation.
 
 **In scope:** SRV-13, WEB-83
 
+## Phase 52 — Denying a course's approval
+
+A platform administrator could only approve a pending course, so a course they would not approve sat in the
+pending list for good. This phase adds a Deny beside Approve that archives the approval request, and an
+archived list from which the course can still be approved.
+
+**In scope:** ADMIN-16

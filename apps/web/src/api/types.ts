@@ -806,6 +806,9 @@ export interface AdminCourseSummary {
   aiApprovedAt: number | null
   aiApprovedByAccountId: string | null
   aiApprovedByEmail: string | null
+  /** ADMIN-16 — set only while the approval request stands denied (the archived list). */
+  aiApprovalDeniedAt: number | null
+  aiApprovalDeniedByEmail: string | null
 }
 
 export interface AdminCoursesResponse {
@@ -843,6 +846,7 @@ export interface AdminCourseBrief {
   title: string
   enabled: boolean
   aiApprovedAt: number | null
+  aiApprovalDeniedAt: number | null
   enrolmentCount: number
   totalCostMicros: number
 }
@@ -891,7 +895,7 @@ export interface AdminProjectDetail {
 /** ADMIN-9 — one entry of a course's own approval history, the acting account's email resolved. Mirrors `apps/api`'s own `AdminCourseApprovalEvent` by hand. */
 export interface AdminCourseApprovalEvent {
   id: string
-  action: 'approve' | 'revoke' | 'auto-approve'
+  action: 'approve' | 'revoke' | 'auto-approve' | 'deny'
   accountId: string | null
   accountEmail: string | null
   createdAt: number
@@ -952,6 +956,8 @@ export interface AdminCourseDetail {
   aiApprovedByAccountId: string | null
   aiApprovedByEmail: string | null
   aiApprovalDecidedAt: number | null
+  aiApprovalDeniedAt: number | null
+  aiApprovalDeniedByEmail: string | null
   // ADMIN-9's own widening from ADMIN-6's settings-only read.
   approvalEvents: AdminCourseApprovalEvent[]
   usage: {

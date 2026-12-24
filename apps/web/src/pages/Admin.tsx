@@ -68,6 +68,7 @@ import {
   deleteAdminCourse,
   deleteAdminProject,
   deleteTenant,
+  denyAdminCourse,
   fetchAdminAccount,
   fetchAdminAccounts,
   fetchAdminCourse,
@@ -95,6 +96,7 @@ import { useModal } from '../components/modal/ModalProvider.js'
 import type { AdminRoute, Route } from '../routing/route.js'
 import { AccountDetail } from './admin/AccountDetail.js'
 import { AccountsList } from './admin/AccountsList.js'
+import { ArchivedCoursesView } from './admin/ArchivedCoursesView.js'
 import { AdminHealthFooter } from './admin/AdminHealthFooter.js'
 import { AdminNav } from './admin/AdminNav.js'
 import { CourseDetailView } from './admin/CourseDetail.js'
@@ -168,6 +170,8 @@ export function Admin({ route, navigate, onBack }: AdminScreenProps) {
   // WEB-53 — the one course currently mid-approve/unapprove, the same
   // "disable this row's own button while its own request is in flight"
   // shape `deletingId` above already gives Delete.
+  // ADMIN-16 — whether that decision is a denial.
+  const [denying, setDenying] = useState(false)
   const [decidingCourseId, setDecidingCourseId] = useState<string | undefined>(
     undefined
   )
@@ -344,7 +348,13 @@ export function Admin({ route, navigate, onBack }: AdminScreenProps) {
   }, [route.kind])
 
   useEffect(() => {
-    if (route.kind !== 'admin-courses') return
+    // ADMIN-16 — the archived list is read from the same response.
+    if (
+      route.kind !== 'admin-courses' &&
+      route.kind !== 'admin-courses-archived'
+    ) {
+      return
+    }
     refreshCourses()
   }, [route.kind, refreshCourses])
 
@@ -582,6 +592,39 @@ export function Admin({ route, navigate, onBack }: AdminScreenProps) {
     }
   }
 
+  // ADMIN-16 — Deny, confirmed like the two above (ADMIN-13) and shared by
+  // the pending list and the course's own screen.
+  const handleDeny = async (course: {
+    courseId: string
+    courseTitle: string
+  }) => {
+    setError(undefined)
+    const confirmed = await confirm({
+      title: `Deny ${course.courseTitle}?`,
+      description:
+        'This course moves to the archived courses. It stays unapproved and can still be approved later.',
+      confirmLabel: 'Deny',
+      destructive: true,
+    })
+    if (!confirmed) return
+
+    setDecidingCourseId(course.courseId)
+    setDenying(true)
+    try {
+      await denyAdminCourse(course.courseId)
+      refreshCurrentCourseScreen()
+    } catch (caught) {
+      if (caught instanceof ApiError) {
+        setError(caught)
+        // Refused because somebody else approved it: show that.
+        if (caught.status === 409) refreshCurrentCourseScreen()
+      } else throw caught
+    } finally {
+      setDecidingCourseId(undefined)
+      setDenying(false)
+    }
+  }
+
   // WEB-53's Unapprove button — the destructive direction (a course stops
   // answering the moment this lands), confirmed through this panel's one
   // modal, the same plain `confirm()` `components/CourseRows.tsx`'s own
@@ -665,10 +708,21 @@ export function Admin({ route, navigate, onBack }: AdminScreenProps) {
           courses={courses}
           failed={error !== undefined}
           decidingCourseId={decidingCourseId}
+          denying={denying}
           navigate={navigate}
           onApprove={handleApprove}
           onUnapprove={handleUnapprove}
+          onDeny={handleDeny}
           onBack={() => navigate({ kind: 'admin-organizations' })}
+        />
+      ) : route.kind === 'admin-courses-archived' ? (
+        <ArchivedCoursesView
+          courses={courses}
+          failed={error !== undefined}
+          decidingCourseId={decidingCourseId}
+          navigate={navigate}
+          onApprove={handleApprove}
+          onBack={() => navigate({ kind: 'admin-courses' })}
         />
       ) : route.kind === 'admin-course' ? (
         <CourseDetailView
@@ -677,10 +731,12 @@ export function Admin({ route, navigate, onBack }: AdminScreenProps) {
           notFound={courseNotFound}
           failed={error !== undefined}
           decidingCourseId={decidingCourseId}
+          denying={denying}
           deletingId={deletingId}
           navigate={navigate}
           onApprove={handleApprove}
           onUnapprove={handleUnapprove}
+          onDeny={handleDeny}
           onDelete={handleDeleteCourse}
           onBack={() => navigate({ kind: 'admin-courses' })}
         />

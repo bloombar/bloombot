@@ -28,6 +28,8 @@ const ROUTES: Route[] = [
   { kind: 'privacy' },
   { kind: 'terms' },
   { kind: 'platform-admin' },
+  // ADMIN-16 — the archived courses' own address.
+  { kind: 'admin-courses-archived' },
   { kind: 'admin-organizations' },
   { kind: 'admin-organization', organizationId: 'org-1' },
   { kind: 'admin-deletions' },
@@ -412,5 +414,17 @@ describe('legacyOrganizationSettingsRedirect (WEB-69)', () => {
   it('is undefined for an address it does not recognise, including not-found', () => {
     expect(legacyOrganizationSettingsRedirect('/o/org-1/nope')).toBeUndefined()
     expect(legacyOrganizationSettingsRedirect('/nonsense')).toBeUndefined()
+  })
+})
+
+describe('the archived courses address (ADMIN-16)', () => {
+  it('is the list, not a course whose id is "archived"', () => {
+    expect(parseRoute('/platform-admin/courses/archived')).toEqual({
+      kind: 'admin-courses-archived',
+    })
+    expect(parseRoute('/platform-admin/courses/course-1')).toEqual({
+      kind: 'admin-course',
+      courseId: 'course-1',
+    })
   })
 })

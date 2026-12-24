@@ -52,10 +52,12 @@ export function CourseDetailView({
   notFound,
   failed,
   decidingCourseId,
+  denying,
   deletingId,
   navigate,
   onApprove,
   onUnapprove,
+  onDeny,
   onDelete,
   onBack,
 }: {
@@ -65,6 +67,8 @@ export function CourseDetailView({
   notFound: boolean
   failed: boolean
   decidingCourseId: string | undefined
+  /** ADMIN-16 — whether the decision in flight is a denial, so Approve does not claim it. */
+  denying: boolean
   /** WEB-72/DATA-7 — the course id currently mid-delete, the same `deletingId` shape `admin/OrganizationDetail.tsx` already uses for ADMIN-5. */
   deletingId: string | undefined
   navigate: (route: Route, options?: { replace?: boolean }) => void
@@ -72,6 +76,7 @@ export function CourseDetailView({
   // `CoursesView`'s own `onApprove` takes.
   onApprove: (course: { courseId: string; courseTitle: string }) => void
   onUnapprove: (course: { courseId: string; courseTitle: string }) => void
+  onDeny: (course: { courseId: string; courseTitle: string }) => void
   onDelete: (courseId: string, courseTitle: string) => void
   onBack: () => void
 }) {
@@ -120,23 +125,41 @@ export function CourseDetailView({
             {course.courseTitle}
           </h2>
           <p className="text-xs text-neutral-400">
-            {course.aiApprovedAt === null
-              ? 'Pending approval'
-              : `Approved ${new Date(course.aiApprovedAt).toLocaleString()}${
+            {course.aiApprovedAt !== null
+              ? `Approved ${new Date(course.aiApprovedAt).toLocaleString()}${
                   course.aiApprovedByEmail
                     ? ` by ${course.aiApprovedByEmail}`
                     : ''
-                }`}
+                }`
+              : course.aiApprovalDeniedAt != null
+                ? `Denied ${new Date(course.aiApprovalDeniedAt).toLocaleString()}${
+                    course.aiApprovalDeniedByEmail
+                      ? ` by ${course.aiApprovalDeniedByEmail}`
+                      : ''
+                  }`
+                : 'Pending approval'}
           </p>
         </div>
         {course.aiApprovedAt === null ? (
-          <Button
-            variant="primary"
-            onClick={() => onApprove(course)}
-            disabled={deciding}
-          >
-            {deciding ? 'Approving…' : 'Approve'}
-          </Button>
+          <div className="flex shrink-0 flex-wrap gap-2">
+            <Button
+              variant="primary"
+              onClick={() => onApprove(course)}
+              disabled={deciding}
+            >
+              {deciding && !denying ? 'Approving…' : 'Approve'}
+            </Button>
+            {/* ADMIN-16 — nothing left to deny once denied. */}
+            {course.aiApprovalDeniedAt == null && (
+              <Button
+                variant="destructive"
+                onClick={() => onDeny(course)}
+                disabled={deciding}
+              >
+                {deciding && denying ? 'Denying…' : 'Deny'}
+              </Button>
+            )}
+          </div>
         ) : (
           <Button
             variant="destructive"
@@ -313,7 +336,9 @@ export function CourseDetailView({
                   ? 'Approved'
                   : event.action === 'revoke'
                     ? 'Unapproved'
-                    : 'Auto-approved'}{' '}
+                    : event.action === 'deny'
+                      ? 'Denied'
+                      : 'Auto-approved'}{' '}
                 {new Date(event.createdAt).toLocaleString()}
                 {event.accountEmail ? ` by ${event.accountEmail}` : ''}
               </li>

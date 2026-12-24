@@ -2026,3 +2026,143 @@ describe('WEB-72/DATA-7 — the console soft-deletes an account', () => {
     ).toBeDefined()
   })
 })
+
+describe('ADMIN-16 — a platform administrator denies a pending course', () => {
+  const send = (
+    app: Awaited<ReturnType<typeof buildTestApp>>,
+    method: 'get' | 'post',
+    path: string,
+    cookie?: string
+  ) => {
+    const agent = request(app)
+    const pending = agent[method](path).set('Origin', TEST_PUBLIC_APP_URL)
+    return cookie ? pending.set('Cookie', cookie) : pending
+  }
+
+  it('refuses a signed-out caller and a non-administrator, changing nothing', async () => {
+    testDb = createTestDatabase()
+    const caller = seedSignedInCaller(testDb.db)
+    const { organizationId, courseId } = seedTenantWithTranscript(testDb.db)
+    const app = await buildTestApp(testDb.db)
+    const path = `/admin/courses/${courseId}/deny`
+
+    expect((await send(app, 'post', path)).status).toBe(401)
+    expect((await send(app, 'post', path, caller.cookieHeader)).status).toBe(
+      403
+    )
+    expect(
+      courseApproval.findCourseDenial(organizationId, courseId, testDb.db)
+    ).toBeUndefined()
+  })
+
+  it('answers 404 for a course that does not exist', async () => {
+    testDb = createTestDatabase()
+    const admin = seedPlatformAdministrator(testDb.db)
+    const app = await buildTestApp(testDb.db)
+
+    const response = await send(
+      app,
+      'post',
+      `/admin/courses/${randomUUID()}/deny`,
+      admin.cookieHeader
+    )
+
+    expect(response.status).toBe(404)
+    expect(response.body).toEqual({ error: 'course_not_found' })
+  })
+
+  it('answers 409 for an approved course, leaving it approved', async () => {
+    testDb = createTestDatabase()
+    const admin = seedPlatformAdministrator(testDb.db)
+    const { organizationId, courseId } = seedTenantWithTranscript(testDb.db)
+    const app = await buildTestApp(testDb.db)
+    const base = `/admin/courses/${courseId}`
+    await send(app, 'post', `${base}/approve`, admin.cookieHeader)
+
+    const response = await send(app, 'post', `${base}/deny`, admin.cookieHeader)
+
+    expect(response.status).toBe(409)
+    expect(response.body).toEqual({ error: 'course_already_approved' })
+    expect(
+      coursesRepo.getCourse(organizationId, courseId, testDb.db)?.aiApprovedAt
+    ).not.toBeNull()
+  })
+
+  it('denies once, and the list, course, organization and project reads all carry it', async () => {
+    testDb = createTestDatabase()
+    const admin = seedPlatformAdministrator(testDb.db)
+    const { organizationId, courseId, projectId } = seedTenantWithTranscript(
+      testDb.db
+    )
+    const app = await buildTestApp(testDb.db)
+    const get = async (path: string) =>
+      (await send(app, 'get', path, admin.cookieHeader)).body as unknown
+
+    for (let attempt = 0; attempt < 2; attempt++) {
+      const response = await send(
+        app,
+        'post',
+        `/admin/courses/${courseId}/deny`,
+        admin.cookieHeader
+      )
+      expect(response.status).toBe(200)
+      expect(response.body).toEqual({ denied: true })
+    }
+
+    const events = courseApproval.listApprovalEventsForCourse(
+      organizationId,
+      courseId,
+      testDb.db
+    )
+    expect(events).toMatchObject([
+      { action: 'deny', accountId: admin.accountId },
+    ])
+    const deniedAt = events[0]!.createdAt
+    const adminEmail = accounts.getAccountById(
+      admin.accountId,
+      testDb.db
+    )!.email
+
+    const list = (await get('/admin/courses')) as {
+      courses: { courseId: string }[]
+    }
+    expect(
+      list.courses.find((course) => course.courseId === courseId)
+    ).toMatchObject({
+      aiApprovalDeniedAt: deniedAt,
+      aiApprovalDeniedByEmail: adminEmail,
+    })
+    expect(await get(`/admin/courses/${courseId}`)).toMatchObject({
+      aiApprovalDeniedAt: deniedAt,
+      aiApprovalDeniedByEmail: adminEmail,
+      approvalEvents: [{ action: 'deny', accountEmail: adminEmail }],
+    })
+    expect(await get(`/admin/projects/${projectId}`)).toMatchObject({
+      courses: [{ courseId, aiApprovalDeniedAt: deniedAt }],
+    })
+    expect(await get(`/admin/organizations/${organizationId}`)).toMatchObject({
+      projects: [{ courses: [{ courseId, aiApprovalDeniedAt: deniedAt }] }],
+    })
+  })
+
+  it('unapproving a denied course leaves it plainly pending, not denied', async () => {
+    testDb = createTestDatabase()
+    const admin = seedPlatformAdministrator(testDb.db)
+    const { organizationId, courseId } = seedTenantWithTranscript(testDb.db)
+    const app = await buildTestApp(testDb.db)
+    const base = `/admin/courses/${courseId}`
+    await send(app, 'post', `${base}/deny`, admin.cookieHeader)
+
+    await send(app, 'post', `${base}/unapprove`, admin.cookieHeader)
+
+    expect(
+      courseApproval.findCourseDenial(organizationId, courseId, testDb.db)
+    ).toBeUndefined()
+    expect(
+      courseApproval
+        .listApprovalEventsForCourse(organizationId, courseId, testDb.db)
+        .map((event) => event.action)
+        .sort()
+    ).toEqual(['deny', 'revoke'])
+  })
+})

@@ -5200,7 +5200,7 @@
   section: §21 Server Scaffolding on the Platform
   family: SRV
   phase: 51
-  status: In review
+  status: Done
   review: false
 - id: WEB-83
   title: Removing a category or channel asks whether to delete it from Discord too
@@ -5217,5 +5217,22 @@
   section: §51 Courses Without Discord
   family: WEB
   phase: 51
+  status: Done
+  review: false
+- id: ADMIN-16
+  title: A pending course can be denied, which archives its approval request
+  full: "A platform administrator can deny a course that is awaiting approval,
+    from the pending list and from the course's own screen, beside Approve.
+    Denying is confirmed first, naming the course and saying that it moves to
+    the archived courses and can still be approved later (ADMIN-13). A denied
+    course leaves the pending list and appears on an archived list with its own
+    address, reached from a link at the foot of the pending list, showing when
+    it was denied and by whom; that list can be searched and each course
+    approved from it. Denying archives the approval request, not the course: it
+    is not deleted, disabled or hidden from its owner, it stays unapproved, and
+    its owner sees what they saw before…"
+  section: §45 The Administrator Console as a Map of the Platform
+  family: ADMIN
+  phase: 52
   status: In review
   review: false

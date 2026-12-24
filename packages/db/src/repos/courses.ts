@@ -40,13 +40,15 @@ import {
   conversations,
   courseCategories,
   courseChannels,
+  courseColumns,
   courses,
   discordServerBindings,
   projects,
   type ConversationScope,
 } from '../schema.js'
 
-export type Course = typeof courses.$inferSelect
+// ADMIN-16 — without the denial column (`schema.ts#courseColumns`).
+export type Course = Omit<typeof courses.$inferSelect, 'aiApprovalDeniedAt'>
 export type CourseCategory = typeof courseCategories.$inferSelect
 export type CourseChannel = typeof courseChannels.$inferSelect
 type ProjectRow = typeof projects.$inferSelect
@@ -834,7 +836,7 @@ export function createCourse(
         discordServerId: discord.discordServerId,
         createdAt: Date.now(),
       })
-      .returning()
+      .returning(courseColumns)
       .get()
 
     const categories = insertCourseCategories(
@@ -864,7 +866,7 @@ export function getCourse(
 ): CourseWithCategories | undefined {
   // DATA-9 — a soft-deleted course cannot be opened at its own address.
   const courseRow = db
-    .select()
+    .select(courseColumns)
     .from(courses)
     .where(
       and(
@@ -942,7 +944,7 @@ export function listCourses(
     conditions.push(eq(courses.projectId, options.projectId))
   }
   return db
-    .select()
+    .select(courseColumns)
     .from(courses)
     .where(and(...conditions))
     .all()
@@ -1119,7 +1121,7 @@ export function updateCourse(
 ): SaveCourseResult | undefined {
   // DATA-9 — a soft-deleted course cannot be updated.
   const existing = db
-    .select()
+    .select(courseColumns)
     .from(courses)
     .where(
       and(
@@ -1237,7 +1239,7 @@ export function updateCourse(
           eq(courses.organizationId, organizationId)
         )
       )
-      .returning()
+      .returning(courseColumns)
       .get()
 
     // Replace categories and channels coherently: delete the old set, then
@@ -1313,7 +1315,7 @@ export function updateCourseSettings(
 ): SaveCourseResult | undefined {
   // DATA-9 — a soft-deleted course cannot have its settings updated.
   const existing = db
-    .select()
+    .select(courseColumns)
     .from(courses)
     .where(
       and(
@@ -1436,7 +1438,7 @@ export function updateCourseSettings(
           eq(courses.organizationId, organizationId)
         )
       )
-      .returning()
+      .returning(courseColumns)
       .get()
 
     // ACT-7, the whole point of this function: `projectId`, `categories` and
@@ -1507,7 +1509,7 @@ export function getCourseCategory(
   // DATA-9 — a category whose own course is soft-deleted resolves to
   // nothing either.
   const course = db
-    .select()
+    .select(courseColumns)
     .from(courses)
     .where(
       and(
@@ -1583,7 +1585,7 @@ export function getCourseChannel(
   // DATA-9 — a channel whose own course is soft-deleted resolves to nothing
   // either.
   const course = db
-    .select()
+    .select(courseColumns)
     .from(courses)
     .where(
       and(
@@ -1691,7 +1693,7 @@ export function addCourseCategory(
 ): CourseCategoryResult | undefined {
   // DATA-9 — a soft-deleted course gains no new category.
   const course = db
-    .select()
+    .select(courseColumns)
     .from(courses)
     .where(
       and(
@@ -2041,7 +2043,7 @@ export function enableCourse(
 ): EnableCourseResult | undefined {
   // DATA-9 — a soft-deleted course cannot be enabled.
   const existing = db
-    .select()
+    .select(courseColumns)
     .from(courses)
     .where(
       and(
@@ -2195,7 +2197,7 @@ export function setCourseInstructions(
     .where(
       and(eq(courses.id, courseId), eq(courses.organizationId, organizationId))
     )
-    .returning()
+    .returning(courseColumns)
     .get()
 }
 
@@ -2232,7 +2234,7 @@ export function setCourseVectorStoreIdIfUnset(
   // DATA-9 — the same read-back cannot answer for a soft-deleted course
   // either.
   return db
-    .select()
+    .select(courseColumns)
     .from(courses)
     .where(
       and(
@@ -2357,7 +2359,7 @@ export function softDeleteCourse(
           isNull(courses.deletedAt)
         )
       )
-      .returning()
+      .returning(courseColumns)
       .get()
     if (!course) return undefined
 
@@ -2394,7 +2396,7 @@ export function restoreCourse(
 ): Course | undefined {
   return writeTransaction(db, (tx) => {
     const existing = tx
-      .select()
+      .select(courseColumns)
       .from(courses)
       .where(
         and(
@@ -2427,7 +2429,7 @@ export function restoreCourse(
           eq(courses.deletedAt, deletedAt)
         )
       )
-      .returning()
+      .returning(courseColumns)
       .get()
   })
 }
@@ -2446,7 +2448,7 @@ export function listCoursesDeletedBefore(
   db: Database
 ): Course[] {
   return db
-    .select()
+    .select(courseColumns)
     .from(courses)
     .where(and(isNotNull(courses.deletedAt), lte(courses.deletedAt, cutoff)))
     .all()

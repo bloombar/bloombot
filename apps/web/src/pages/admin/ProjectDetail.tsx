@@ -158,9 +158,11 @@ export function ProjectDetail({
                       </AppLink>
                     </td>
                     <td className="py-1 pr-4 text-neutral-700">
-                      {course.aiApprovedAt === null
-                        ? 'Pending approval'
-                        : 'Approved'}
+                      {course.aiApprovedAt !== null
+                        ? 'Approved'
+                        : course.aiApprovalDeniedAt != null
+                          ? 'Denied'
+                          : 'Pending approval'}
                     </td>
                     <td className="py-1 pr-4 text-neutral-700">
                       {course.enrolmentCount}

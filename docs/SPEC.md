@@ -3480,6 +3480,23 @@ built from `PUBLIC_APP_URL` (TEN-4), never hard-coded. A deployment with no supp
 mail transport, sends nothing and records why rather than failing the operation that triggered it: a course is
 still created, and an approval is still revoked, when the mail cannot go out.
 
+#### ADMIN-16 A pending course can be denied, which archives its approval request
+
+A platform administrator can deny a course that is awaiting approval, from the pending list and from the
+course's own screen, beside Approve. Denying is confirmed first, naming the course and saying that it moves to
+the archived courses and can still be approved later (ADMIN-13). A denied course leaves the pending list and
+appears on an archived list with its own address, reached from a link at the foot of the pending list, showing
+when it was denied and by whom; that list can be searched and each course approved from it.
+
+Denying archives the approval request, not the course: it is not deleted, disabled or hidden from its owner, it
+stays unapproved, and its owner sees what they saw before (SURF-10). It is never approved automatically
+afterwards (COST-8). Only a pending course can be denied; denying an approved one is refused and changes
+nothing, and denying twice records one decision. Approving a denied course, or revoking it, ends the denial.
+Each denial is recorded in the course's approval history with who and when. No email is sent for a denial, and
+a pending-course notification (ADMIN-14) still waiting when a course is denied is not sent. Only a platform
+administrator can deny, and no owner action, import, export, duplication or assistant tool can set, copy or
+read a denial.
+
 ### 46. Landing Somewhere Usable
 
 #### WEB-67 An address a signed-in account cannot use takes them home, not to a dead end

@@ -52,7 +52,10 @@ export function AdminNav({
       key: 'courses',
       label: 'Courses',
       to: { kind: 'admin-courses' },
-      current: route.kind === 'admin-courses' || route.kind === 'admin-course',
+      current:
+        route.kind === 'admin-courses' ||
+        route.kind === 'admin-courses-archived' ||
+        route.kind === 'admin-course',
     },
     // ADMIN-10 — the Users list, and ADMIN-11's own account screen marking
     // it current, the same "detail marks its parent list current" shape

@@ -11,6 +11,7 @@ import { useState } from 'react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { ApiError } from '../src/api/client.js'
+import { courseDeletionRecorder } from '../src/hooks/course-deletion-outcomes.js'
 import type {
   Course,
   CourseDiscordDeletionOffer,
@@ -80,6 +81,7 @@ const OFFER: CourseDiscordDeletionOffer = {
   serverId: 'guild-1',
   serverName: 'CS Guild',
   categoryNames: ['Week 1', 'Students'],
+  studentChannelCount: 3,
 }
 
 const preview = (discord: CourseDiscordDeletionOffer = OFFER) => ({
@@ -229,8 +231,11 @@ describe.each(PLACES)(
 
       const last = await dialog()
       for (const said of [
-        'Discord server “CS Guild” the categories “Week 1”, “Students”',
+        'From the Discord server “CS Guild”: It deletes the categories “Week 1”, “Students”',
         'including channels the course does not list and students’ channels',
+        'holding another course’s student channels is not deleted',
+        'private student channels roster import made for this course, wherever they are in that server (3 on record)',
+        'any category that leaves empty and no other course lists',
         'lost permanently',
         'starts immediately',
         'cannot be undone, even though the course itself can be restored',
@@ -310,7 +315,7 @@ describe.each(PLACES)(
 
       const only = await dialog()
       expect(only).toHaveTextContent(
-        'Its Discord categories cannot be deleted from here, because no Discord server is connected.'
+        'Its Discord channels cannot be deleted from here, because no Discord server is connected.'
       )
       expect(
         within(only).queryByRole('button', {
@@ -465,6 +470,96 @@ describe('a dialog answered after moving on (WEB-85)', () => {
     expect(
       screen.getByText('The course “Web Design” was deleted from Bloombot.')
     ).toBeInTheDocument()
+  })
+})
+
+describe('the outcome and the request (WEB-85)', () => {
+  it("shows only this organization's deletions", async () => {
+    const record = courseDeletionRecorder()
+    for (const organizationId of ['org-1', 'org-2']) {
+      record({
+        organizationId,
+        courseId: `course-of-${organizationId}`,
+        courseTitle: `Title of ${organizationId}`,
+        jobs: undefined,
+      })
+    }
+    renderWithModal(<Harness start={listRoute} />)
+
+    expect(await screen.findByText(/Title of org-1/)).toBeInTheDocument()
+    expect(screen.queryByText(/Title of org-2/)).toBeNull()
+  })
+
+  it('follows the student channels’ job, in counts', async () => {
+    mocks.deleteDiscordCourse.mockResolvedValue({
+      deletions: [],
+      studentChannels: { jobId: 'job-s' },
+    })
+    mocks.previewDeleteCourse.mockResolvedValue(
+      preview({ ...OFFER, categoryNames: [] } as CourseDiscordDeletionOffer)
+    )
+    mocks.getJobStatus.mockResolvedValue({
+      id: 'job-s',
+      status: 'succeeded',
+      attempts: 1,
+      lastError: null,
+      result: { deletedChannelCount: 4, deletedCategoryCount: 1 },
+    })
+    renderWithModal(<Harness start={listRoute} />)
+    await PLACES[1]!.open()
+    await press('Also delete from Discord')
+    expect(await dialog()).toHaveTextContent('The course lists no categories.')
+    await typeTitle()
+    await press('Delete')
+
+    expect(
+      await screen.findByText(
+        'Deleted private student channels from Discord: 4. Categories left empty and deleted: 1.',
+        {},
+        { timeout: 5_000 }
+      )
+    ).toBeInTheDocument()
+  })
+
+  it('has the editor wait for the deletion before reading the course again', async () => {
+    mocks.deleteDiscordCourse.mockReturnValue(new Promise(() => {}))
+    renderWithModal(<Harness start={editorRoute('course-1')} />)
+    fireEvent.click(
+      await screen.findByRole('button', { name: 'Delete course' })
+    )
+    await press('Also delete from Discord')
+    await typeTitle()
+    await press('Delete course')
+    await waitFor(() => expect(mocks.deleteDiscordCourse).toHaveBeenCalled())
+
+    act(() => goTo(editorRoute('course-2')))
+    await screen.findByDisplayValue('Databases')
+    mocks.getCourse.mockClear()
+    act(() => goTo(editorRoute('course-1')))
+    await settle()
+
+    expect(mocks.getCourse).not.toHaveBeenCalled()
+  })
+
+  it('asks nothing when the preview arrives over another course', async () => {
+    let answer!: (value: unknown) => void
+    mocks.previewDeleteCourse.mockReturnValue(
+      new Promise((resolve) => {
+        answer = resolve
+      })
+    )
+    renderWithModal(<Harness start={editorRoute('course-1')} />)
+    fireEvent.click(
+      await screen.findByRole('button', { name: 'Delete course' })
+    )
+    act(() => goTo(editorRoute('course-2')))
+    await screen.findByDisplayValue('Databases')
+
+    await act(async () => answer(preview()))
+    await settle()
+
+    expect(screen.queryByRole('dialog')).toBeNull()
+    nothingSent()
   })
 })
 

@@ -82,7 +82,7 @@
  * pushes by default and only replaces when told to.
  */
 
-import { useCallback, useEffect, useState } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 
 import { resolveDefaultOrganization } from './account-default-organization.js'
 import { ApiError, fetchMe } from './api/client.js'
@@ -100,6 +100,7 @@ import { Invitation } from './pages/Invitation.js'
 import { JoinLink } from './pages/JoinLink.js'
 import { Organizations } from './pages/Organizations.js'
 import { RedeemLink } from './pages/RedeemLink.js'
+import { forgetCourseDeletions } from './hooks/course-deletion-outcomes.js'
 import { Shell } from './pages/Shell.js'
 import { SignIn } from './pages/SignIn.js'
 import { Home } from './pages/Home.js'
@@ -439,6 +440,22 @@ export function App() {
   useEffect(() => {
     refreshSession()
   }, [refreshSession])
+
+  // WEB-85: what one person deleted is not shown to the next. Cleared on
+  // sign-out, and when a different account turns out to be signed in.
+  const signedInAccountRef = useRef<string | undefined>(undefined)
+  useEffect(() => {
+    if (session.kind === 'signed-out') {
+      signedInAccountRef.current = undefined
+      forgetCourseDeletions()
+    } else if (session.kind === 'signed-in') {
+      const previous = signedInAccountRef.current
+      if (previous !== undefined && previous !== session.account.id) {
+        forgetCourseDeletions()
+      }
+      signedInAccountRef.current = session.account.id
+    }
+  }, [session])
 
   // WEB-34: `/` itself is never rendered — once the session resolves, this
   // replaces it with the account's own canonical landing address

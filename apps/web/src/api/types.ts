@@ -1123,6 +1123,8 @@ export type CourseDiscordDeletionOffer =
       serverId: string
       serverName: string | null
       categoryNames: string[]
+      /** Student channels roster import has on record for the course. */
+      studentChannelCount: number
     }
   | { uses: true; available: false; reason: string }
 

@@ -1,6 +1,6 @@
 /**
  * SRV-15/WEB-85, end to end: an owner deletes one course from Bloombot only
- * and another from Discord too.
+ * and another from Discord too, a student channel on record included.
  *
  * Real: the browser, `apps/api`, a throwaway SQLite database, the actions and
  * `apps/worker`'s own deletion handler. Not real: Discord — a loopback fake
@@ -12,6 +12,16 @@ import { randomUUID } from 'node:crypto'
 import { expect, test } from '@playwright/test'
 
 import {
+  accounts,
+  closeDatabase,
+  courses,
+  memberships,
+  openDatabase,
+  people,
+  rosterChannelAssignments,
+} from '@bloombot/db'
+
+import {
   deletionJobs,
   runDeletionJobs,
 } from './support/discord-deletion-jobs.js'
@@ -19,9 +29,39 @@ import {
   bindDiscordServer,
   chooseDiscordServer,
 } from './support/discord-server.js'
+import { E2E_DATABASE_PATH } from './support/env.js'
 import { FakeDiscordGuildServer } from './support/fake-discord-guild-server.js'
 import { navigateTo } from './support/navigate.js'
 import { signIn } from './support/sign-in.js'
+
+/** Records `channelId` as a student's own in the course, as roster import does. */
+function recordStudentChannel(
+  email: string,
+  courseTitle: string,
+  channelId: string
+): void {
+  const db = openDatabase(E2E_DATABASE_PATH)
+  try {
+    const account = accounts.getAccountByEmail(email, db)!
+    const [membership] = memberships.listMembershipsForAccount(account.id, db)
+    const { organizationId } = membership!
+    const course = courses
+      .listCourses(organizationId, db)
+      .find((row) => row.title === courseTitle)!
+    const person = people.resolvePersonByIdentity(
+      organizationId,
+      { surface: 'discord', externalId: `e2e-${channelId}` },
+      db
+    )
+    rosterChannelAssignments.recordChannelAssignment(
+      organizationId,
+      { courseId: course.id, personId: person.id, discordChannelId: channelId },
+      db
+    )
+  } finally {
+    closeDatabase(db)
+  }
+}
 
 test('a course is deleted from Bloombot only, and another with its Discord categories too (SRV-15, WEB-85)', async ({
   page,
@@ -56,6 +96,7 @@ test('a course is deleted from Bloombot only, and another with its Discord categ
       category('cat-goes', gone.category),
       channel('g-general', 'general', 'cat-goes'),
       channel('g-undeclared', 'a-students-channel', 'cat-goes'),
+      { id: 'student-loose', type: 0, name: 'a-student', parent_id: null },
     ])
     const guildIds = () =>
       (discordServer.guildChannelsFor(guildId) as { id: string }[]).map(
@@ -82,6 +123,9 @@ test('a course is deleted from Bloombot only, and another with its Discord categ
       await expect(page.getByRole('tab', { name: 'General' })).toBeVisible()
       await toList()
     }
+
+    // What a roster import would have recorded for the second course.
+    recordStudentChannel(email, gone.title, 'student-loose')
 
     // From the row menu, from Bloombot only.
     await page
@@ -125,7 +169,7 @@ test('a course is deleted from Bloombot only, and another with its Discord categ
       .getByRole('button', { name: 'Also delete from Discord' })
       .click()
     await expect(dialog).toContainText(
-      `Discord server “${guildId}” the category “${gone.category}”`
+      `From the Discord server “${guildId}”: It deletes the category “${gone.category}”`
     )
     await dialog.getByLabel('Course title').fill(gone.title)
     await dialog.getByRole('button', { name: 'Delete course' }).click()
@@ -138,10 +182,15 @@ test('a course is deleted from Bloombot only, and another with its Discord categ
     await expect(
       page.getByText(`The course “${gone.title}” was deleted from Bloombot.`)
     ).toBeVisible()
-    expect(deletionJobs(email)).toHaveLength(1)
+    expect(deletionJobs(email)).toHaveLength(2)
     await runDeletionJobs(email, discordServer)
     await expect(
       page.getByText(`Deleted the category “${gone.category}” from Discord.`)
+    ).toBeVisible({ timeout: 10_000 })
+    await expect(
+      page.getByText(
+        'Deleted private student channels from Discord: 1. Categories left empty and deleted: 0.'
+      )
     ).toBeVisible({ timeout: 10_000 })
     expect(guildIds()).toEqual(['cat-stays', 's-general'])
   } finally {

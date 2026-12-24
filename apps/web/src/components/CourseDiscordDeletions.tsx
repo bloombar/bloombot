@@ -1,7 +1,7 @@
 /**
  * WEB-85: says what became of each course deleted from Discord too, after the
- * screen that asked has gone — one `DiscordDeletionStatus` per category, or
- * that no answer came back.
+ * screen that asked has gone — one `DiscordDeletionStatus` per job (each
+ * category, and the student channels), or that no answer came back.
  */
 
 import {
@@ -35,8 +35,15 @@ export function CourseDiscordDeletions({
               key={jobId}
               organizationId={organizationId}
               jobId={jobId}
-              target="category"
-              label={`the category “${categoryName}”`}
+              {...(categoryName === undefined
+                ? {
+                    target: 'student-channels' as const,
+                    label: 'the private student channels',
+                  }
+                : {
+                    target: 'category' as const,
+                    label: `the category “${categoryName}”`,
+                  })}
             />
           ))}
         </>

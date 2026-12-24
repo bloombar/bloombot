@@ -14829,7 +14829,7 @@ Save sent `null`. A slow network could do the same to a real owner.
 - **Undeclared channels go with their category.** Discord has no "delete category and contents", and leaving handmade
   or student channels orphaned is not what "delete the category" says. The confirmation states it.
 - **Ambiguity refuses.** Two matches in the server, any course using the server (the edited one included) that still
-  declares the name, a course that might be using it, or a server that is gone or undecidable: nothing is deleted.
+  declares the name, a course that might be using it, or a server that is gone or undecidable: nothing is deleted. (D-158 adds: another live course's student channel refuses too.)
 - **The request carries what was confirmed.** A rename keeps a row's id, so an id alone could delete something the
   dialog never named. Names and server id are required and compared exactly.
 - **The job re-checks before each deletion.** The name may be declared again while it waits or retries. The check is
@@ -14925,19 +14925,31 @@ A sync (or scaffold) of such a course tried to add a 51st, and failed with a bar
 
 - **A new action, not a flag on `courses.softDelete`.** It takes what the person confirmed and queues jobs;
   "Bloombot only" stays the unchanged path. The owner check is one function, `requireCourseDeleter`, used by both.
-- **One category job each, from SRV-13.** The worker handler is unchanged. The course is already deleted, so it
-  no longer declares the names; restoring it declares them again, which stops any job not yet run.
+- **One category job each, from SRV-13, and one for student channels.** Roster import creates
+  `… STUDENTS NN` categories without listing them on the course; only `roster_channel_assignments` says whose a
+  channel is. So the listed categories alone would leave this course's students behind.
+- **Another live course's student channel stops a job** before its first deletion, for every SRV-13 target too.
+  Two terms of a course share a title, so also the category base name, and one term can list the category the
+  other fills. A channel has one record at most (unique index), so the student job needs no such skip.
+- **The student job records the categories it saw in its own payload** before deleting. A retry finds the
+  channels gone and could not otherwise tell which categories they emptied. It leaves listed categories to their
+  own jobs, so neither reports the other's work as "not found". A `404` on deletion counts as done.
+- **Each job carries the course's `deletedAt`** and stops unless the course is still deleted at that moment.
+  Restoring and then deleting again without Discord must not revive an old request. SRV-13's jobs, and any queued
+  before this, carry none and behave as before.
 - **All or nothing.** A category another course declares refuses the whole request. Deleting the others would
   leave a course deleted with Discord half-cleared by a choice nobody made.
 - **The course is excluded by id from the declaration check** (`excludeCourseId`), so the preview, asked before
   anything is deleted, and the action ask one question.
-- **The offer comes from `courses.previewDelete`** (not on MCP), so a row menu need not load the course.
+- **The offer comes from `courses.previewDelete`** (not on MCP), so a row menu need not load the course. Its
+  count of student channels informs; it is not compared, since the dialog names them whatever the number.
 - **The outcome is held outside React** (`hooks/course-deletion-outcomes.ts`) and shown by `ProjectsPanel`. The
   editor navigates away and the row, possibly with its list, is removed, so neither can hold it; a module store
-  also survives switching tabs while the request is in flight. A reload forgets it; the jobs stay on the Jobs
-  screen.
+  also survives switching tabs while the request is in flight. A reload forgets it, as does signing out or a
+  different account signing in; the jobs stay on the Jobs screen.
 - **A refusal is shown where it was asked**, since the course is still there. If the person has left that course
   by then it is not shown, as for any delete.
 - **No answer means unknown.** The editor leaves for the course list, which is read afresh, rather than offering
   its Delete button again.
-
+- **Accepted:** with several workers, a sync or roster import already running could re-create channels, and only
+  the editor knows a sync is running.

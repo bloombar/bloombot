@@ -295,6 +295,30 @@ export function completeJob(
     .get()
 }
 
+/**
+ * Rewrites a running job's own payload, so that a later attempt knows what
+ * this one saw before it changed things (SRV-15). Does nothing to a job that
+ * is not running: a finished job's payload stays cleared (JOB-6).
+ */
+export function updateRunningJobPayload(
+  organizationId: string,
+  jobId: string,
+  payload: unknown,
+  db: Database
+): void {
+  assertPayloadProvided(payload)
+  db.update(jobs)
+    .set({ payload: JSON.stringify(payload), updatedAt: Date.now() })
+    .where(
+      and(
+        eq(jobs.id, jobId),
+        eq(jobs.organizationId, organizationId),
+        eq(jobs.status, 'running')
+      )
+    )
+    .run()
+}
+
 /** What a retryable failure records: why, and when the next attempt becomes claimable. */
 export interface RetryFailure {
   reason: string

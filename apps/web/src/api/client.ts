@@ -897,15 +897,19 @@ export function deleteDiscordChannel(
 }
 
 /**
- * SRV-15: delete a course (as `softDeleteCourse` does) *and* its categories,
- * with every channel inside them, from its Discord server. The course is gone
- * when this resolves; each category's deletion is one of the returned jobs.
+ * SRV-15: delete a course (as `softDeleteCourse` does) *and*, from its Discord
+ * server, its categories with every channel inside them and the student
+ * channels roster import made for it. The course is gone when this resolves;
+ * the Discord half is the returned jobs.
  */
 export function deleteDiscordCourse(
   organizationId: string,
   /** What the person confirmed; the server refuses if any of it has changed. */
   input: { courseId: string; serverId: string; categoryNames: string[] }
-): Promise<{ deletions: { jobId: string; categoryName: string }[] }> {
+): Promise<{
+  deletions: { jobId: string; categoryName: string }[]
+  studentChannels: { jobId: string } | null
+}> {
   return dispatchAction(organizationId, 'discordServers.deleteCourse', input)
 }
 

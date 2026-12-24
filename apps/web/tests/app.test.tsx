@@ -9,10 +9,12 @@
  * and neither was `fetchMe()` rejecting outright (finding 3).
  */
 
-import { screen, fireEvent, waitFor, within } from '@testing-library/react'
+import { act, screen, fireEvent, waitFor, within } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { App } from '../src/App.js'
+import { CourseDiscordDeletions } from '../src/components/CourseDiscordDeletions.js'
+import { courseDeletionRecorder } from '../src/hooks/course-deletion-outcomes.js'
 import { renderWithModal } from './helpers/render-with-modal.js'
 import { ApiError } from '../src/api/client.js'
 import { PENDING_INSTALL_ORG_KEY } from '../src/components/InstallButton.js'
@@ -42,6 +44,7 @@ const {
   getChatMessages,
   requestSignInLink,
   getPersonLinkStatus,
+  signOut,
 } = vi.hoisted(() => ({
   fetchMe: vi.fn(),
   completeDiscordInstall: vi.fn(),
@@ -68,6 +71,7 @@ const {
   // WEB-34 — what a signed-out deep link actually carries: the destination
   // is handed to `requestSignInLink`, so this is where it can be observed.
   requestSignInLink: vi.fn(),
+  signOut: vi.fn(),
 }))
 
 vi.mock('../src/api/client.js', async () => {
@@ -90,6 +94,7 @@ vi.mock('../src/api/client.js', async () => {
     getChatMessages,
     requestSignInLink,
     getPersonLinkStatus,
+    signOut,
   }
 })
 
@@ -1516,5 +1521,76 @@ describe('App — a deep link followed while signed out keeps its address', () =
       await screen.findByRole('heading', { level: 1, name: 'Bloombot' })
     ).toBeInTheDocument()
     expect(screen.getByTestId('bloombot-logo')).toBeInTheDocument()
+  })
+})
+
+describe('App — whose course deletions are shown (WEB-85)', () => {
+  const signedIn = (id: string) => ({
+    account: {
+      id,
+      email: `${id}@example.edu`,
+      isPlatformAdministrator: false,
+      memberships: [
+        { organizationId: 'org-1', organizationName: 'Org', role: 'owner' },
+      ],
+      connectedOrganizations: [],
+    },
+  })
+  // The panel shows one too when it is on screen, so there may be several.
+  const notices = () =>
+    screen.queryAllByRole('region', { name: /^Deletion of/ })
+
+  /**
+   * Signs in, records an outcome, signs out and answers the session check with
+   * `next`. The notice is rendered beside the app, so it can be seen whatever
+   * screen the app is on.
+   */
+  async function signOutThen(next: unknown) {
+    fetchMe.mockResolvedValueOnce(signedIn('account-1'))
+    fetchMe.mockResolvedValue(next)
+    signOut.mockResolvedValue(undefined)
+    listProjects.mockResolvedValue([])
+    listDiscordServers.mockResolvedValue([])
+    window.history.replaceState(null, '', '/o/org-1/projects')
+    renderWithModal(
+      <>
+        <App />
+        <CourseDiscordDeletions organizationId="org-1" />
+      </>
+    )
+    fireEvent.click(
+      await screen.findByRole('button', { name: 'Open navigation menu' })
+    )
+    const record = courseDeletionRecorder()
+    const outcome = {
+      organizationId: 'org-1',
+      courseId: 'course-1',
+      courseTitle: 'Web Design',
+      jobs: undefined,
+    }
+    act(() => record(outcome))
+    expect(notices().length).toBeGreaterThan(0)
+
+    fireEvent.click(screen.getByRole('button', { name: 'Sign out' }))
+    await waitFor(() => expect(fetchMe).toHaveBeenCalledTimes(2))
+    await act(() => new Promise<void>((resolve) => setTimeout(resolve, 0)))
+    return () => act(() => record(outcome))
+  }
+
+  it.each([
+    ['signing out', { account: null }],
+    ['signing in as somebody else', signedIn('account-2')],
+  ])('forgets them on %s, a late answer included', async (_, next) => {
+    const answerLate = await signOutThen(next)
+
+    expect(notices()).toHaveLength(0)
+    answerLate()
+    expect(notices()).toHaveLength(0)
+  })
+
+  it('keeps them while the same account stays signed in', async () => {
+    await signOutThen(signedIn('account-1'))
+
+    expect(notices().length).toBeGreaterThan(0)
   })
 })

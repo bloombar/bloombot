@@ -1445,7 +1445,9 @@ than as deleted: a channel renamed in Discord is still there. Nothing is deleted
 when more than one category or channel in the server matches the name, when the server is no longer connected,
 or when a course using that server, including the one being edited, still declares the same category, or the
 same channel in it (a category with no channels declares `temp`). A course whose server cannot be told counts
-as using it. The job asks these again immediately before each deletion, on every attempt, and fails without
+as using it. Nor is anything deleted when a channel about to go is recorded by roster import as a student's own
+in another course that is not deleted (that import need not list the category it uses); the failure names the
+category and that course, never the channel. The job asks these again immediately before each deletion, on every attempt, and fails without
 retrying if any now holds; what an earlier attempt deleted stays deleted. A rate limit is waited out as Discord
 asks, within a bound, or left to a later attempt. The job keeps a count of deleted channels, not their names.
 The action is not offered to assistants over MCP.
@@ -1479,16 +1481,23 @@ result or the logs; the result carries at most the number left out. The action i
 
 An owner deleting one course (DATA-7) can, in the same request, delete from the course's Discord server every
 category the course lists, with every channel inside each, including channels the course does not list and
-students' channels. The course is soft-deleted and one category deletion (SRV-13) is queued per category, all in
-one transaction, so either everything is requested or nothing changes. Two listed names Discord would match as
-the same queue one deletion. Discord roles are not touched.
+students' channels, and every student channel roster import has on record for the course. The course is
+soft-deleted and its deletions are queued in one transaction, so either everything is requested or nothing
+changes: one category deletion (SRV-13) per listed category, two names Discord would match as the same queueing
+one, and, if any student channel is on record, one job for those. Discord roles are not touched.
+
+The student channel job deletes the recorded channels found in that server, wherever they are, and nothing it
+has no record for. It then deletes any category that held one of them, only if a fresh listing shows it empty,
+no course that is not deleted declares it, and the course did not list it (that has its own job). A retry still
+knows which categories those were. A channel already gone counts as done. Its result holds counts only.
 
 The request states the server and the category names the person confirmed, and is refused if any differs from
 what is stored, including a category added or removed since. It is also refused when no single connected server
-can be told, or when another course that counts under SRV-13 declares any of the categories; the refusal names
-that course and category. Each deletion then runs under SRV-13's rules. Restoring the course within its
-retention window does not bring back what Discord has deleted; a deletion not yet run stops once the course is
-restored. The action is not offered to assistants over MCP.
+can be told, when the course has neither a listed category nor a student channel on record, or when another
+course that counts under SRV-13 declares any of the categories; that refusal names the course and category.
+Each job runs under SRV-13's rules. Every job belongs to the one deletion that queued it: once the course has
+been restored, the job deletes nothing more, whatever happens to the course afterwards. Restoring does not
+bring back what Discord has deleted. The action is not offered to assistants over MCP.
 
 ### 22. Roster Import on the Platform
 
@@ -3892,15 +3901,18 @@ category that names a person, the screen says so. A failure is shown and the for
 
 Deleting one course, from its Danger zone or its row's menu, asks first whether to delete it from Bloombot only
 or from the Discord server as well (SRV-15), when the saved course uses Discord, one connected server can be
-told, it lists at least one category and no other course declares any of them. The course's title is then typed,
-as before, and that is the final confirmation. For Discord it names the server and the categories, says every
-channel inside them goes too, including unlisted and students' channels, that messages are lost permanently,
-that the deletion starts immediately and cannot be undone although the course can be restored for a while, and
+told, it lists at least one category or has a student channel on record, and no other course declares any of
+its categories. The course's title is then typed, as before, and that is the final confirmation. For Discord it
+names the server and the listed categories and says every channel inside them goes too, including unlisted and
+students' channels, except that a category holding another course's student channels is left; that the private
+student channels roster import made for the course go wherever they are in that server, with how many are on
+record, as does any category that leaves empty and no other course lists; that messages are lost permanently,
+that the deletion starts immediately and cannot be undone although the course can be restored for a while; and
 that Discord roles are left alone. Where a course uses Discord but the deletion cannot be offered, the prompt
 says why. The editor also does not offer it while a sync (WEB-84) runs. Cancelling either dialog, or answering
 one after moving to another course or screen, changes nothing.
 
-What happens in Discord, per category, stays visible on the project screens after the course and its row are
-gone, until dismissed or the page is reloaded. If no answer arrives, the screen says it is not known whether the
-course was deleted, and to check before trying again.
-
+What happens in Discord, per category and for the student channels, stays visible on the project screens after
+the course and its row are gone, until dismissed, the page is reloaded, the person signs out or a different
+account signs in. If no answer arrives, the screen says it is not known whether the course was deleted, and to
+check before trying again.

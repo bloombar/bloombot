@@ -18,7 +18,9 @@
  * it deletes.
  *
  * SRV-15: `discordServers.deleteCourse` does the same for a whole course —
- * it soft-deletes it and queues one category deletion per listed category.
+ * it soft-deletes it, queues one category deletion per listed category and,
+ * if roster import made student channels for it, one job for those. Each of
+ * its jobs carries the deletion's timestamp, and stops once that is gone.
  *
  * Deliberately not exposed over MCP (`apps/mcp/src/tool-surface.ts`).
  */
@@ -29,6 +31,7 @@ import {
   discordServers,
   jobs,
   normalizeCategoryName,
+  rosterChannelAssignments,
   writeTransaction,
   type Executor,
 } from '@bloombot/db'
@@ -154,20 +157,17 @@ function requireUndeclared(
 /** Queue the Discord half. The payload is a snapshot: the rows are about to be gone. */
 function enqueueDeletion(
   organizationId: string,
-  payload:
-    | {
-        target: 'category'
-        courseId: string
-        guildId: string
-        categoryName: string
-      }
-    | {
-        target: 'channel'
-        courseId: string
-        guildId: string
-        categoryName: string
-        channelName: string
-      },
+  payload: {
+    courseId: string
+    guildId: string
+    /** Set by a course deletion (SRV-15): the job stops once it no longer holds. */
+    courseDeletedAt?: number
+  } & (
+    | { target: 'category'; categoryName: string }
+    | { target: 'channel'; categoryName: string; channelName: string }
+    /** `listedCategoryNames` have jobs of their own, so this one leaves them. */
+    | { target: 'student-channels'; listedCategoryNames: string[] }
+  ),
   db: Executor
 ): { jobId: string } {
   const job = jobs.enqueueJob(
@@ -342,6 +342,8 @@ export type CourseDiscordDeletionOffer =
       serverId: string
       serverName: string | null
       categoryNames: string[]
+      /** Student channels roster import has on record for the course. */
+      studentChannelCount: number
     }
   | { uses: true; available: false; reason: string }
 
@@ -354,8 +356,16 @@ export function courseDiscordDeletionOffer(
   if (!course.discordEnabled) return { uses: false }
   const unavailable = (reason: string) =>
     ({ uses: true, available: false, reason }) as const
-  if (course.categories.length === 0) {
-    return unavailable('the course lists no categories')
+  const studentChannelCount =
+    rosterChannelAssignments.listCourseAssignedChannelIds(
+      organizationId,
+      course.id,
+      db
+    ).length
+  if (course.categories.length === 0 && studentChannelCount === 0) {
+    return unavailable(
+      'the course lists no categories and has no student channels on record'
+    )
   }
   const guild = resolveGuild(organizationId, course, db)
   if (!guild.ok) return unavailable(guild.reason)
@@ -377,6 +387,7 @@ export function courseDiscordDeletionOffer(
     serverId: guild.serverId,
     serverName: guild.serverName,
     categoryNames: course.categories.map((category) => category.name),
+    studentChannelCount,
   }
 }
 
@@ -385,12 +396,14 @@ const deleteCourseInputSchema = z.strictObject({
   /** The Discord server the person was shown and confirmed. */
   serverId: z.string().min(1),
   /** Every category name the person was shown, one per listed category. */
-  categoryNames: z.array(z.string().min(1)).min(1),
+  categoryNames: z.array(z.string().min(1)),
 })
 type DeleteCourseInput = z.infer<typeof deleteCourseInputSchema>
 
 export interface DeleteDiscordCourseResult {
   deletions: { jobId: string; categoryName: string }[]
+  /** The job for roster import's student channels, if it recorded any. */
+  studentChannels: { jobId: string } | null
 }
 
 export const deleteDiscordCourseAction: Action<
@@ -401,7 +414,7 @@ export const deleteDiscordCourseAction: Action<
 > = {
   name: 'discordServers.deleteCourse',
   description:
-    "Delete a course and delete its categories, with every channel inside them, from the course's Discord server. The course can be restored for a while; the Discord messages are lost permanently. The Discord deletions run as background jobs. Only an existing owner of the organization may call this.",
+    "Delete a course and delete from the course's Discord server its categories, with every channel inside them, and the student channels roster import made for it. The course can be restored for a while; the Discord messages are lost permanently. The Discord deletions run as background jobs. Only an existing owner of the organization may call this.",
   inputSchema: deleteCourseInputSchema,
   policy: {
     descriptor: { resource: 'course', access: 'write' },
@@ -439,18 +452,46 @@ export const deleteDiscordCourseAction: Action<
         )
       }
 
-      if (!courses.softDeleteCourse(organizationId, course.id, deleterId, tx)) {
-        throw new ActionRefusedError()
+      const hasStudentChannels =
+        rosterChannelAssignments.listCourseAssignedChannelIds(
+          organizationId,
+          course.id,
+          tx
+        ).length > 0
+      if (names.length === 0 && !hasStudentChannels) {
+        throw new ActionConflictError({
+          message: `Nothing was deleted: course "${course.title}" lists no categories and has no student channels on record.`,
+        })
       }
+
+      const courseDeletedAt = courses.softDeleteCourse(
+        organizationId,
+        course.id,
+        deleterId,
+        tx
+      )?.deletedAt
+      if (typeof courseDeletedAt !== 'number') throw new ActionRefusedError()
+      const job = { courseId: course.id, guildId, courseDeletedAt }
       return {
         deletions: names.map((categoryName) => ({
           categoryName,
           ...enqueueDeletion(
             organizationId,
-            { target: 'category', courseId: course.id, guildId, categoryName },
+            { ...job, target: 'category', categoryName },
             tx
           ),
         })),
+        studentChannels: hasStudentChannels
+          ? enqueueDeletion(
+              organizationId,
+              {
+                ...job,
+                target: 'student-channels',
+                listedCategoryNames: names,
+              },
+              tx
+            )
+          : null,
       }
     }),
 }

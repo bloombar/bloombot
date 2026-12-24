@@ -6,7 +6,15 @@
 
 import { randomUUID } from 'node:crypto'
 
-import { accounts, courses, discordServers, jobs, projects } from '@bloombot/db'
+import {
+  accounts,
+  courses,
+  discordServers,
+  jobs,
+  people,
+  projects,
+  rosterChannelAssignments,
+} from '@bloombot/db'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 
 import { previewDeleteCourseAction } from '../src/actions/courses.js'
@@ -581,6 +589,7 @@ describe('discordServers.deleteCourse (SRV-15)', () => {
           courseId: course.id,
           guildId: serverId,
           categoryName,
+          courseDeletedAt: expect.any(Number) as number,
         },
       }))
     )
@@ -716,6 +725,82 @@ describe('discordServers.deleteCourse (SRV-15)', () => {
   })
 })
 
+describe('discordServers.deleteCourse with student channels (SRV-15)', () => {
+  /** Records one student channel for `forCourse`, as roster import does. */
+  function recordStudentChannel(forCourse: string) {
+    const person = people.resolvePersonByIdentity(
+      organizationId,
+      { surface: 'discord', externalId: randomUUID() },
+      testDb.db
+    )
+    rosterChannelAssignments.recordChannelAssignment(
+      organizationId,
+      {
+        courseId: forCourse,
+        personId: person.id,
+        discordChannelId: randomUUID(),
+      },
+      testDb.db
+    )
+  }
+  const remove = (categoryNames: string[]) =>
+    dispatch(
+      deleteDiscordCourseAction,
+      { courseId: course.id, serverId, categoryNames },
+      context()
+    )
+
+  it('queues one job for them, stamped like the others', async () => {
+    recordStudentChannel(course.id)
+
+    const result = await remove(['Week 1', 'Week 2'])
+
+    const job = queued().find((row) => row.id === result.studentChannels!.jobId)
+    expect(JSON.parse(job!.payload!)).toEqual({
+      target: 'student-channels',
+      courseId: course.id,
+      guildId: serverId,
+      courseDeletedAt: expect.any(Number) as number,
+      listedCategoryNames: ['Week 1', 'Week 2'],
+    })
+    expect(queued()).toHaveLength(3)
+  })
+
+  it('queues none without a record, even where another course has one', async () => {
+    recordStudentChannel(createCourse([], { title: 'Other' }).id)
+
+    const result = await remove(['Week 1', 'Week 2'])
+
+    expect(result.studentChannels).toBeNull()
+    expect(queued()).toHaveLength(2)
+  })
+
+  it('takes a course that lists no category, and says how many it has', async () => {
+    course = createCourse([])
+    recordStudentChannel(course.id)
+
+    expect(
+      (
+        await dispatch(
+          previewDeleteCourseAction,
+          { courseId: course.id },
+          context()
+        )
+      ).discord
+    ).toMatchObject({ categoryNames: [], studentChannelCount: 1 })
+    await expect(remove([])).resolves.toMatchObject({ deletions: [] })
+  })
+
+  it('refuses when there is nothing at all to delete', async () => {
+    course = createCourse([])
+
+    await expect(remove([])).rejects.toThrow(/no student channels on record/)
+    expect(
+      courses.getCourse(organizationId, course.id, testDb.db)
+    ).toBeDefined()
+  })
+})
+
 describe('courses.previewDelete: what it offers from Discord (SRV-15)', () => {
   const offer = async () =>
     (
@@ -737,6 +822,7 @@ describe('courses.previewDelete: what it offers from Discord (SRV-15)', () => {
       serverId,
       serverName: 'CS Guild',
       categoryNames: ['Week 1', 'Week 2'],
+      studentChannelCount: 0,
     })
   })
 
@@ -752,7 +838,7 @@ describe('courses.previewDelete: what it offers from Discord (SRV-15)', () => {
       () => {
         course = createCourse([])
       },
-      'the course lists no categories',
+      'the course lists no categories and has no student channels on record',
     ],
     [
       'no server',

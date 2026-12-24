@@ -2380,6 +2380,24 @@ export function softDeleteCourse(
 }
 
 /**
+ * SRV-15: when `courseId` was soft-deleted; `null` if it is not deleted (or
+ * was restored), `undefined` if there is no such course here (TEN-2).
+ */
+export function getCourseDeletedAt(
+  organizationId: string,
+  courseId: string,
+  db: Executor
+): number | null | undefined {
+  return db
+    .select({ deletedAt: courses.deletedAt })
+    .from(courses)
+    .where(
+      and(eq(courses.id, courseId), eq(courses.organizationId, organizationId))
+    )
+    .get()?.deletedAt
+}
+
+/**
  * DATA-7 — restore a soft-deleted course: read its own `deletedAt` first
  * (unfiltered — the DATA-9 convention test's own named "a restore"
  * exception, the same reason `organizations.ts#restoreOrganization` needs

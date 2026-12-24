@@ -13,11 +13,11 @@
  * (TEN-5).
  */
 
-import { and, eq } from 'drizzle-orm'
+import { and, eq, inArray, isNull, ne } from 'drizzle-orm'
 
 import type { Executor, TransactingExecutor } from '../client.js'
 import { writeTransaction } from '../client.js'
-import { rosterChannelAssignments } from '../schema.js'
+import { courses, rosterChannelAssignments } from '../schema.js'
 
 export type RosterChannelAssignment =
   typeof rosterChannelAssignments.$inferSelect
@@ -93,6 +93,52 @@ export function listAssignedDiscordChannelIds(
     .where(eq(rosterChannelAssignments.organizationId, organizationId))
     .all()
     .map((row) => row.id)
+}
+
+/** SRV-15: every channel id remembered as some person's own in this course, deleted or not. */
+export function listCourseAssignedChannelIds(
+  organizationId: string,
+  courseId: string,
+  db: Executor
+): string[] {
+  return db
+    .select({ id: rosterChannelAssignments.discordChannelId })
+    .from(rosterChannelAssignments)
+    .where(
+      and(
+        eq(rosterChannelAssignments.organizationId, organizationId),
+        eq(rosterChannelAssignments.courseId, courseId)
+      )
+    )
+    .all()
+    .map((row) => row.id)
+}
+
+/**
+ * SRV-13: the title of a course, other than `courseId` and not deleted, that
+ * one of `channelIds` belongs to as a student's own channel, if any does. A
+ * channel has at most one such record (the unique index on its id).
+ */
+export function findOtherCourseOwningChannel(
+  organizationId: string,
+  channelIds: string[],
+  courseId: string,
+  db: Executor
+): string | undefined {
+  if (channelIds.length === 0) return undefined
+  return db
+    .select({ title: courses.title })
+    .from(rosterChannelAssignments)
+    .innerJoin(courses, eq(courses.id, rosterChannelAssignments.courseId))
+    .where(
+      and(
+        eq(rosterChannelAssignments.organizationId, organizationId),
+        inArray(rosterChannelAssignments.discordChannelId, channelIds),
+        ne(rosterChannelAssignments.courseId, courseId),
+        isNull(courses.deletedAt)
+      )
+    )
+    .get()?.title
 }
 
 /**

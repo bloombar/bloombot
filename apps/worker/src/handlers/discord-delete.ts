@@ -1,17 +1,25 @@
 /**
- * The `discordServers.delete` job handler (SRV-13): deletes one category, or
- * one channel, that a person explicitly asked to have deleted.
- * `@bloombot/actions`' `discordServers.deleteCategory`/`.deleteChannel`
- * (`actions/discord-deletions.ts`) have already removed the declaration and
- * checked nothing else declares it; this handler works from the names they
- * snapshotted into the payload.
+ * The `discordServers.delete` job handler (SRV-13, SRV-15): deletes one
+ * category, one channel, or a deleted course's student channels, that a person
+ * explicitly asked to have deleted. `@bloombot/actions`'
+ * `discordServers.deleteCategory`/`.deleteChannel`/`.deleteCourse`
+ * (`actions/discord-deletions.ts`) have already removed the declaration (or
+ * the course) and checked nothing else declares it; this handler works from
+ * what they snapshotted into the payload.
  *
  * This is the only caller of `DiscordRestClient#deleteGuildChannel`. Rules:
  *
  *  - Names are matched as `discord-scaffold.ts` matches them. More than one
  *    match means the target is uncertain: nothing is deleted.
  *  - No match means it is already gone, which counts as success.
- *  - Nothing outside the matched category is ever deleted.
+ *  - For a category or channel, nothing outside the matched category is ever
+ *    deleted.
+ *  - Another live course's student channel (roster import records whose each
+ *    is) stops the whole job before it deletes anything.
+ *  - Student channels are found by record alone, wherever they are. A category
+ *    that held one is deleted only if that leaves it empty, no live course
+ *    declares it and it is not one the course listed (that has its own job).
+ *  - A job queued by deleting a course stops once the course is restored.
  *  - A category's channels go first and the category last, so a retry after a
  *    partial failure can still find what is left.
  *  - Immediately before every deletion, on every attempt: the server is still
@@ -25,9 +33,12 @@
  */
 
 import {
+  courses,
   discordDeclarations,
   discordServers,
+  jobs,
   normalizeCategoryName,
+  rosterChannelAssignments,
 } from '@bloombot/db'
 import type { JobContext, JobHandler } from '@bloombot/jobs'
 import {
@@ -62,18 +73,31 @@ export interface DiscordDeleteHandlerDependencies {
 export interface DiscordDeleteReport {
   courseId: string
   guildId: string
-  target: 'category' | 'channel'
-  /** `true` when nothing by that name was found — already deleted, or renamed in Discord. */
+  target: 'category' | 'channel' | 'student-channels'
+  /** `true` when there was nothing to find — already deleted, or renamed in Discord. */
   notFound: boolean
-  /** How many channels this attempt deleted, the category itself not counted. A count only: their names can be students'. */
+  /** How many channels this attempt deleted, categories not counted. A count only: their names can be students'. */
   deletedChannelCount: number
+  /** For `student-channels`: categories this attempt deleted once they were empty. */
+  deletedCategoryCount?: number
 }
 
 type DeletePayload = {
   courseId: string
   guildId: string
-  categoryName: string
-} & ({ target: 'category' } | { target: 'channel'; channelName: string })
+  /** Present when deleting the course queued this job. */
+  courseDeletedAt?: number
+} & (
+  | { target: 'category'; categoryName: string }
+  | { target: 'channel'; categoryName: string; channelName: string }
+  | {
+      target: 'student-channels'
+      courseDeletedAt: number
+      listedCategoryNames: string[]
+      /** Ids of the categories an earlier attempt saw holding the channels. */
+      categoryIds?: string[]
+    }
+)
 
 /** A refusal no retry can change. */
 function refusal(message: string): Error {
@@ -86,17 +110,49 @@ function parsePayload(raw: unknown): DeletePayload {
   const payload = (raw ?? {}) as Record<string, unknown>
   const isText = (value: unknown): value is string =>
     typeof value === 'string' && value.length > 0
-  const { target, courseId, guildId, categoryName, channelName } = payload
-  if (isText(courseId) && isText(guildId) && isText(categoryName)) {
-    if (target === 'category') {
-      return { target, courseId, guildId, categoryName }
+  const isTextList = (value: unknown): value is string[] =>
+    Array.isArray(value) && value.every(isText)
+  const {
+    target,
+    courseId,
+    guildId,
+    categoryName,
+    channelName,
+    courseDeletedAt,
+    listedCategoryNames,
+    categoryIds,
+  } = payload
+  // A stamp that cannot be read must not be mistaken for none.
+  const stampOk =
+    courseDeletedAt === undefined || typeof courseDeletedAt === 'number'
+  if (isText(courseId) && isText(guildId) && stampOk) {
+    const base = {
+      courseId,
+      guildId,
+      ...(typeof courseDeletedAt === 'number' ? { courseDeletedAt } : {}),
     }
-    if (target === 'channel' && isText(channelName)) {
-      return { target, courseId, guildId, categoryName, channelName }
+    if (target === 'category' && isText(categoryName)) {
+      return { ...base, target, categoryName }
+    }
+    if (target === 'channel' && isText(categoryName) && isText(channelName)) {
+      return { ...base, target, categoryName, channelName }
+    }
+    if (
+      target === 'student-channels' &&
+      typeof courseDeletedAt === 'number' &&
+      isTextList(listedCategoryNames)
+    ) {
+      return {
+        ...base,
+        target,
+        courseDeletedAt,
+        listedCategoryNames,
+        ...(isTextList(categoryIds) ? { categoryIds } : {}),
+      }
     }
   }
   throw refusal(
-    'payload must name a target, courseId, guildId and categoryName (and channelName for a channel)'
+    'payload must name a target, courseId, guildId and what to delete'
   )
 }
 
@@ -119,11 +175,13 @@ export function createDiscordDeleteHandler(
     context: JobContext
   ): Promise<DiscordDeleteReport> => {
     const payload = parsePayload(rawPayload)
-    const { guildId, categoryName } = payload
+    const { guildId, courseId } = payload
     const what =
-      payload.target === 'channel'
-        ? `the channel "${payload.channelName}" in "${categoryName}"`
-        : `the category "${categoryName}"`
+      payload.target === 'student-channels'
+        ? 'the student channels'
+        : payload.target === 'channel'
+          ? `the channel "${payload.channelName}" in "${payload.categoryName}"`
+          : `the category "${payload.categoryName}"`
 
     // Checked now, not only when the job was queued: a server disconnected
     // since (or one that was never this organization's) is not touched.
@@ -140,41 +198,189 @@ export function createDiscordDeleteHandler(
         )
       }
     }
-    // A course may have declared the name again since the job was queued.
-    const requireStillUnwanted = () => {
-      requireConnected()
-      const found = discordDeclarations.findDiscordDeclaration(
+    // A course deletion's job belongs to that one deletion: restored since (and
+    // perhaps deleted again, without Discord) means it is no longer wanted.
+    const requireStillDeleted = () => {
+      if (
+        payload.courseDeletedAt !== undefined &&
+        courses.getCourseDeletedAt(
+          context.organizationId,
+          courseId,
+          context.db
+        ) !== payload.courseDeletedAt
+      ) {
+        throw refusal(
+          `stopped deleting ${what}: the course has been restored since this was asked`
+        )
+      }
+    }
+    const declaredBy = (categoryName: string, channelName?: string) =>
+      discordDeclarations.findDiscordDeclaration(
         context.organizationId,
         {
           guildId,
           categoryName,
-          ...(payload.target === 'channel'
-            ? { channelName: payload.channelName }
-            : {}),
+          ...(channelName === undefined ? {} : { channelName }),
         },
         normalizeChannelName,
         context.db
       )
-      if (found) {
-        throw refusal(
-          `stopped deleting ${what}: course "${found.courseTitle}" declares it again`
-        )
-      }
+    // Says nothing about which channel: it is named after a student.
+    const requireNoOtherCoursesChannels = (channelIds: string[]) => {
+      const title = rosterChannelAssignments.findOtherCourseOwningChannel(
+        context.organizationId,
+        channelIds,
+        courseId,
+        context.db
+      )
+      if (title === undefined) return
+      throw refusal(
+        payload.target === 'channel'
+          ? `stopped: what was asked to be deleted in the category "${payload.categoryName}" is a student channel of course "${title}"`
+          : `stopped deleting ${what}: it holds a student channel of course "${title}"`
+      )
     }
 
-    requireConnected()
-    const channels = await deps.discordRestClient.listGuildChannels(
-      deps.botToken,
-      guildId
-    )
+    const list = () =>
+      deps.discordRestClient.listGuildChannels(deps.botToken, guildId)
+    let waitBudgetMs = deps.rateLimitBudgetMs ?? DEFAULT_RATE_LIMIT_BUDGET_MS
+    const minWaitMs = deps.rateLimitMinWaitMs ?? DEFAULT_RATE_LIMIT_MIN_WAIT_MS
     const report: DiscordDeleteReport = {
-      courseId: payload.courseId,
+      courseId,
       guildId,
       target: payload.target,
       notFound: false,
       deletedChannelCount: 0,
     }
 
+    /**
+     * Deletes one channel or category, waiting out rate limits. `stillWanted`
+     * runs as late as it can, and again after any wait; it throws to stop the
+     * job. One already gone counts as deleted (the client treats `404` so).
+     */
+    const deleteOne = async (
+      id: string,
+      stillWanted: () => void
+    ): Promise<void> => {
+      for (;;) {
+        stillWanted()
+        try {
+          await deps.discordRestClient.deleteGuildChannel(deps.botToken, id)
+          return
+        } catch (error) {
+          const waitMs =
+            error instanceof DiscordRequestError && error.status === 429
+              ? error.retryAfterMs === undefined
+                ? undefined
+                : Math.max(error.retryAfterMs, minWaitMs)
+              : undefined
+          if (waitMs !== undefined && waitMs <= waitBudgetMs) {
+            waitBudgetMs -= waitMs
+            await new Promise((resolve) => setTimeout(resolve, waitMs))
+            continue
+          }
+          const soFar =
+            payload.target === 'channel'
+              ? ''
+              : ` (${report.deletedChannelCount} channels deleted by this attempt${context.attempts > 1 ? '; earlier attempts may have deleted others' : ''})`
+          throw deletionFailure(
+            `discordServers.delete: could not finish deleting ${what}${soFar}`,
+            error
+          )
+        }
+      }
+    }
+
+    const finished = () => {
+      context.logger.info(
+        {
+          jobId: context.jobId,
+          target: payload.target,
+          deletedChannelCount: report.deletedChannelCount,
+        },
+        'apps/worker: deleted from Discord'
+      )
+      return report
+    }
+
+    requireConnected()
+    requireStillDeleted()
+    const channels = await list()
+
+    if (payload.target === 'student-channels') {
+      const recorded = new Set(
+        rosterChannelAssignments.listCourseAssignedChannelIds(
+          context.organizationId,
+          courseId,
+          context.db
+        )
+      )
+      const targets = channels.filter(
+        (channel) =>
+          channel.type !== CHANNEL_TYPE_GUILD_CATEGORY &&
+          recorded.has(channel.id)
+      )
+      // Written down before anything goes: once the channels are deleted,
+      // a later attempt cannot see which categories held them.
+      const categoryIds = [
+        ...new Set([
+          ...(payload.categoryIds ?? []),
+          ...targets.flatMap((channel) => channel.parentId ?? []),
+        ]),
+      ]
+      jobs.updateRunningJobPayload(
+        context.organizationId,
+        context.jobId,
+        { ...payload, categoryIds },
+        context.db
+      )
+
+      for (const target of targets) {
+        await deleteOne(target.id, () => {
+          requireConnected()
+          requireStillDeleted()
+          requireNoOtherCoursesChannels([target.id])
+        })
+        report.deletedChannelCount += 1
+      }
+
+      const listed = new Set(
+        payload.listedCategoryNames.map(normalizeCategoryName)
+      )
+      let deletedCategoryCount = 0
+      for (const categoryId of categoryIds) {
+        const now = await list()
+        const category = now.find(
+          (channel) =>
+            channel.id === categoryId &&
+            channel.type === CHANNEL_TYPE_GUILD_CATEGORY
+        )
+        if (
+          !category ||
+          now.some((channel) => channel.parentId === categoryId) ||
+          listed.has(normalizeCategoryName(category.name)) ||
+          declaredBy(category.name)
+        ) {
+          continue
+        }
+        await deleteOne(category.id, () => {
+          requireConnected()
+          requireStillDeleted()
+          const found = declaredBy(category.name)
+          if (found) {
+            throw refusal(
+              `stopped deleting the category "${category.name}": course "${found.courseTitle}" declares it`
+            )
+          }
+        })
+        deletedCategoryCount += 1
+      }
+      report.deletedCategoryCount = deletedCategoryCount
+      report.notFound = targets.length === 0 && deletedCategoryCount === 0
+      return finished()
+    }
+
+    const { categoryName } = payload
     const categories = channels.filter(
       (channel) =>
         channel.type === CHANNEL_TYPE_GUILD_CATEGORY &&
@@ -211,51 +417,29 @@ export function createDiscordDeleteHandler(
       targets = [...children, category]
     }
 
-    let waitBudgetMs = deps.rateLimitBudgetMs ?? DEFAULT_RATE_LIMIT_BUDGET_MS
-    const minWaitMs = deps.rateLimitMinWaitMs ?? DEFAULT_RATE_LIMIT_MIN_WAIT_MS
-    for (const target of targets) {
-      for (;;) {
-        // As late as it can be, and again after any wait.
-        requireStillUnwanted()
-        try {
-          await deps.discordRestClient.deleteGuildChannel(
-            deps.botToken,
-            target.id
-          )
-          break
-        } catch (error) {
-          const waitMs =
-            error instanceof DiscordRequestError && error.status === 429
-              ? error.retryAfterMs === undefined
-                ? undefined
-                : Math.max(error.retryAfterMs, minWaitMs)
-              : undefined
-          if (waitMs !== undefined && waitMs <= waitBudgetMs) {
-            waitBudgetMs -= waitMs
-            await new Promise((resolve) => setTimeout(resolve, waitMs))
-            continue
-          }
-          const soFar =
-            payload.target === 'category'
-              ? ` (${report.deletedChannelCount} channels deleted by this attempt${context.attempts > 1 ? '; earlier attempts may have deleted others' : ''})`
-              : ''
-          throw deletionFailure(
-            `discordServers.delete: could not finish deleting ${what}${soFar}`,
-            error
+    for (const [index, target] of targets.entries()) {
+      await deleteOne(target.id, () => {
+        requireConnected()
+        requireStillDeleted()
+        // A course may have declared the name again since the job was queued.
+        const found = declaredBy(
+          categoryName,
+          payload.target === 'channel' ? payload.channelName : undefined
+        )
+        if (found) {
+          throw refusal(
+            `stopped deleting ${what}: course "${found.courseTitle}" declares it again`
           )
         }
-      }
+        // Everything still to go, so one found late in the list stops the
+        // first deletion rather than the last.
+        requireNoOtherCoursesChannels(
+          targets.slice(index).map((entry) => entry.id)
+        )
+      })
       if (target !== category) report.deletedChannelCount += 1
     }
 
-    context.logger.info(
-      {
-        jobId: context.jobId,
-        target: payload.target,
-        deletedChannelCount: report.deletedChannelCount,
-      },
-      'apps/worker: deleted from Discord'
-    )
-    return report
+    return finished()
   }
 }

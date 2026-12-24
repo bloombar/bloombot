@@ -13,10 +13,13 @@ import {
   previewDeleteCourse,
   softDeleteCourse,
 } from '../api/client.js'
-import type { CourseDeletionPreview } from '../api/types.js'
+import type {
+  CourseDeletionPreview,
+  CourseDiscordDeletionOffer,
+} from '../api/types.js'
 import { useModal } from '../components/modal/ModalProvider.js'
 import { trackCourseWrite } from '../pages/pending-course-writes.js'
-import { recordCourseDeletion } from './course-deletion-outcomes.js'
+import { courseDeletionRecorder } from './course-deletion-outcomes.js'
 
 export interface DeleteCourseRequest {
   courseId: string
@@ -38,6 +41,24 @@ export interface DeleteCourseRequest {
   blockedReason?: string | undefined
   /** Called once confirmed, before anything is sent. */
   onStart: () => void
+}
+
+/** What the final prompt says will go from Discord. */
+function describeDiscordDeletion({
+  serverId,
+  serverName,
+  categoryNames,
+  studentChannelCount,
+}: Extract<CourseDiscordDeletionOffer, { available: true }>): string {
+  const names = categoryNames.map((name) => `“${name}”`).join(', ')
+  const what = categoryNames.length === 1 ? 'category' : 'categories'
+  const listed =
+    categoryNames.length === 0
+      ? 'The course lists no categories.'
+      : `It deletes the ${what} ${names}, with every channel inside, including channels the course does not list and students’ channels. A listed category holding another course’s student channels is not deleted.`
+  const recorded =
+    studentChannelCount === 0 ? 'none' : String(studentChannelCount)
+  return `From the Discord server “${serverName ?? serverId}”: ${listed} It also deletes the private student channels roster import made for this course, wherever they are in that server (${recorded} on record), and any category that leaves empty and no other course lists. Messages in deleted channels are lost permanently. This starts immediately, and this part cannot be undone, even though the course itself can be restored for a while. Discord roles are left alone.`
 }
 
 /** `'unknown'`: no answer came back, so it may or may not have happened. */
@@ -79,7 +100,7 @@ export function useDeleteCourse(organizationId: string) {
     if (server) {
       const choice = await choose({
         title: `Delete ${title || 'this course'}?`,
-        description: `Delete it from Bloombot only, which leaves Discord as it is, or also delete its categories, with every channel inside them, from the Discord server “${server.serverName ?? server.serverId}”. Either way, you will be asked to type the course’s title next.`,
+        description: `Delete it from Bloombot only, which leaves Discord as it is, or also delete from the Discord server “${server.serverName ?? server.serverId}” what the course has there: the categories it lists, with every channel inside them, and the private student channels roster import made for it, wherever they are. Either way, you will be asked to type the course’s title next.`,
         confirmLabel: 'Delete from Bloombot only',
         altLabel: 'Also delete from Discord',
       })
@@ -89,12 +110,9 @@ export function useDeleteCourse(organizationId: string) {
 
     let note = ''
     if (discord) {
-      const names = discord.categoryNames.map((name) => `“${name}”`).join(', ')
-      const what =
-        discord.categoryNames.length === 1 ? 'category' : 'categories'
-      note = `It also deletes from the Discord server “${discord.serverName ?? discord.serverId}” the ${what} ${names}, with every channel inside, including channels the course does not list and students’ channels. Their messages are lost permanently. This starts immediately, and this part cannot be undone, even though the course itself can be restored for a while. Discord roles are left alone. `
+      note = `${describeDiscordDeletion(discord)} `
     } else if (reason !== undefined) {
-      note = `Its Discord categories cannot be deleted from here, because ${reason}. `
+      note = `Its Discord channels cannot be deleted from here, because ${reason}. `
     }
 
     const typed = await prompt({
@@ -119,8 +137,9 @@ export function useDeleteCourse(organizationId: string) {
 
     // Recorded even if the person has moved on: it names its course.
     const outcome = { organizationId, courseId, courseTitle: title }
+    const record = courseDeletionRecorder()
     const unknown = () => {
-      recordCourseDeletion({ ...outcome, jobs: undefined })
+      record({ ...outcome, jobs: undefined })
       return 'unknown' as const
     }
     try {
@@ -131,9 +150,15 @@ export function useDeleteCourse(organizationId: string) {
       })
       trackCourseWrite(organizationId, courseId, sent)
       // A success whose body was cut off carries no jobs to follow.
-      const jobs = ((await sent) as Awaited<typeof sent> | undefined)?.deletions
-      if (!Array.isArray(jobs)) return unknown()
-      recordCourseDeletion({ ...outcome, jobs })
+      const answer = (await sent) as Awaited<typeof sent> | undefined
+      if (!Array.isArray(answer?.deletions)) return unknown()
+      record({
+        ...outcome,
+        jobs: [
+          ...answer.deletions,
+          ...(answer.studentChannels ? [answer.studentChannels] : []),
+        ],
+      })
       return 'deleted'
     } catch (caught) {
       if (

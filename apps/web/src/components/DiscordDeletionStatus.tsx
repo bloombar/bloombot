@@ -16,7 +16,7 @@ import { ErrorMessage } from './ErrorMessage.js'
 export interface DiscordDeletionStatusProps {
   organizationId: string
   jobId: string
-  target: 'category' | 'channel'
+  target: 'category' | 'channel' | 'student-channels'
   /** What is being deleted, e.g. `the category “Week 1”`. */
   label: string
   /** Called once the job has succeeded or failed for good. Should be stable. */
@@ -48,7 +48,7 @@ const ICONS = {
 
 function sentence(
   job: Pick<JobStatus, 'status' | 'attempts' | 'result'>,
-  target: 'category' | 'channel',
+  target: DiscordDeletionStatusProps['target'],
   label: string
 ): string {
   const retrying = job.attempts > 0
@@ -60,6 +60,7 @@ function sentence(
     case 'running':
       return `Deleting ${label} from Discord…`
     case 'succeeded':
+      if (target === 'student-channels') return studentSentence(job)
       if ((job.result as { notFound?: boolean } | null)?.notFound !== true) {
         return `Deleted ${label} from Discord.`
       }
@@ -70,6 +71,22 @@ function sentence(
     case 'failed':
       return `Could not finish deleting ${label} from Discord. Discord may still have all or part of it — check there.`
   }
+}
+
+/** SRV-15: counts only. After a retry they cover the last attempt alone, so none is given. */
+function studentSentence(job: Pick<JobStatus, 'attempts' | 'result'>): string {
+  const result = job.result as {
+    notFound?: boolean
+    deletedChannelCount?: number
+    deletedCategoryCount?: number
+  } | null
+  if (job.attempts > 1 || result?.deletedChannelCount === undefined) {
+    return 'Finished deleting the private student channels from Discord.'
+  }
+  if (result.notFound) {
+    return 'No private student channel on record was found in this Discord server.'
+  }
+  return `Deleted private student channels from Discord: ${result.deletedChannelCount}. Categories left empty and deleted: ${result.deletedCategoryCount ?? 0}.`
 }
 
 export function DiscordDeletionStatus({

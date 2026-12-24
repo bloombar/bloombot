@@ -39,6 +39,8 @@ export {
   MAX_ORGANIZATION_NAME_LENGTH,
   organizationUsageAction,
   previewDeleteCourseAction,
+  deleteDiscordCategoryAction,
+  deleteDiscordChannelAction,
   deleteDiscordCourseAction,
   type CourseDiscordDeletionOffer,
   type DeleteDiscordCourseResult,

@@ -43,7 +43,7 @@ type Course = ResolvedCategory['course']
 // Matched by hand with `apps/worker`'s `DISCORD_DELETE_JOB_KIND` — an app
 // does not import from another app, the same convention the scaffold job's
 // own kind follows (`discord-servers.ts`).
-const DISCORD_DELETE_JOB_KIND = 'discordServers.delete'
+export const DISCORD_DELETE_JOB_KIND = 'discordServers.delete'
 // JOB-2's bound on attempts, the same allowance a scaffold job gets.
 const DELETE_MAX_ATTEMPTS = 5
 

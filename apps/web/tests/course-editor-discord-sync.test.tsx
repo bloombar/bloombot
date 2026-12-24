@@ -18,6 +18,7 @@ const mocks = vi.hoisted(() => ({
   listDiscordServers: vi.fn(),
   getJobStatus: vi.fn(),
   syncCourseDiscord: vi.fn(),
+  deleteDiscordChannel: vi.fn(),
 }))
 
 vi.mock('../src/api/client.js', async () => ({
@@ -79,6 +80,7 @@ const job = (status: JobStatus['status'], result: unknown = null) =>
 
 const FOUND = {
   courseId: 'course-1',
+  guildId: 'guild-1',
   created: { categories: 0, channels: 0 },
   categories: [
     { name: 'Week 1', channels: [{ name: 'office', adminsOnly: true }] },
@@ -88,16 +90,16 @@ const FOUND = {
 
 beforeEach(() => {
   mocks.getCourse.mockResolvedValue(COURSE)
-  mocks.listDiscordServers.mockResolvedValue([
-    {
-      serverId: 'guild-1',
+  mocks.listDiscordServers.mockResolvedValue(
+    ['guild-1'].map((serverId) => ({
+      serverId,
       organizationId: 'org-1',
       installedByAccountId: 'account-1',
       installedAt: 0,
       removedAt: null,
       serverName: null,
-    },
-  ])
+    }))
+  )
   mocks.syncCourseDiscord.mockResolvedValue({ jobId: 'job-1' })
   // Running until a test says otherwise.
   mocks.getJobStatus.mockResolvedValue(job('running'))
@@ -362,5 +364,214 @@ describe('CourseEditor: Sync with Discord (WEB-84)', () => {
     ).toBeInTheDocument()
     expect(saveButton()).toBeDisabled()
     expect(button()).toBeEnabled()
+  })
+
+  /** Deletes "general" from Discord and confirms both dialogs. */
+  async function deleteGeneral() {
+    fireEvent.click(
+      screen.getByRole('button', { name: 'Remove channel general' })
+    )
+    fireEvent.click(
+      await screen.findByRole('button', { name: 'Also delete from Discord' })
+    )
+    fireEvent.click(
+      await screen.findByRole('button', { name: 'Delete from Discord' })
+    )
+  }
+
+  it('stays disabled until a deletion job has settled', async () => {
+    mocks.deleteDiscordChannel.mockResolvedValue({ jobId: 'job-9' })
+    await open()
+    // Retrying: claimed once, pending again.
+    mocks.getJobStatus.mockResolvedValue({
+      ...job('pending'),
+      id: 'job-9',
+    })
+    await deleteGeneral()
+
+    await screen.findByText(
+      /did not finish\. It will be tried again/,
+      undefined,
+      {
+        timeout: 5_000,
+      }
+    )
+    expect(button()).toBeDisabled()
+
+    mocks.getJobStatus.mockResolvedValue({
+      ...job('succeeded', { notFound: false }),
+      id: 'job-9',
+    })
+    await waitFor(() => expect(button()).toBeEnabled(), { timeout: 5_000 })
+  }, 15_000)
+
+  it('leaves the next course usable when the course changes during "Save and sync"', async () => {
+    let finishSave: (course: Course) => void = () => {}
+    mocks.saveCourse.mockReturnValue(
+      new Promise<Course>((resolve) => {
+        finishSave = resolve
+      })
+    )
+    const view = await open()
+    fireEvent.change(screen.getByLabelText('Channel name'), {
+      target: { value: 'chatter' },
+    })
+    fireEvent.click(button())
+    fireEvent.click(
+      await screen.findByRole('button', { name: 'Save and sync' })
+    )
+    await waitFor(() => expect(mocks.saveCourse).toHaveBeenCalled())
+
+    mocks.getCourse.mockResolvedValue({
+      ...COURSE,
+      id: 'course-2',
+      title: 'Other',
+    })
+    view.rerender(withModal(editor('course-2')))
+    await screen.findByRole('heading', { name: 'Other', level: 1 })
+    finishSave(COURSE)
+    // The save's own end is what resumes the sync.
+    await screen.findByText('Saved')
+
+    expect(mocks.syncCourseDiscord).not.toHaveBeenCalled()
+    expect(screen.queryByText('Syncing with Discord…')).not.toBeInTheDocument()
+    expect(button()).toBeEnabled()
+  })
+
+  it('follows a rename made after "Save and sync"', async () => {
+    await open()
+    mocks.saveCourse.mockResolvedValue(COURSE)
+    fireEvent.change(screen.getByLabelText('Admins role'), {
+      target: { value: 'staff' },
+    })
+    fireEvent.click(button())
+    fireEvent.click(
+      await screen.findByRole('button', { name: 'Save and sync' })
+    )
+    await screen.findByText('Syncing with Discord…')
+    fireEvent.change(screen.getByLabelText('Category name'), {
+      target: { value: 'Week one' },
+    })
+    finish()
+
+    await screen.findByText(/Review them, then save/)
+    expect(channelNames()).toEqual(['general', 'office', 'reading'])
+  })
+
+  it('never says "in sync" when something found was left out', async () => {
+    await open()
+    await startSync()
+    fireEvent.change(screen.getByLabelText('Category name'), {
+      target: { value: 'Week one' },
+    })
+    // A save re-keys the rows, so the rename can no longer be followed.
+    mocks.saveCourse.mockResolvedValue({
+      ...COURSE,
+      categories: [{ ...COURSE.categories[0]!, name: 'Week one' }],
+    })
+    fireEvent.click(saveButton())
+    await screen.findByText('Saved')
+    mocks.getJobStatus.mockResolvedValue(
+      job('succeeded', { ...FOUND, categories: [FOUND.categories[0]] })
+    )
+
+    expect(
+      await screen.findByText(/Some of what Discord has was not added/)
+    ).toBeInTheDocument()
+    expect(screen.queryByText(/Already in sync/)).not.toBeInTheDocument()
+  })
+
+  it('adds nothing from a server the course no longer has selected', async () => {
+    mocks.listDiscordServers.mockResolvedValue(
+      ['guild-1', 'guild-2'].map((serverId) => ({
+        serverId,
+        organizationId: 'org-1',
+        installedByAccountId: 'account-1',
+        installedAt: 0,
+        removedAt: null,
+        serverName: null,
+      }))
+    )
+    await open()
+    await startSync()
+    fireEvent.change(screen.getByLabelText('Discord server'), {
+      target: { value: 'guild-2' },
+    })
+    finish()
+
+    expect(
+      await screen.findByText(/Discord server changed during the sync/)
+    ).toBeInTheDocument()
+    expect(channelNames()).toEqual(['general'])
+  })
+
+  // The selection matches what was read; the saved course does not.
+  it('adds nothing when the saved server is not the one read', async () => {
+    mocks.listDiscordServers.mockResolvedValue(
+      ['guild-1', 'guild-2'].map((serverId) => ({
+        serverId,
+        organizationId: 'org-1',
+        installedByAccountId: 'account-1',
+        installedAt: 0,
+        removedAt: null,
+        serverName: null,
+      }))
+    )
+    await open()
+    await startSync()
+    fireEvent.change(screen.getByLabelText('Discord server'), {
+      target: { value: 'guild-2' },
+    })
+    mocks.getJobStatus.mockResolvedValue(
+      job('succeeded', { ...FOUND, guildId: 'guild-2' })
+    )
+
+    expect(
+      await screen.findByText(/Discord server changed during the sync/)
+    ).toBeInTheDocument()
+    expect(channelNames()).toEqual(['general'])
+  })
+
+  /** Syncs until the "review them" message shows. */
+  async function syncedWithRows() {
+    await open()
+    finish()
+    fireEvent.click(button())
+    await screen.findByText(/Review them, then save/)
+  }
+  const reviewMessage = () => screen.queryByText(/Review them, then save/)
+
+  it('drops the review message once the rows are saved', async () => {
+    await syncedWithRows()
+    mocks.saveCourse.mockResolvedValue(COURSE)
+    fireEvent.click(saveButton())
+
+    await screen.findByText('Saved')
+    expect(reviewMessage()).not.toBeInTheDocument()
+  })
+
+  it('drops the review message once the rows are discarded', async () => {
+    await syncedWithRows()
+    fireEvent.click(screen.getByRole('tab', { name: 'General' }))
+    fireEvent.click(
+      await screen.findByRole('button', { name: 'Discard changes' })
+    )
+
+    await waitFor(() => expect(reviewMessage()).not.toBeInTheDocument())
+  })
+
+  it('drops the review message when the course is reloaded', async () => {
+    await syncedWithRows()
+    mocks.deleteDiscordChannel.mockRejectedValue(
+      new ApiError(0, { error: 'network_error' })
+    )
+    await deleteGeneral()
+    fireEvent.click(
+      await screen.findByRole('button', { name: 'Reload course' })
+    )
+    fireEvent.click(await screen.findByRole('button', { name: 'Reload' }))
+
+    await waitFor(() => expect(channelNames()).toEqual(['general']))
+    expect(reviewMessage()).not.toBeInTheDocument()
   })
 })

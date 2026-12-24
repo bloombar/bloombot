@@ -384,6 +384,25 @@ export function getJob(
     .get()
 }
 
+/** This organization's jobs of `kind` not yet finished: pending (retries included) or running. */
+export function listUnfinishedJobsOfKind(
+  organizationId: string,
+  kind: string,
+  db: Executor
+): Job[] {
+  return db
+    .select()
+    .from(jobs)
+    .where(
+      and(
+        eq(jobs.organizationId, organizationId),
+        eq(jobs.kind, kind),
+        inArray(jobs.status, ['pending', 'running'])
+      )
+    )
+    .all()
+}
+
 /**
  * JOB-2's own "a job that keeps failing is visible", read back — the most
  * recently updated jobs in this organization's queue, newest activity

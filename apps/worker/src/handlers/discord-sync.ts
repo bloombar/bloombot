@@ -11,10 +11,16 @@
  * such a channel is never named in the result, not even as "skipped". Nothing
  * of the scaffold's own report is passed on except counts, because its
  * `undeclaredChannels` names guild channels.
+ *
+ * A record of who owns a channel can be gone while the channel is not (a
+ * deleted course or person), so a student category is judged by its name and
+ * by its other channels too, and nothing is offered from one.
  */
 
 import {
+  courses,
   discordDeclarations,
+  discordServers,
   normalizeCategoryName,
   rosterChannelAssignments,
 } from '@bloombot/db'
@@ -25,6 +31,7 @@ import {
 } from '@bloombot/discord-rest'
 import type { JobContext, JobHandler } from '@bloombot/jobs'
 
+import { DISCORD_DELETE_JOB_KIND } from './discord-delete.js'
 import {
   channelIsAdminsOnly,
   parsePayload,
@@ -32,6 +39,7 @@ import {
   type DiscordScaffoldHandlerDependencies,
   type ScaffoldReport,
 } from './discord-scaffold.js'
+import { studentCategoryNumber } from './student-categories.js'
 
 /** Matches `@bloombot/actions`' own literal (`actions/discord-servers.ts`). */
 export const DISCORD_SYNC_JOB_KIND = 'discordServers.sync'
@@ -59,6 +67,8 @@ export interface ImportableCategory {
 
 export interface DiscordSyncReport {
   courseId: string
+  /** The server read, so the panel can tell it is still the course's. */
+  guildId: string
   /** What this run created on Discord — counts only. */
   created: { categories: number; channels: number }
   /** What Discord has that the course does not list. Nothing here is stored. */
@@ -91,8 +101,44 @@ export function createDiscordSyncHandler(
     context: JobContext
   ): Promise<DiscordSyncReport> => {
     const { organizationId, db } = context
+    const payload = parsePayload(rawPayload)
+
+    // Fails for good rather than retrying: the one worker runs one job at a
+    // time, so waiting here would stop the deletion itself, and a retry could
+    // meet it again. The person syncs again once it has finished.
+    const refuseDuringDeletion = (guildId: string | undefined) => {
+      if (
+        discordDeclarations.hasUnfinishedDiscordDeletion(
+          organizationId,
+          DISCORD_DELETE_JOB_KIND,
+          { courseId: payload.courseId, guildId },
+          db
+        )
+      ) {
+        throw Object.assign(
+          new Error(
+            'discordServers.sync: a deletion from Discord is still in progress. Sync again once it has finished.'
+          ),
+          { permanent: true }
+        )
+      }
+    }
+    // Before anything is created: the course's own deletions, and those aimed
+    // at its server.
+    const before = courses.getCourse(organizationId, payload.courseId, db)
+    const resolution =
+      before &&
+      discordServers.resolveCourseDiscordServer(
+        organizationId,
+        before.discordServerId,
+        db
+      )
+    refuseDuringDeletion(
+      resolution?.ok ? resolution.binding?.serverId : undefined
+    )
+
     const { report, course, guildId, botUserId, studentsRoleId } =
-      await runDiscordScaffold(deps, parsePayload(rawPayload), context)
+      await runDiscordScaffold(deps, payload, context)
 
     // Read again, so what this run just created is judged as it now is.
     const guild = await deps.discordRestClient.listGuildChannels(
@@ -102,6 +148,8 @@ export function createDiscordSyncHandler(
     const assigned = new Set(
       rosterChannelAssignments.listAssignedDiscordChannelIds(organizationId, db)
     )
+    // Again, before reporting: one may have been asked for meanwhile.
+    refuseDuringDeletion(guildId)
 
     const categories: ImportableCategory[] = []
     // Only the first category of a name, as the scaffold matches: a channel
@@ -140,15 +188,31 @@ export function createDiscordSyncHandler(
       }
 
       const children = guild.filter((entry) => entry.parentId === category.id)
+      // Roster import's own categories, and any holding someone's channel: a
+      // channel there with no record left may still be named after a student.
+      const studentCategory =
+        studentCategoryNumber(category.name) !== undefined ||
+        children.some(isPersonal)
+      if (
+        !listed &&
+        (studentCategory ||
+          namesAPerson(categoryOverwrites, botUserId) ||
+          // Only voice, forum and the like: nothing a course could list.
+          (children.length > 0 &&
+            !children.some((entry) =>
+              IMPORTABLE_CHANNEL_TYPES.has(entry.type)
+            )))
+      ) {
+        continue
+      }
       const seenChannels = new Set<string>([
         PLACEHOLDER_CHANNEL_NAME,
         ...(listed?.channels.map((entry) => normalizeChannelName(entry.name)) ??
           []),
       ])
       const channels: ImportableChannel[] = []
-      for (const channel of children) {
+      for (const channel of studentCategory ? [] : children) {
         if (!IMPORTABLE_CHANNEL_TYPES.has(channel.type)) continue
-        if (isPersonal(channel)) continue
         const name = normalizeChannelName(channel.name)
         if (seenChannels.has(name)) continue
         seenChannels.add(name)
@@ -163,19 +227,15 @@ export function createDiscordSyncHandler(
         })
       }
 
-      if (channels.length === 0) {
-        if (listed) continue
-        // A new category holding only people's channels is theirs too.
-        if (
-          namesAPerson(categoryOverwrites, botUserId) ||
-          children.some(isPersonal)
-        ) {
-          continue
-        }
-      }
+      if (listed && channels.length === 0) continue
       categories.push({ name: listed?.name ?? category.name, channels })
     }
 
-    return { courseId: course.id, created: countCreated(report), categories }
+    return {
+      courseId: course.id,
+      guildId,
+      created: countCreated(report),
+      categories,
+    }
   }
 }

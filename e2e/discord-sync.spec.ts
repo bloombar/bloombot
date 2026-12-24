@@ -110,8 +110,9 @@ test('syncing creates what Discord lacks, pulls in what the course lacks to be s
       { id: 'cat-week', type: 4, name: week, parent_id: null },
       channel('w-general', 'general-chat', 'cat-week'),
       channel('w-office', 'office-hours', 'cat-week'),
+      { id: 'cat-private', type: 4, name: `Rooms ${suffix}`, parent_id: null },
       {
-        ...channel('w-private', 'ada-lovelace', 'cat-week'),
+        ...channel('w-private', 'ada-lovelace', 'cat-private'),
         permission_overwrites: [
           { id: 'member-1', type: 1, allow: '1024', deny: '0' },
         ],

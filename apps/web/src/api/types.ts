@@ -498,6 +498,7 @@ export interface ChatCourse {
 /** SRV-14: a `discordServers.sync` job's result (`apps/worker`'s `discord-sync.ts`). */
 export interface DiscordSyncResult {
   courseId: string
+  guildId: string
   created: { categories: number; channels: number }
   categories: {
     name: string

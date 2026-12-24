@@ -80,5 +80,6 @@ describe('mergeDiscordStructure', () => {
     )
     expect(merged.categories).toEqual([])
     expect(merged.addedChannels).toBe(0)
+    expect(merged.skipped).toBe(true)
   })
 })

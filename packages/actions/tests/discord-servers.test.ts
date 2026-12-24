@@ -305,6 +305,49 @@ describe('discordServers.sync (SRV-14)', () => {
     expect(JSON.parse(rows[0]?.payload ?? '{}')).toEqual({ courseId })
   })
 
+  it.each(['pending', 'running'])(
+    'refuses while a Discord deletion for the course is %s',
+    async (status) => {
+      testDb = createTestDatabase()
+      const { organizationId } = seedOrganizationWithBoundServer(testDb.db)
+      const courseId = seedCourse(organizationId, testDb.db)
+      jobs.enqueueJob(
+        organizationId,
+        {
+          kind: 'discordServers.delete',
+          payload: { courseId, guildId: 'guild' },
+          maxAttempts: 5,
+        },
+        testDb.db
+      )
+      testDb.db
+        .update(schema.jobs)
+        .set({ status: status as 'pending' | 'running' })
+        .run()
+
+      await expect(
+        dispatch(
+          syncDiscordServerAction,
+          { courseId },
+          { organizationId, db: testDb.db }
+        )
+      ).rejects.toMatchObject({
+        constructor: ActionConflictError,
+        conflict: { message: expect.stringContaining('still in progress') },
+      })
+      expect(countJobRows(testDb.db)).toBe(1)
+
+      testDb.db.update(schema.jobs).set({ status: 'failed' }).run()
+      await expect(
+        dispatch(
+          syncDiscordServerAction,
+          { courseId },
+          { organizationId, db: testDb.db }
+        )
+      ).resolves.toBeDefined()
+    }
+  )
+
   it("refuses another organization's course, enqueueing nothing", async () => {
     testDb = createTestDatabase()
     const { organizationId: orgA } = seedOrganizationWithBoundServer(

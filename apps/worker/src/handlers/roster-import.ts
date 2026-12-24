@@ -198,6 +198,8 @@ import {
   type UnresolvedRoleEntry,
 } from '@bloombot/discord-rest'
 
+import { studentCategoryNumber } from './student-categories.js'
+
 type CourseWithCategories = NonNullable<ReturnType<typeof courses.getCourse>>
 type CourseCategoryWithChannels = CourseWithCategories['categories'][number]
 
@@ -565,23 +567,6 @@ function resolveRoleId(
   return roles.find(
     (role) => normalizeName(role.name) === normalizeName(roleName)
   )?.id
-}
-
-/**
- * CFG-4's own convention: "several numbered `… - STUDENTS NN` categories".
- * Matches a category name ending in the word "students" followed by a
- * number — case-insensitively, tolerant of the exact separator an
- * instructor used (`Python - STUDENTS 01`, `Python-Students-2`, …) — and
- * returns that number, or `undefined` for a category this convention does
- * not apply to (a course's `… - GLOBAL` category, say). `docs/DECISIONS.md`
- * has the fuller reasoning for why this handler discovers student
- * categories by name rather than a dedicated flag on `course_categories`.
- */
-const STUDENT_CATEGORY_SUFFIX = /students[\s-]*(\d+)\s*$/i
-function studentCategoryNumber(name: string): number | undefined {
-  const match = STUDENT_CATEGORY_SUFFIX.exec(name.trim())
-  if (!match?.[1]) return undefined
-  return Number(match[1])
 }
 
 /**

@@ -13,6 +13,7 @@
 import { normalizeCategoryName } from '../category-name.js'
 import type { Executor } from '../client.js'
 import { getCourse, listCourses } from './courses.js'
+import { listUnfinishedJobsOfKind } from './jobs.js'
 import { resolveCourseDiscordServer } from './discord-servers.js'
 
 /** SRV-4: a category declared with no channels still has one, `temp`, in Discord. */
@@ -87,4 +88,30 @@ export function findDiscordDeclaration(
     if (declares) return { courseTitle: row.title, uncertainServer }
   }
   return undefined
+}
+
+/**
+ * SRV-14: whether a Discord deletion (SRV-13) asked for by this course, or
+ * aimed at the server it uses, has yet to finish. Until it has, the server
+ * still shows what is about to go, so a sync must not read it. The job kind is
+ * passed in by the caller, which owns that literal.
+ */
+export function hasUnfinishedDiscordDeletion(
+  organizationId: string,
+  deletionJobKind: string,
+  target: { courseId: string; guildId: string | undefined },
+  db: Executor
+): boolean {
+  return listUnfinishedJobsOfKind(organizationId, deletionJobKind, db).some(
+    (job) => {
+      const payload = JSON.parse(job.payload ?? '{}') as {
+        courseId?: string
+        guildId?: string
+      }
+      return (
+        payload.courseId === target.courseId ||
+        (target.guildId !== undefined && payload.guildId === target.guildId)
+      )
+    }
+  )
 }

@@ -13,6 +13,10 @@ import { useJobPolling } from './useJobPolling.js'
 export interface DiscordSyncOutcome {
   addedCategories: number
   addedChannels: number
+  /** Something found was not added. */
+  skipped: boolean
+  /** The course's server is no longer the one read, so nothing was added. */
+  serverChanged: boolean
   created: DiscordSyncResult['created']
 }
 
@@ -25,7 +29,7 @@ export interface UseDiscordSyncOptions<Asked> {
   apply: (
     result: DiscordSyncResult,
     asked: Asked
-  ) => { addedCategories: number; addedChannels: number }
+  ) => Omit<DiscordSyncOutcome, 'created'>
   pollIntervalMs: number
   stillQueuedHintAfterMs: number
 }
@@ -93,7 +97,9 @@ export function useDiscordSync<Asked>({
   })
 
   const start = async (snapshot: Asked) => {
-    if (courseId === undefined) return
+    // "Save and sync" resumes after a save, by which time the screen may be
+    // showing another course.
+    if (courseId === undefined || courseRef.current !== courseId) return
     setStarting(true)
     setOutcome(undefined)
     setError(undefined)

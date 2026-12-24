@@ -1453,20 +1453,24 @@ The action is not offered to assistants over MCP.
 
 A person with the same access as editing a course can ask for its saved categories and channels and its
 Discord server to be brought into agreement, as a job (JOB-1). The request is refused on the same terms as
-scaffolding. Nothing is deleted, renamed or reordered on either side, and a listed category or channel with no
+scaffolding, and also while a deletion (SRV-13) asked for by the course, or aimed at its server, is
+unfinished. The job checks that again before it creates anything and before it reports, and then fails without
+retrying. Nothing is deleted, renamed or reordered on either side, and a listed category or channel with no
 counterpart in Discord is kept without comment.
 
 What the course lists and the server lacks is created, exactly as scaffolding does (SRV-1..10). What the server
 has and the course lacks is returned, not stored: new categories with their channels, and new channels in
 listed categories, each admins-only or not according to its real permissions. Names are matched as
 scaffolding matches them. Only text and announcement channels inside a category are returned; the `temp`
-placeholder never is; of two categories whose names match, only the first is. A category the course does not
-list is left out when another course using the same server, or one whose server cannot be told, declares it.
+placeholder never is; of two categories whose names match, only the first is. A new category holding only
+other kinds of channel is left out. A category the course does not list is left out when another course using
+the same server, or one whose server cannot be told, declares it.
 
-A student's private channel is never returned: one recorded as a person's own in any course, or one whose
-permissions name an individual member other than the bot. A new category holding only such channels is left
-out. Their names appear nowhere in the job's result or the logs. The action is not offered to assistants over
-MCP.
+A student's private channel is one recorded as a person's own in any course, or one whose permissions name an
+individual member other than the bot. That record can be gone while the channel remains, so nothing at all is
+returned from a category holding such a channel, or named as roster import names student categories
+(`… STUDENTS NN`), whether or not the course lists it. Their names appear nowhere in the job's result or the
+logs. The action is not offered to assistants over MCP.
 
 ### 22. Roster Import on the Platform
 
@@ -3850,13 +3854,14 @@ reloaded, which asks before discarding unsaved edits.
 
 An icon button at the right of the "Categories" heading, named "Sync with Discord", runs SRV-14 for a saved
 course and shows a spinner while it runs. It is available only when the saved course uses Discord through one
-connected server that can be told and the server choice has no unsaved change, and not while a save or a
-deletion is in progress or unconfirmed. Unsaved changes, including what an earlier sync brought in, must be
+connected server that can be told and the server choice has no unsaved change, and not while a save is in
+progress, or a deletion is unconfirmed or its Discord job has not finished. Unsaved changes, including what an earlier sync brought in, must be
 saved first; the screen says so and offers to save and then sync.
 
 What Discord has and the course lacks is added to the form as unsaved rows, and the screen says how many and
 asks for them to be reviewed and saved, since a listed category is one the bot answers in as this course
 (BOT-13). Edits made while the sync ran are kept, nothing is listed twice, and a category removed meanwhile is
-not brought back. When neither side lacked anything, the screen says so. A failure is shown and the form is
-left as it was. While a sync runs, removing a row does not offer to delete it from Discord.
+not brought back. If something found is left out for that reason, the screen says so; only when nothing was
+lacking on either side does it say they already agree. If the course's selected or saved server is no longer
+the one read, nothing is added and the screen says why. A failure is shown and the form is left as it was. While a sync runs, removing a row does not offer to delete it from Discord.
 

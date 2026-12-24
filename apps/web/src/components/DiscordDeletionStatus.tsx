@@ -5,7 +5,7 @@
  * Discord may still have it.
  */
 
-import { useCallback, useState } from 'react'
+import { useCallback, useEffect, useState } from 'react'
 
 import type { ApiError } from '../api/client.js'
 import type { JobStatus } from '../api/types.js'
@@ -19,6 +19,8 @@ export interface DiscordDeletionStatusProps {
   target: 'category' | 'channel'
   /** What is being deleted, e.g. `the category “Week 1”`. */
   label: string
+  /** Called once the job has succeeded or failed for good. Should be stable. */
+  onSettled?: (jobId: string) => void
   /** Test-only override. */
   pollIntervalMs?: number
   /** Test-only override. */
@@ -75,6 +77,7 @@ export function DiscordDeletionStatus({
   jobId,
   target,
   label,
+  onSettled,
   pollIntervalMs = 2_000,
   stillQueuedHintAfterMs = 8_000,
 }: DiscordDeletionStatusProps) {
@@ -92,7 +95,7 @@ export function DiscordDeletionStatus({
     setError(undefined)
     setJob(status)
   }, [])
-  const { stillQueued } = useJobPolling({
+  const { settled, stillQueued } = useJobPolling({
     organizationId,
     job,
     onStatus: handleStatus,
@@ -100,6 +103,9 @@ export function DiscordDeletionStatus({
     pollIntervalMs,
     stillQueuedHintAfterMs,
   })
+  useEffect(() => {
+    if (settled) onSettled?.(jobId)
+  }, [settled, jobId, onSettled])
 
   return (
     <div

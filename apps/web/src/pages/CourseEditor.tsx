@@ -653,6 +653,17 @@ export function CourseEditor({
   const [discordDeletions, setDiscordDeletions] = useState<
     { jobId: string; target: 'category' | 'channel'; label: string }[]
   >([])
+  // SRV-14 — those jobs that have finished; until then a sync would read what
+  // is about to be deleted.
+  const [settledDeletions, setSettledDeletions] = useState<Set<string>>(
+    () => new Set()
+  )
+  const handleDeletionSettled = useCallback((jobId: string) => {
+    setSettledDeletions((current) => new Set(current).add(jobId))
+  }, [])
+  const deletionUnfinished = discordDeletions.some(
+    (deletion) => !settledDeletions.has(deletion.jobId)
+  )
   // A deletion whose answer never arrived: the row may or may not be gone, so
   // a save could write it back. Blocks saving until the course is reloaded.
   const [unconfirmedDeletion, setUnconfirmedDeletion] = useState<
@@ -922,11 +933,29 @@ export function CourseEditor({
     apply: (result, asked) => {
       const merge = (categories: EditableCategory[]) =>
         mergeDiscordStructure(categories, asked, result.categories, newKey)
+      // Another server's channels must not be listed for this one.
+      if (
+        resolveServerId(form) !== result.guildId ||
+        resolveServerId(baseline) !== result.guildId
+      ) {
+        return {
+          addedCategories: 0,
+          addedChannels: 0,
+          skipped: false,
+          serverChanged: true,
+        }
+      }
       setForm((current) => ({
         ...current,
         categories: merge(current.categories).categories,
       }))
-      return merge(form.categories)
+      const { addedCategories, addedChannels, skipped } = merge(form.categories)
+      return {
+        addedCategories,
+        addedChannels,
+        skipped,
+        serverChanged: false,
+      }
     },
     pollIntervalMs: syncPollIntervalMs,
     stillQueuedHintAfterMs: 8_000,
@@ -1024,15 +1053,15 @@ export function CourseEditor({
   )
 
   /**
-   * Saves the course form. Resolves `true` when the save landed and
-   * `false` when it was refused (client-side or by the server) — the
+   * Saves the course form. Resolves with the form as saved when the save
+   * landed and `undefined` when it was refused (client-side or by the server) — the
    * refusal is rendered inline either way, but a caller that saves on the
    * way somewhere else (`goToTabGuarded`, below) needs to know not to go.
    */
-  const handleSave = async (): Promise<boolean> => {
+  const handleSave = async (): Promise<FormState | undefined> => {
     // SRV-13 — a save now could write back the row being deleted.
     if (deletingFromDiscordRef.current || unconfirmedDeletionRef.current) {
-      return false
+      return undefined
     }
     setError(undefined)
     setHalfSaved(false)
@@ -1063,7 +1092,7 @@ export function CourseEditor({
         })
       )
       switchToTabForField('maxRequestsPerDay')
-      return false
+      return undefined
     }
     // WEB-51 — a same-course category duplicate refuses client-side, the
     // same way `maxRequestsPerDay` does just above: the server would refuse
@@ -1083,7 +1112,7 @@ export function CourseEditor({
         switchToTabForField('categories')
         setCategoryFocusRequest(firstDuplicate.key)
       }
-      return false
+      return undefined
     }
     setSaving(true)
     try {
@@ -1170,7 +1199,7 @@ export function CourseEditor({
       // keep showing a duplicate error on a brand-new row added *after*
       // this save, one that was never itself part of a refused attempt.
       setCategorySaveAttempted(false)
-      return true
+      return savedForm
     } catch (caught) {
       if (caught instanceof ApiError) {
         setError(caught)
@@ -1227,7 +1256,7 @@ export function CourseEditor({
           }
         }
       } else throw caught
-      return false
+      return undefined
     } finally {
       setSaving(false)
     }
@@ -1264,7 +1293,7 @@ export function CourseEditor({
       // can take them back, so a refusal of the *form* half says so
       // rather than leaving someone to assume nothing was written.
       setHalfSaved(!savedForm && instructionsWritten)
-      return savedForm
+      return savedForm !== undefined
     }
     return true
   }
@@ -1687,6 +1716,9 @@ export function CourseEditor({
    * import included) are saved first, or nothing happens.
    */
   const handleSync = async () => {
+    // The rows as they are when asked — after saving, the saved ones, whose
+    // keys a rename made while the job runs is followed by.
+    let asked = form.categories
     if (formDirty) {
       const confirmed = await confirm({
         title: 'Save your changes first',
@@ -1694,9 +1726,12 @@ export function CourseEditor({
           'Syncing with Discord uses the saved course, and this form has unsaved changes. Save them, then sync?',
         confirmLabel: 'Save and sync',
       })
-      if (!confirmed || !(await handleSave())) return
+      if (!confirmed) return
+      const saved = await handleSave()
+      if (!saved) return
+      asked = saved.categories
     }
-    await sync.start(form.categories)
+    await sync.start(asked)
   }
 
   // WEB-16: Cancel goes through the same unsaved-changes confirmation a
@@ -2093,6 +2128,7 @@ export function CourseEditor({
               serverEditedSinceSave ||
               savedServer === undefined ||
               deleting ||
+              deletionUnfinished ||
               removalBlocked
             }
             onClick={() => void handleSync()}
@@ -2723,6 +2759,7 @@ export function CourseEditor({
                 )}
                 {discordDeletions.map((deletion) => (
                   <DiscordDeletionStatus
+                    onSettled={handleDeletionSettled}
                     key={deletion.jobId}
                     organizationId={organizationId}
                     jobId={deletion.jobId}

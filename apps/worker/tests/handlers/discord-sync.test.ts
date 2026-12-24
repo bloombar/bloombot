@@ -146,6 +146,7 @@ describe('discordServers.sync handler (SRV-14)', () => {
 
     expect(report).toEqual({
       courseId: seeded.courseId,
+      guildId: seeded.guildId,
       created: { categories: 0, channels: 1 },
       categories: [
         {
@@ -359,5 +360,150 @@ describe('discordServers.sync handler (SRV-14)', () => {
       expect(everything).not.toContain(name)
     }
     expect(JSON.stringify(stored)).not.toContain('undeclared')
+  })
+
+  // Permanently deleting a course or person drops the record of whose channel
+  // it was, and an unresolved handle's channel never had a member overwrite:
+  // nothing on the channel then says it is a student's.
+  describe('a student channel with no record and no member overwrite', () => {
+    it.each([
+      'Old Course - STUDENTS 01',
+      'old course-students-2',
+      'PYTHON STUDENTS 7 ',
+    ])('is not offered from the unlisted category "%s"', async (name) => {
+      const seeded = seedOrganizationWithBoundCourse(testDb.db, [])
+      discordServer.setGuildChannels(seeded.guildId, [
+        category('cat-1', name),
+        channel('c-ada', 'ada-lovelace', 'cat-1'),
+      ])
+
+      const report = await sync(seeded)
+      expect(report.categories).toEqual([])
+      expect(JSON.stringify(report)).not.toContain('ada-lovelace')
+    })
+
+    it('is not offered from a listed student category, however padded its number', async () => {
+      const seeded = seedOrganizationWithBoundCourse(testDb.db, [
+        { name: 'Web - STUDENTS 01', channels: [] },
+      ])
+      discordServer.setGuildChannels(seeded.guildId, [
+        category('cat-1', 'web - students 01'),
+        channel('c-ada', 'ada-lovelace', 'cat-1'),
+      ])
+
+      const report = await sync(seeded)
+      expect(report.categories).toEqual([])
+      expect(JSON.stringify(report)).not.toContain('ada-lovelace')
+    })
+
+    it.each([
+      { listed: true, name: 'Project rooms' },
+      { listed: false, name: 'Project rooms' },
+    ])(
+      'is not offered beside a known private channel (listed: $listed)',
+      async ({ listed, name }) => {
+        const seeded = seedOrganizationWithBoundCourse(
+          testDb.db,
+          listed ? [{ name, channels: [] }] : []
+        )
+        discordServer.setGuildChannels(seeded.guildId, [
+          category('cat-1', name),
+          channel('c-ada', 'ada-lovelace', 'cat-1'),
+          channel('c-alan', 'alan-turing', 'cat-1', {
+            permission_overwrites: [member('u-alan')],
+          }),
+        ])
+
+        const report = await sync(seeded)
+        expect(report.categories).toEqual([])
+        expect(JSON.stringify(report)).not.toContain('ada-lovelace')
+      }
+    )
+  })
+
+  it('skips a new category holding only voice and forum channels, not an empty one', async () => {
+    const seeded = seedOrganizationWithBoundCourse(testDb.db, [])
+    discordServer.setGuildChannels(seeded.guildId, [
+      category('cat-1', 'Voice Channels'),
+      channel('c-voice', 'General', 'cat-1', { type: 2 }),
+      channel('c-forum', 'questions', 'cat-1', { type: 15 }),
+      category('cat-2', 'Empty'),
+    ])
+
+    expect((await sync(seeded)).categories).toEqual([
+      { name: 'Empty', channels: [] },
+    ])
+  })
+
+  describe('while a Discord deletion is unfinished', () => {
+    function enqueueDeletion(
+      organizationId: string,
+      payload: { courseId: string; guildId: string }
+    ) {
+      return jobs.enqueueJob(
+        organizationId,
+        { kind: 'discordServers.delete', payload, maxAttempts: 5 },
+        testDb.db
+      )
+    }
+
+    it.each(['this course', 'another course in this server'])(
+      'fails for good before creating anything (%s)',
+      async (whose) => {
+        const seeded = seedOrganizationWithBoundCourse(testDb.db, [
+          { name: 'Week 1', channels: [] },
+        ])
+        enqueueDeletion(
+          seeded.organizationId,
+          whose === 'this course'
+            ? { courseId: seeded.courseId, guildId: 'elsewhere' }
+            : { courseId: 'other', guildId: seeded.guildId }
+        )
+
+        await expect(sync(seeded)).rejects.toMatchObject({
+          permanent: true,
+          message: expect.stringContaining('still in progress'),
+        })
+        expect(discordServer.writeRequests()).toEqual([])
+      }
+    )
+
+    it('reports nothing when one is asked for while it runs', async () => {
+      const seeded = seedOrganizationWithBoundCourse(testDb.db, [
+        { name: 'Week 1', channels: [] },
+      ])
+      const client = createDiscordRestClient({
+        clientId: 'unused',
+        clientSecret: 'unused',
+        apiBase: discordServer.baseUrl,
+        oauthBase: discordServer.baseUrl,
+      })
+      const run = createDiscordSyncHandler({
+        discordRestClient: {
+          ...client,
+          async createGuildCategory(...args) {
+            enqueueDeletion(seeded.organizationId, {
+              courseId: seeded.courseId,
+              guildId: seeded.guildId,
+            })
+            return client.createGuildCategory(...args)
+          },
+        },
+        botToken: 'bot-token',
+      })
+
+      await expect(
+        run(
+          { courseId: seeded.courseId },
+          {
+            organizationId: seeded.organizationId,
+            jobId: randomUUID(),
+            attempts: 1,
+            db: testDb.db,
+            logger: createFakeLogger(),
+          }
+        )
+      ).rejects.toThrow('still in progress')
+    })
   })
 })

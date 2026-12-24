@@ -54,6 +54,8 @@ function counted(categories: number, channels: number): string {
 function outcomeSentence({
   addedCategories,
   addedChannels,
+  skipped,
+  serverChanged,
   created,
 }: DiscordSyncOutcome): string {
   const sentences: string[] = []
@@ -65,6 +67,15 @@ function outcomeSentence({
   if (addedCategories + addedChannels > 0) {
     sentences.push(
       `Added ${counted(addedCategories, addedChannels)} from Discord. Review them, then save.`
+    )
+  }
+  if (serverChanged) {
+    sentences.push(
+      'This course’s Discord server changed during the sync, so nothing was added here. Sync again.'
+    )
+  } else if (skipped) {
+    sentences.push(
+      'Some of what Discord has was not added, because its category was removed or renamed here. Sync again to look for it.'
     )
   }
   return sentences.length > 0

@@ -22,11 +22,18 @@
  * call at all, proven in `tests/discord-servers.test.ts`.
  */
 
-import { courses, discordServers, jobs, organizations } from '@bloombot/db'
+import {
+  courses,
+  discordDeclarations,
+  discordServers,
+  jobs,
+  organizations,
+} from '@bloombot/db'
 import { z } from 'zod'
 
 import { ActionConflictError, ActionRefusedError } from '../errors.js'
 import type { Action } from '../types.js'
+import { DISCORD_DELETE_JOB_KIND } from './discord-deletions.js'
 
 type Organization = ReturnType<typeof organizations.getOrganizationById>
 type DiscordServerBinding = NonNullable<
@@ -212,6 +219,28 @@ export const syncDiscordServerAction: Action<
     if (!entity.discordEnabled) {
       throw new ActionConflictError({
         message: `Course "${entity.title}" uses no Discord. Choose a Discord server for it before syncing.`,
+      })
+    }
+    // A sync now would read what is about to be deleted and offer it back.
+    const resolution = discordServers.resolveCourseDiscordServer(
+      organizationId,
+      entity.discordServerId,
+      db
+    )
+    if (
+      discordDeclarations.hasUnfinishedDiscordDeletion(
+        organizationId,
+        DISCORD_DELETE_JOB_KIND,
+        {
+          courseId: entity.id,
+          guildId: resolution.ok ? resolution.binding?.serverId : undefined,
+        },
+        db
+      )
+    ) {
+      throw new ActionConflictError({
+        message:
+          'A deletion from Discord is still in progress. Sync again once it has finished.',
       })
     }
     const job = jobs.enqueueJob(

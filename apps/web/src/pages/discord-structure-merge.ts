@@ -34,10 +34,13 @@ export function mergeDiscordStructure<
   categories: (Category | MergeCategory<Channel | MergeChannel>)[]
   addedCategories: number
   addedChannels: number
+  /** True when something found was left out: its category is gone from the list. */
+  skipped: boolean
 } {
   const categories: MergeCategory<Channel | MergeChannel>[] = [...current]
   let addedCategories = 0
   let addedChannels = 0
+  let skipped = false
 
   for (const incoming of found) {
     const wanted = normalizeCategoryName(incoming.name)
@@ -53,7 +56,10 @@ export function mergeDiscordStructure<
 
     if (index === -1) {
       // Listed when asked and gone now: the person removed or renamed it.
-      if (before) continue
+      if (before) {
+        skipped = true
+        continue
+      }
       categories.push({ key: newKey(), name: incoming.name, channels: [] })
       index = categories.length - 1
       addedCategories += 1
@@ -74,5 +80,5 @@ export function mergeDiscordStructure<
     }
   }
 
-  return { categories, addedCategories, addedChannels }
+  return { categories, addedCategories, addedChannels, skipped }
 }

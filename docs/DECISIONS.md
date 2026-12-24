@@ -14876,3 +14876,20 @@ Save sent `null`. A slow network could do the same to a real owner.
 - **The "Categories" fieldset is named by a heading** (`aria-labelledby`), not a `<legend>`, so the button can
   share its row.
 - **Not on MCP:** an assistant cannot read a job's result, and has no review step.
+
+### D-156 rework round 1
+
+- **A record of ownership is not enough.** Deleting a course or person permanently removes
+  `roster_channel_assignments` rows but not the channels, and an unresolved handle's channel never had a member
+  overwrite. So a category named by roster import's `… STUDENTS NN` rule (now in one module,
+  `student-categories.ts`), or holding any channel still known to be private, offers nothing, listed or not.
+  **Not covered:** a category made under a custom base name (ROST-15), which nothing stores, once every record in
+  it is gone and no channel in it names a member.
+- **A sync during a deletion fails; it does not wait.** One worker runs one job at a time, so waiting inside the
+  handler would block the deletion it waits for, and retries with backoff could run out or meet it again. The
+  failure is permanent and the person syncs again. The action refuses first, which covers a reload or a second
+  tab. "Unfinished" means this course's deletions or any aimed at its server: another course's deletion would
+  otherwise be offered back to this one.
+- **Known and accepted:** a channel made private through a per-student *role* is returned by name; after a retry,
+  `created` counts only the last attempt; a channel removed and saved before a queued job reads the course comes
+  back as an unsaved row.

@@ -24,6 +24,11 @@ import {
 import { z } from 'zod'
 
 import { ActionConflictError, ActionRefusedError } from '../errors.js'
+import { requireCourseDeleter } from './course-owner.js'
+import {
+  courseDiscordDeletionOffer,
+  type CourseDiscordDeletionOffer,
+} from './discord-deletions.js'
 import type { Action } from '../types.js'
 
 /**
@@ -822,7 +827,7 @@ export const previewDeleteCourseAction: Action<
   'courses.previewDelete',
   CourseIdInput,
   Course,
-  deletions.CourseDeletionPreview
+  deletions.CourseDeletionPreview & { discord: CourseDiscordDeletionOffer }
 > = {
   name: 'courses.previewDelete',
   description:
@@ -843,7 +848,14 @@ export const previewDeleteCourseAction: Action<
     // TEN-2 race every other action in this file guards against, not
     // asserted away).
     if (!preview) throw new ActionRefusedError()
-    return preview
+    const course = courses.getCourse(organizationId, entity.id, db)
+    if (!course) throw new ActionRefusedError()
+    // SRV-15 — whether, and what, the confirmation can offer to delete from
+    // Discord as well.
+    return {
+      ...preview,
+      discord: courseDiscordDeletionOffer(organizationId, course, db),
+    }
   },
 }
 
@@ -953,21 +965,12 @@ export const softDeleteCourseAction: Action<
     resolve: resolveOwnCourse,
   },
   execute: ({ organizationId, entity, accountId, db }) => {
-    if (!accountId) throw new ActionRefusedError()
-
-    const callerMembership = memberships.getMembership(
-      organizationId,
-      accountId,
-      db
-    )
-    if (!callerMembership || callerMembership.role !== 'owner') {
-      throw new ActionRefusedError()
-    }
+    const deleterId = requireCourseDeleter(organizationId, accountId, db)
 
     const deleted = courses.softDeleteCourse(
       organizationId,
       entity.id,
-      accountId,
+      deleterId,
       db
     )
     // Same TEN-2 race every other write in this file guards against, not

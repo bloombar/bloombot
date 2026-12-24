@@ -6,12 +6,14 @@
 
 import { randomUUID } from 'node:crypto'
 
-import { courses, discordServers, jobs, projects } from '@bloombot/db'
+import { accounts, courses, discordServers, jobs, projects } from '@bloombot/db'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 
+import { previewDeleteCourseAction } from '../src/actions/courses.js'
 import {
   deleteDiscordCategoryAction,
   deleteDiscordChannelAction,
+  deleteDiscordCourseAction,
 } from '../src/actions/discord-deletions.js'
 import { dispatch } from '../src/dispatch.js'
 import {
@@ -523,5 +525,256 @@ describe('the placeholder channel and unknown servers (SRV-13)', () => {
       deleteCategory(firstCategory().id),
       /"Undecided" may use this Discord server/
     )
+  })
+})
+
+describe('discordServers.deleteCourse (SRV-15)', () => {
+  const deleteCourse = (
+    confirmed: { serverId?: string; categoryNames?: string[] } = {},
+    as: { organizationId?: string; accountId?: string } = {}
+  ) =>
+    dispatch(
+      deleteDiscordCourseAction,
+      {
+        courseId: course.id,
+        serverId,
+        categoryNames: ['Week 1', 'Week 2'],
+        ...confirmed,
+      },
+      { ...context(), ...as }
+    )
+  const stored = () =>
+    courses.getCourse(organizationId, course.id, testDb.db) !== undefined
+
+  /** Refused, the course still there, and nothing queued. */
+  async function expectKept(promise: Promise<unknown>, reason: RegExp) {
+    await expect(promise).rejects.toThrow(reason)
+    expect(stored()).toBe(true)
+    expect(declared()).toEqual(UNCHANGED)
+    expect(queued()).toEqual([])
+  }
+
+  it('soft-deletes the course and queues one deletion per category', async () => {
+    const result = await deleteCourse()
+
+    expect(stored()).toBe(false)
+    expect(result.deletions.map((entry) => entry.categoryName)).toEqual([
+      'Week 1',
+      'Week 2',
+    ])
+    expect(
+      queued()
+        .map((job) => ({
+          id: job.id,
+          kind: job.kind,
+          payload: JSON.parse(job.payload!) as unknown,
+        }))
+        .sort((a, b) =>
+          JSON.stringify(a.payload).localeCompare(JSON.stringify(b.payload))
+        )
+    ).toEqual(
+      result.deletions.map(({ jobId, categoryName }) => ({
+        id: jobId,
+        kind: 'discordServers.delete',
+        payload: {
+          target: 'category',
+          courseId: course.id,
+          guildId: serverId,
+          categoryName,
+        },
+      }))
+    )
+    // DATA-7 — reversible: the declaration comes back with the course.
+    courses.restoreCourse(organizationId, course.id, testDb.db)
+    expect(declared()).toEqual(UNCHANGED)
+  })
+
+  it('takes the confirmed names in any order', async () => {
+    await expect(
+      deleteCourse({ categoryNames: ['Week 2', 'Week 1'] })
+    ).resolves.toBeDefined()
+  })
+
+  it('queues one deletion for two names Discord matches as the same', async () => {
+    // `courses.save` refuses such a pair now; a stored course can still hold
+    // one, so it is written directly.
+    testDb.db.$client
+      .prepare("UPDATE course_categories SET name = 'WEEK1' WHERE name = ?")
+      .run('Week 2')
+
+    const result = await deleteCourse({ categoryNames: ['Week 1', 'WEEK1'] })
+
+    expect(result.deletions).toHaveLength(1)
+    expect(queued()).toHaveLength(1)
+  })
+
+  it.each([
+    ['another server', { serverId: 'elsewhere' }],
+    ['a renamed category', { categoryNames: ['Week 1', 'Week Two'] }],
+    ['a differently cased name', { categoryNames: ['Week 1', 'week 2'] }],
+    ['a category added since', { categoryNames: ['Week 1'] }],
+    ['a category removed since', { categoryNames: ['Week 1', 'Week 2', 'X'] }],
+    ['a repeated name', { categoryNames: ['Week 1', 'Week 1'] }],
+  ])('refuses when the person was shown %s', async (_, confirmed) => {
+    await expectKept(deleteCourse(confirmed), /changed since the page/)
+  })
+
+  it('refuses everything when another course declares one of the categories', async () => {
+    createCourse([{ name: 'week2', channels: [] }], { title: 'Other course' })
+
+    await expectKept(
+      deleteCourse(),
+      /course "Other course".*still declares a category named "Week 2"/
+    )
+  })
+
+  it('is not blocked by a course that has itself been deleted', async () => {
+    const other = createCourse([{ name: 'Week 1', channels: [] }], {
+      title: 'Gone',
+    })
+    courses.softDeleteCourse(
+      organizationId,
+      other.id,
+      installerAccountId,
+      testDb.db
+    )
+
+    await expect(deleteCourse()).resolves.toBeDefined()
+  })
+
+  it('refuses when no single server can be told', async () => {
+    discordServers.removeDiscordServerBinding(
+      organizationId,
+      serverId,
+      testDb.db
+    )
+
+    await expectKept(deleteCourse(), /no Discord server is connected/)
+  })
+
+  it('refuses a course that uses no Discord', async () => {
+    course = createCourse([{ name: 'Web', channels: [] }], {
+      discordEnabled: false,
+    })
+
+    await expect(deleteCourse({ categoryNames: ['Web'] })).rejects.toThrow(
+      /uses no Discord/
+    )
+    expect(stored()).toBe(true)
+  })
+
+  it('keeps the course when a later job cannot be queued', async () => {
+    testDb.db.$client.exec(
+      "CREATE TRIGGER refuse_second BEFORE INSERT ON jobs WHEN (SELECT count(*) FROM jobs) >= 1 BEGIN SELECT RAISE(ABORT, 'no jobs'); END"
+    )
+
+    await expect(deleteCourse()).rejects.toThrow()
+
+    expect(stored()).toBe(true)
+    expect(queued()).toEqual([])
+  })
+
+  it('refuses a member who is not an owner, and a caller with no account', async () => {
+    const instructor = accounts.createAccount(
+      organizationId,
+      {
+        email: `${randomUUID()}@example.edu`,
+        displayName: 'Teacher',
+        role: 'instructor',
+      },
+      testDb.db
+    )
+
+    await expectKept(
+      deleteCourse({}, { accountId: instructor.id }),
+      /does not exist or you do not have access/
+    )
+    await expect(
+      dispatch(
+        deleteDiscordCourseAction,
+        { courseId: course.id, serverId, categoryNames: ['Week 1', 'Week 2'] },
+        { organizationId, db: testDb.db }
+      )
+    ).rejects.toBeInstanceOf(ActionRefusedError)
+    expect(stored()).toBe(true)
+  })
+
+  it("refuses another organization's course, even from its owner (ACT-3)", async () => {
+    const other = seedOrganizationWithBoundServer(testDb.db, 'Other Org')
+
+    await expect(
+      deleteCourse(
+        {},
+        {
+          organizationId: other.organizationId,
+          accountId: other.installerAccountId,
+        }
+      )
+    ).rejects.toBeInstanceOf(ActionRefusedError)
+    expect(stored()).toBe(true)
+    expect(queued()).toEqual([])
+  })
+})
+
+describe('courses.previewDelete: what it offers from Discord (SRV-15)', () => {
+  const offer = async () =>
+    (
+      await dispatch(
+        previewDeleteCourseAction,
+        { courseId: course.id },
+        context()
+      )
+    ).discord
+
+  it('names the server and every listed category', async () => {
+    testDb.db.$client
+      .prepare('UPDATE discord_server_bindings SET server_name = ?')
+      .run('CS Guild')
+
+    expect(await offer()).toEqual({
+      uses: true,
+      available: true,
+      serverId,
+      serverName: 'CS Guild',
+      categoryNames: ['Week 1', 'Week 2'],
+    })
+  })
+
+  it('says nothing for a course that uses no Discord', async () => {
+    course = createCourse([WEEK_ONE], { discordEnabled: false })
+
+    expect(await offer()).toEqual({ uses: false })
+  })
+
+  it.each([
+    [
+      'no category',
+      () => {
+        course = createCourse([])
+      },
+      'the course lists no categories',
+    ],
+    [
+      'no server',
+      () => {
+        discordServers.removeDiscordServerBinding(
+          organizationId,
+          serverId,
+          testDb.db
+        )
+      },
+      'no Discord server is connected',
+    ],
+    [
+      'a category another course declares',
+      () => {
+        createCourse([{ name: 'Week 1', channels: [] }], { title: 'Other' })
+      },
+      'course "Other" uses this Discord server and still declares a category named "Week 1"',
+    ],
+  ])('gives the reason when there is %s', async (_, arrange, reason) => {
+    arrange()
+
+    expect(await offer()).toEqual({ uses: true, available: false, reason })
   })
 })

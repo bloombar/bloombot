@@ -224,6 +224,8 @@ describe('TEN-5 — every organization-scoped route, against a foreign session, 
         // SRV-13 — added by this slice.
         'POST /organizations/:organizationId/actions/discordServers.deleteCategory',
         'POST /organizations/:organizationId/actions/discordServers.deleteChannel',
+        // SRV-15 — added by this slice.
+        'POST /organizations/:organizationId/actions/discordServers.deleteCourse',
         // SRV-14 — added by this slice.
         'POST /organizations/:organizationId/actions/discordServers.sync',
         'POST /organizations/:organizationId/actions/jobs.get',

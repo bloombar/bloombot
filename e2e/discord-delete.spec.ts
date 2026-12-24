@@ -17,40 +17,22 @@ import {
   accounts,
   closeDatabase,
   courses,
-  jobs,
   memberships,
   openDatabase,
 } from '@bloombot/db'
-import { createDiscordRestClient } from '@bloombot/discord-rest'
-import { HandlerRegistry, runNextJob } from '@bloombot/jobs'
 
 import {
-  createDiscordDeleteHandler,
-  DISCORD_DELETE_JOB_KIND,
-} from '../apps/worker/src/handlers/discord-delete.js'
+  deletionJobs,
+  runDeletionJobs,
+} from './support/discord-deletion-jobs.js'
 import {
   bindDiscordServer,
   chooseDiscordServer,
 } from './support/discord-server.js'
 import { E2E_DATABASE_PATH } from './support/env.js'
 import { FakeDiscordGuildServer } from './support/fake-discord-guild-server.js'
-import { createFakeLogger } from './support/fake-logger.js'
 import { navigateTo } from './support/navigate.js'
 import { signIn } from './support/sign-in.js'
-
-/** This organization's deletion jobs, newest state. */
-function deletionJobs(email: string) {
-  const db = openDatabase(E2E_DATABASE_PATH)
-  try {
-    const account = accounts.getAccountByEmail(email, db)!
-    const [membership] = memberships.listMembershipsForAccount(account.id, db)
-    return jobs
-      .listJobsForOrganization(membership!.organizationId, 50, db)
-      .filter((job) => job.kind === DISCORD_DELETE_JOB_KIND)
-  } finally {
-    closeDatabase(db)
-  }
-}
 
 /** Renames a stored channel as another person would, keeping its id. */
 function renameChannel(
@@ -72,44 +54,6 @@ function renameChannel(
       .categories.flatMap((category) => category.channels)
       .find((entry) => entry.name === from)!
     courses.updateCourseChannel(organizationId, channel.id, { name: to }, db)
-  } finally {
-    closeDatabase(db)
-  }
-}
-
-/** Claims jobs until no deletion job of `email`'s organization is pending. */
-async function runDeletionJobs(
-  email: string,
-  discordServer: FakeDiscordGuildServer
-): Promise<void> {
-  const handlers = new HandlerRegistry()
-  handlers.register(
-    DISCORD_DELETE_JOB_KIND,
-    createDiscordDeleteHandler({
-      discordRestClient: createDiscordRestClient({
-        clientId: 'unused',
-        clientSecret: 'unused',
-        apiBase: discordServer.baseUrl,
-        oauthBase: discordServer.baseUrl,
-      }),
-      botToken: 'bot-token',
-    })
-  )
-  const db = openDatabase(E2E_DATABASE_PATH)
-  try {
-    for (let attempt = 0; attempt < 30; attempt++) {
-      if (deletionJobs(email).every((job) => job.status !== 'pending')) return
-      await runNextJob({
-        db,
-        logger: createFakeLogger(),
-        handlers,
-        owner: 'e2e-worker',
-        leaseMs: 60_000,
-        handlerTimeoutMs: 60_000,
-        retryPolicy: { baseDelayMs: 1000, backoffFactor: 2 },
-      })
-    }
-    throw new Error('runDeletionJobs: a deletion job stayed pending')
   } finally {
     closeDatabase(db)
   }

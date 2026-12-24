@@ -4136,7 +4136,7 @@
     channel must not discover it removed six. Editing the declaration is not the
     same operation as changing Discord: nothing here creates, renames or deletes
     anything in a live server. SRV-6's scaffold remains the one thing that does,
-    except for SRV-13's…"
+    except for the…"
   section: §36 Course Administration Through an Assistant
   family: SRV
   phase: 30
@@ -4260,10 +4260,11 @@
     opens a modal that states plainly that the deletion is permanent and cannot
     be undone, lists what will be removed with its counts — for a project, the
     number of courses as well — says that Discord channels and roles are left
-    untouched, and asks the person to type the project's or course's name before
-    the destructive button is enabled. Cancelling or Escape deletes nothing.
-    Once it succeeds the row disappears from the list; a failure is reported the
-    way the API reported it (WEB-5) and the row stays.
+    untouched (for a course, unless WEB-85's deletion from Discord was chosen),
+    and asks the person to type the project's or course's name before the
+    destructive button is enabled. Cancelling or Escape deletes nothing. Once it
+    succeeds the row disappears from the list; a failure is reported the way the
+    API reported it (WEB-5)…
   section: §38 Deleting Projects and Courses
   family: WEB
   phase: 33
@@ -5271,4 +5272,38 @@
   family: WEB
   phase: 53
   status: Done
+  review: false
+- id: SRV-15
+  title: Deleting a course can also delete its categories and channels from Discord
+  full: An owner deleting one course (DATA-7) can, in the same request, delete
+    from the course's Discord server every category the course lists, with every
+    channel inside each, including channels the course does not list and
+    students' channels. The course is soft-deleted and one category deletion
+    (SRV-13) is queued per category, all in one transaction, so either
+    everything is requested or nothing changes. Two listed names Discord would
+    match as the same queue one deletion. Discord roles are not touched. The
+    request states the server and the category names the person confirmed, and
+    is refused if any differs from what is stored, including a category added or
+    removed since. It is also refused when no…
+  section: §21 Server Scaffolding on the Platform
+  family: SRV
+  phase: 54
+  status: Backlog
+  review: false
+- id: WEB-85
+  title: Deleting a course asks whether to delete it from Discord too
+  full: Deleting one course, from its Danger zone or its row's menu, asks first
+    whether to delete it from Bloombot only or from the Discord server as well
+    (SRV-15), when the saved course uses Discord, one connected server can be
+    told, it lists at least one category and no other course declares any of
+    them. The course's title is then typed, as before, and that is the final
+    confirmation. For Discord it names the server and the categories, says every
+    channel inside them goes too, including unlisted and students' channels,
+    that messages are lost permanently, that the deletion starts immediately and
+    cannot be undone although the course can be restored for a while, and that
+    Discord roles are left alone.…
+  section: §51 Courses Without Discord
+  family: WEB
+  phase: 54
+  status: Backlog
   review: false

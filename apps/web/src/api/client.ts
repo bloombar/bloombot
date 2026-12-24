@@ -684,9 +684,8 @@ export function deleteCourse(
  * categories, and no caller of this function needs them: the panel
  * navigates away once the delete succeeds.
  *
- * Called from two places: the course's own Danger zone, and (PROJ-11)
- * `CourseRows.tsx`'s own row kebab, which used to call the permanent
- * `deleteCourse` above.
+ * Called from `hooks/useDeleteCourse.ts`, which the course's own Danger zone
+ * and (PROJ-11) `CourseRows.tsx`'s row kebab share.
  */
 export function softDeleteCourse(
   organizationId: string,
@@ -895,6 +894,19 @@ export function deleteDiscordChannel(
   }
 ): Promise<{ jobId: string }> {
   return dispatchAction(organizationId, 'discordServers.deleteChannel', input)
+}
+
+/**
+ * SRV-15: delete a course (as `softDeleteCourse` does) *and* its categories,
+ * with every channel inside them, from its Discord server. The course is gone
+ * when this resolves; each category's deletion is one of the returned jobs.
+ */
+export function deleteDiscordCourse(
+  organizationId: string,
+  /** What the person confirmed; the server refuses if any of it has changed. */
+  input: { courseId: string; serverId: string; categoryNames: string[] }
+): Promise<{ deletions: { jobId: string; categoryName: string }[] }> {
+  return dispatchAction(organizationId, 'discordServers.deleteCourse', input)
 }
 
 /**

@@ -2345,7 +2345,8 @@ export function softDeleteCourse(
   organizationId: string,
   courseId: string,
   deletedByAccountId: string,
-  db: Database
+  // SRV-15: also called inside a caller's transaction (a savepoint).
+  db: TransactingExecutor
 ): Course | undefined {
   return writeTransaction(db, (tx) => {
     const now = Date.now()

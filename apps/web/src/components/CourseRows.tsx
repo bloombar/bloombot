@@ -21,18 +21,17 @@
  * re-lists only the affected project rather than every one on the page.
  */
 
-import { useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 
 import {
   disableCourse,
   downloadTextFile,
   enableCourse,
   exportCourse,
-  previewDeleteCourse,
-  softDeleteCourse,
 } from '../api/client.js'
 import { ApiError } from '../api/client.js'
 import type { CourseSummary } from '../api/types.js'
+import { useDeleteCourse } from '../hooks/useDeleteCourse.js'
 import { Button } from './Button.js'
 import { ErrorMessage } from './ErrorMessage.js'
 import { KebabMenu, type KebabMenuItem } from './KebabMenu.js'
@@ -83,7 +82,16 @@ export function CourseRows({
   const [busyCourseId, setBusyCourseId] = useState<string | undefined>(
     undefined
   )
-  const { confirm, prompt } = useModal()
+  const { confirm } = useModal()
+  const deleteCourse = useDeleteCourse(organizationId)
+  // A dialog answered after these rows have gone must do nothing.
+  const mountedRef = useRef(true)
+  useEffect(() => {
+    mountedRef.current = true
+    return () => {
+      mountedRef.current = false
+    }
+  }, [])
 
   const handleToggle = async (course: CourseSummary) => {
     // WEB-15: disabling a live course is destructive (students stop being
@@ -139,58 +147,42 @@ export function CourseRows({
 
   /**
    * PROJ-8/WEB-50/PROJ-11: preview, then confirm by typing the course's own
-   * title, then delete — the same preview-then-typed-confirm shape
-   * `pages/Admin.tsx#handleDelete` gives ADMIN-5's own tenant deletion, but
-   * the delete itself is `courses.softDelete` (WEB-72/DATA-7), the same
-   * reversible-then-permanent action `pages/CourseEditor.tsx`'s own Danger
-   * zone calls — PROJ-11 retired this row kebab's own call to the
-   * permanent `courses.delete`, so the two "Delete" controls this product
-   * used to offer on the same course, with opposite consequences, are one
-   * control now. On success, `onChanged()` (the caller's own refetch) is
-   * what makes the row disappear — this component never removes it from
-   * `courses` itself. On failure the row stays and the error is reported
-   * the usual way (WEB-5).
+   * title, then delete — `courses.softDelete` (WEB-72/DATA-7), or SRV-15's
+   * deletion from Discord too where the person asks for it
+   * (`hooks/useDeleteCourse.ts`, shared with the editor's Danger zone).
+   * `onChanged()` (the caller's own refetch) is what makes the row disappear —
+   * this component never removes it from `courses` itself. On a refusal the
+   * row stays and the error is reported the usual way (WEB-5).
    */
   const handleDelete = async (course: CourseSummary) => {
     setError(undefined)
-    let preview
     try {
-      preview = await previewDeleteCourse(organizationId, course.id)
-    } catch (caught) {
-      if (caught instanceof ApiError) setError(caught)
-      else throw caught
-      return
-    }
-
-    const typed = await prompt({
-      title: `Delete ${course.title}?`,
-      description:
-        `This deletes ${preview.conversations} conversation(s), ` +
-        `${preview.messages} message(s), ${preview.enrolments} enrolment(s) and ` +
-        `${preview.courseAttachments} knowledge file(s). Spending already recorded ` +
-        'survives. Discord channels and roles are not touched. ' +
-        'It is reversible for the deployment’s retention window, and permanent ' +
-        'after that. Type the course’s title to confirm.',
-      label: 'Course title',
-      placeholder: course.title,
-      confirmLabel: 'Delete',
-      destructive: true,
-      validate: (value) =>
-        value === course.title
-          ? undefined
-          : 'Type the title exactly to confirm.',
-    })
-    if (typed === undefined) return
-
-    setBusyCourseId(course.id)
-    try {
-      await softDeleteCourse(organizationId, course.id)
-      onChanged()
+      const outcome = await deleteCourse({
+        courseId: course.id,
+        title: course.title,
+        confirmLabel: 'Delete',
+        describe: (preview, discordNote, deletesDiscord) =>
+          `This deletes ${preview.conversations} conversation(s), ` +
+          `${preview.messages} message(s), ${preview.enrolments} enrolment(s) and ` +
+          `${preview.courseAttachments} knowledge file(s). Spending already recorded ` +
+          'survives. ' +
+          (deletesDiscord
+            ? ''
+            : 'Discord channels and roles are not touched. ') +
+          'It is reversible for the deployment’s retention window, and permanent ' +
+          `after that. ${discordNote}Type the course’s title to confirm.`,
+        isCurrent: () => mountedRef.current,
+        onStart: () => setBusyCourseId(course.id),
+      })
+      // Unknown too: the refetch shows whether the course is still there.
+      if (outcome !== 'cancelled') onChanged()
     } catch (caught) {
       if (caught instanceof ApiError) setError(caught)
       else throw caught
     } finally {
-      setBusyCourseId(undefined)
+      setBusyCourseId((current) =>
+        current === course.id ? undefined : current
+      )
     }
   }
 

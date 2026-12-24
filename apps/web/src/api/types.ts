@@ -1110,7 +1110,21 @@ export interface CourseDeletionPreview {
   messages: number
   enrolments: number
   courseAttachments: number
+  /** SRV-15 — on `courses.previewDelete` only. */
+  discord?: CourseDiscordDeletionOffer
 }
+
+/** SRV-15: whether deleting a course can delete it from Discord too — mirrored by hand from `@bloombot/actions`. A `reason` follows "because". */
+export type CourseDiscordDeletionOffer =
+  | { uses: false }
+  | {
+      uses: true
+      available: true
+      serverId: string
+      serverName: string | null
+      categoryNames: string[]
+    }
+  | { uses: true; available: false; reason: string }
 
 /** PROJ-9's own preview — PROJ-8's own counts, totalled across every course in the project, plus how many courses will go. Mirrors `@bloombot/db`'s `deletions.ProjectDeletionPreview` by hand. */
 export interface ProjectDeletionPreview {

@@ -28,6 +28,8 @@ export interface DeclarationTarget {
   excludeCategoryId?: string
   /** Likewise the channel row being deleted. */
   excludeChannelId?: string
+  /** SRV-15: the course being deleted, whose categories all go with it. */
+  excludeCourseId?: string
 }
 
 export interface Declaration {
@@ -54,7 +56,7 @@ export function findDiscordDeclaration(
       : normalizeChannel(target.channelName)
 
   for (const row of listCourses(organizationId, db)) {
-    if (!row.discordEnabled) continue
+    if (!row.discordEnabled || row.id === target.excludeCourseId) continue
     const resolution = resolveCourseDiscordServer(
       organizationId,
       row.discordServerId,

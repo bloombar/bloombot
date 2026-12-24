@@ -15,6 +15,7 @@ const mocks = vi.hoisted(() => ({
   getCourse: vi.fn(),
   saveCourse: vi.fn(),
   softDeleteCourse: vi.fn(),
+  previewDeleteCourse: vi.fn(),
   listDiscordServers: vi.fn(),
   listCourseInstructionRevisions: vi.fn(),
 }))
@@ -104,6 +105,7 @@ async function startSave() {
 
 beforeEach(() => {
   mocks.listDiscordServers.mockResolvedValue([])
+  mocks.previewDeleteCourse.mockResolvedValue({})
   mocks.listCourseInstructionRevisions.mockResolvedValue([])
   mocks.getCourse.mockImplementation((_organization: string, id: string) =>
     Promise.resolve(

@@ -610,3 +610,10 @@ course editor again. This phase adds one button that creates in Discord what the
 into the form, for review, what only Discord has.
 
 **In scope:** SRV-14, WEB-84
+
+## Phase 54 — Deleting a course from Discord too
+
+Deleting a course left its categories and channels in Discord, to be removed there by hand. This phase asks
+whether to delete them too, wherever one course is deleted.
+
+**In scope:** SRV-15, WEB-85

@@ -27,6 +27,7 @@ import { useEffect, useState } from 'react'
 import { ApiError, listProjects } from '../api/client.js'
 import type { Course, Project } from '../api/types.js'
 import type { ProjectsRoute, Route } from '../routing/route.js'
+import { CourseDiscordDeletions } from '../components/CourseDiscordDeletions.js'
 import { ErrorMessage } from '../components/ErrorMessage.js'
 import { LoadingStatus, Skeleton } from '../components/Skeleton.js'
 import { CourseEditor } from './CourseEditor.js'
@@ -56,7 +57,20 @@ type ProjectResolution =
   | { status: 'not-found' }
   | { status: 'error'; error: ApiError }
 
-export function ProjectsPanel({
+/**
+ * The screens, under the outcome of any course deleted from Discord
+ * (WEB-85): kept above them all, since the editor or row that asked is gone.
+ */
+export function ProjectsPanel(props: ProjectsPanelProps) {
+  return (
+    <>
+      <CourseDiscordDeletions organizationId={props.organizationId} />
+      <ProjectsScreen {...props} />
+    </>
+  )
+}
+
+function ProjectsScreen({
   organizationId,
   supportContact = '',
   isOwner = false,

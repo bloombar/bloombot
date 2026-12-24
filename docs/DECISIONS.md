@@ -14920,3 +14920,24 @@ A sync (or scaffold) of such a course tried to add a 51st, and failed with a bar
   names the channel and category. Both names come from the course, not from Discord.
 - A refused write names what it was creating or repairing, and Discord's numeric error code. A 400 also says what
   it usually means. Nothing else of Discord's response reaches a message.
+
+## D-158 — SRV-15: deleting a course from Discord too
+
+- **A new action, not a flag on `courses.softDelete`.** It takes what the person confirmed and queues jobs;
+  "Bloombot only" stays the unchanged path. The owner check is one function, `requireCourseDeleter`, used by both.
+- **One category job each, from SRV-13.** The worker handler is unchanged. The course is already deleted, so it
+  no longer declares the names; restoring it declares them again, which stops any job not yet run.
+- **All or nothing.** A category another course declares refuses the whole request. Deleting the others would
+  leave a course deleted with Discord half-cleared by a choice nobody made.
+- **The course is excluded by id from the declaration check** (`excludeCourseId`), so the preview, asked before
+  anything is deleted, and the action ask one question.
+- **The offer comes from `courses.previewDelete`** (not on MCP), so a row menu need not load the course.
+- **The outcome is held outside React** (`hooks/course-deletion-outcomes.ts`) and shown by `ProjectsPanel`. The
+  editor navigates away and the row, possibly with its list, is removed, so neither can hold it; a module store
+  also survives switching tabs while the request is in flight. A reload forgets it; the jobs stay on the Jobs
+  screen.
+- **A refusal is shown where it was asked**, since the course is still there. If the person has left that course
+  by then it is not shown, as for any delete.
+- **No answer means unknown.** The editor leaves for the course list, which is read afresh, rather than offering
+  its Delete button again.
+

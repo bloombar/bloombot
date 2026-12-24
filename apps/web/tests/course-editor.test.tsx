@@ -32,6 +32,7 @@ const {
   listCourseEnrolments,
   listDiscordServers,
   softDeleteCourse,
+  previewDeleteCourse,
 } = vi.hoisted(() => ({
   getCourse: vi.fn(),
   saveCourse: vi.fn(),
@@ -45,6 +46,7 @@ const {
   listDiscordServers: vi.fn(),
   // WEB-72/DATA-7 — the General tab's own Danger zone delete.
   softDeleteCourse: vi.fn(),
+  previewDeleteCourse: vi.fn(),
 }))
 
 vi.mock('../src/api/client.js', async () => {
@@ -64,6 +66,7 @@ vi.mock('../src/api/client.js', async () => {
     listCourseEnrolments,
     listDiscordServers,
     softDeleteCourse,
+    previewDeleteCourse,
   }
 })
 
@@ -91,6 +94,8 @@ beforeEach(() => {
   // Individual tests below override this where the selector is what they
   // are actually testing.
   listDiscordServers.mockResolvedValue([DEFAULT_BINDING])
+  // WEB-85 — read before the delete prompt; no `discord`, nothing to offer.
+  previewDeleteCourse.mockResolvedValue({})
 })
 
 const DEFAULT_BINDING: DiscordServerBindingSummary = {

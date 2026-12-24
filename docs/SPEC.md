@@ -1475,6 +1475,21 @@ names a member, that channel and every admins-only one are left out, and the res
 category holding any private channel is left out whole. Private channels' names appear nowhere in the job's
 result or the logs; the result carries at most the number left out. The action is not offered to assistants over MCP.
 
+#### SRV-15 Deleting a course can also delete its categories and channels from Discord
+
+An owner deleting one course (DATA-7) can, in the same request, delete from the course's Discord server every
+category the course lists, with every channel inside each, including channels the course does not list and
+students' channels. The course is soft-deleted and one category deletion (SRV-13) is queued per category, all in
+one transaction, so either everything is requested or nothing changes. Two listed names Discord would match as
+the same queue one deletion. Discord roles are not touched.
+
+The request states the server and the category names the person confirmed, and is refused if any differs from
+what is stored, including a category added or removed since. It is also refused when no single connected server
+can be told, or when another course that counts under SRV-13 declares any of the categories; the refusal names
+that course and category. Each deletion then runs under SRV-13's rules. Restoring the course within its
+retention window does not bring back what Discord has deleted; a deletion not yet run stops once the course is
+restored. The action is not offered to assistants over MCP.
+
 ### 22. Roster Import on the Platform
 
 #### ROST-9 A roster is imported as a file, into a job
@@ -3090,7 +3105,8 @@ it removed six.
 
 Editing the declaration is not the same operation as changing Discord: nothing here creates,
 renames or deletes anything in a live server. SRV-6's scaffold remains the one thing that does,
-except for SRV-13's explicit deletion of a named category or channel, and SRV-8's "scaffolding never deletes" is unchanged — a channel dropped from the declaration is
+except for the explicit deletions of SRV-13 (a named category or channel) and SRV-15 (a deleted course's
+categories), and SRV-8's "scaffolding never deletes" is unchanged — a channel dropped from the declaration is
 reported by the next scaffold, never removed from the server.
 
 #### ENRL-17 A join link's expiry is chosen from named durations
@@ -3206,7 +3222,8 @@ Before anything is removed, the same action layer reports what the delete would 
 person recognises (conversations, messages, enrolments, knowledge files), the way ADMIN-5's tenant
 deletion does. Spending already incurred is not undone: cost ledger entries survive the course they
 were charged to, so deleting a course never lowers an organization's recorded spend against its cap.
-Nothing in Discord is touched — SRV-8's "scaffolding never deletes" still holds, and the modal says so.
+Nothing in Discord is touched unless the person deleting asks for it (SRV-15) — SRV-8's "scaffolding never
+deletes" still holds.
 Each deletion is recorded with the course's name, who deleted it, when, and the counts removed.
 Deletion requires the same access as disabling a course.
 
@@ -3222,7 +3239,8 @@ course deletion is, and requires the same access as archiving the project.
 A project's row menu and a course's row menu (WEB-26) each offer **Delete**, styled as destructive and
 placed last. Choosing it fetches the preview and opens a modal that states plainly that the deletion
 is permanent and cannot be undone, lists what will be removed with its counts — for a project, the
-number of courses as well — says that Discord channels and roles are left untouched, and asks the
+number of courses as well — says that Discord channels and roles are left untouched (for a course, unless
+WEB-85's deletion from Discord was chosen), and asks the
 person to type the project's or course's name before the destructive button is enabled. Cancelling
 or `Escape` deletes nothing. Once it succeeds the row disappears from the list; a failure is reported
 the way the API reported it (WEB-5) and the row stays.
@@ -3869,4 +3887,20 @@ nothing to add on either side it says that, and that a sync leaves out channels 
 and other courses' categories, since not everything skipped is counted. If the course's selected or saved server is no longer
 the one read, nothing is added and the screen says why. If private channels were left out of a listed
 category that names a person, the screen says so. A failure is shown and the form is left as it was. While a sync runs, removing a row does not offer to delete it from Discord.
+
+#### WEB-85 Deleting a course asks whether to delete it from Discord too
+
+Deleting one course, from its Danger zone or its row's menu, asks first whether to delete it from Bloombot only
+or from the Discord server as well (SRV-15), when the saved course uses Discord, one connected server can be
+told, it lists at least one category and no other course declares any of them. The course's title is then typed,
+as before, and that is the final confirmation. For Discord it names the server and the categories, says every
+channel inside them goes too, including unlisted and students' channels, that messages are lost permanently,
+that the deletion starts immediately and cannot be undone although the course can be restored for a while, and
+that Discord roles are left alone. Where a course uses Discord but the deletion cannot be offered, the prompt
+says why. The editor also does not offer it while a sync (WEB-84) runs. Cancelling either dialog, or answering
+one after moving to another course or screen, changes nothing.
+
+What happens in Discord, per category, stays visible on the project screens after the course and its row are
+gone, until dismissed or the page is reloaded. If no answer arrives, the screen says it is not known whether the
+course was deleted, and to check before trying again.
 

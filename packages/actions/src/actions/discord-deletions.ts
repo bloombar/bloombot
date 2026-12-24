@@ -17,6 +17,9 @@
  * that server still declares. The worker asks the last question again before
  * it deletes.
  *
+ * SRV-15: `discordServers.deleteCourse` does the same for a whole course —
+ * it soft-deletes it and queues one category deletion per listed category.
+ *
  * Deliberately not exposed over MCP (`apps/mcp/src/tool-surface.ts`).
  */
 
@@ -25,6 +28,7 @@ import {
   discordDeclarations,
   discordServers,
   jobs,
+  normalizeCategoryName,
   writeTransaction,
   type Executor,
 } from '@bloombot/db'
@@ -33,12 +37,14 @@ import { z } from 'zod'
 
 import { ActionConflictError, ActionRefusedError } from '../errors.js'
 import type { Action } from '../types.js'
+import { requireCourseDeleter } from './course-owner.js'
 
 type ResolvedCategory = NonNullable<
   ReturnType<typeof courses.getCourseCategory>
 >
 type ResolvedChannel = NonNullable<ReturnType<typeof courses.getCourseChannel>>
 type Course = ResolvedCategory['course']
+type ResolvedCourse = NonNullable<ReturnType<typeof courses.getCourse>>
 
 // Matched by hand with `apps/worker`'s `DISCORD_DELETE_JOB_KIND` — an app
 // does not import from another app, the same convention the scaffold job's
@@ -46,6 +52,35 @@ type Course = ResolvedCategory['course']
 export const DISCORD_DELETE_JOB_KIND = 'discordServers.delete'
 // JOB-2's bound on attempts, the same allowance a scaffold job gets.
 const DELETE_MAX_ATTEMPTS = 5
+
+/** The one connected server `course` uses right now, or why there is none to delete from. */
+function resolveGuild(
+  organizationId: string,
+  course: Course,
+  db: Executor
+):
+  | { ok: true; serverId: string; serverName: string | null }
+  | { ok: false; reason: string } {
+  const resolution = discordServers.resolveCourseDiscordServer(
+    organizationId,
+    course.discordServerId,
+    db
+  )
+  if (!resolution.ok) {
+    return {
+      ok: false,
+      reason:
+        resolution.reason === 'ambiguous'
+          ? 'the organization has more than one Discord server and the course does not say which one it uses'
+          : 'the course’s Discord server is no longer connected',
+    }
+  }
+  if (!resolution.binding) {
+    return { ok: false, reason: 'no Discord server is connected' }
+  }
+  const { serverId, serverName } = resolution.binding
+  return { ok: true, serverId, serverName }
+}
 
 /** The guild `course` uses right now, or a refusal saying why there is none to delete from. */
 function requireGuildId(
@@ -58,22 +93,13 @@ function requireGuildId(
       message: `Course "${course.title}" uses no Discord, so there is nothing to delete there. Nothing was changed.`,
     })
   }
-  const resolution = discordServers.resolveCourseDiscordServer(
-    organizationId,
-    course.discordServerId,
-    db
-  )
-  if (!resolution.ok || !resolution.binding) {
-    const reason = !resolution.ok
-      ? resolution.reason === 'ambiguous'
-        ? 'the organization has more than one Discord server and the course does not say which one it uses'
-        : 'the course’s Discord server is no longer connected'
-      : 'no Discord server is connected'
+  const guild = resolveGuild(organizationId, course, db)
+  if (!guild.ok) {
     throw new ActionConflictError({
-      message: `Nothing was deleted: ${reason}.`,
+      message: `Nothing was deleted: ${guild.reason}.`,
     })
   }
-  return resolution.binding.serverId
+  return guild.serverId
 }
 
 /**
@@ -88,19 +114,19 @@ function requireConfirmed(pairs: [confirmed: string, stored: string][]): void {
   })
 }
 
-/** Refuses while any course still declares `target` (`findDiscordDeclaration`). */
-function requireUndeclared(
+/** Which course still declares `target` (`findDiscordDeclaration`), in words, if any does. */
+function describeDeclaration(
   organizationId: string,
   target: discordDeclarations.DeclarationTarget,
   db: Executor
-): void {
+): string | undefined {
   const found = discordDeclarations.findDiscordDeclaration(
     organizationId,
     target,
     normalizeChannelName,
     db
   )
-  if (!found) return
+  if (!found) return undefined
   const what =
     target.channelName === undefined
       ? `a category named "${target.categoryName}"`
@@ -108,9 +134,21 @@ function requireUndeclared(
   const where = found.uncertainServer
     ? 'may use this Discord server (it does not say which of them it uses)'
     : 'uses this Discord server'
-  throw new ActionConflictError({
-    message: `Nothing was deleted: course "${found.courseTitle}" ${where} and still declares ${what}.`,
-  })
+  return `course "${found.courseTitle}" ${where} and still declares ${what}`
+}
+
+/** Refuses while any course still declares `target`. */
+function requireUndeclared(
+  organizationId: string,
+  target: discordDeclarations.DeclarationTarget,
+  db: Executor
+): void {
+  const declared = describeDeclaration(organizationId, target, db)
+  if (declared) {
+    throw new ActionConflictError({
+      message: `Nothing was deleted: ${declared}.`,
+    })
+  }
 }
 
 /** Queue the Discord half. The payload is a snapshot: the rows are about to be gone. */
@@ -279,5 +317,140 @@ export const deleteDiscordChannelAction: Action<
         },
         tx
       )
+    }),
+}
+
+/** A course's category names, keeping one of any two Discord would match as the same. */
+function distinctCategoryNames(course: ResolvedCourse): string[] {
+  const byMatch = new Map<string, string>()
+  for (const { name } of course.categories) {
+    const key = normalizeCategoryName(name)
+    if (!byMatch.has(key)) byMatch.set(key, name)
+  }
+  return [...byMatch.values()]
+}
+
+/**
+ * SRV-15/WEB-85: what `courses.previewDelete` tells the screen about deleting
+ * the course from Discord too. A `reason` is a clause that follows "because".
+ */
+export type CourseDiscordDeletionOffer =
+  | { uses: false }
+  | {
+      uses: true
+      available: true
+      serverId: string
+      serverName: string | null
+      categoryNames: string[]
+    }
+  | { uses: true; available: false; reason: string }
+
+/** Asks what `discordServers.deleteCourse` will ask, without changing anything. */
+export function courseDiscordDeletionOffer(
+  organizationId: string,
+  course: ResolvedCourse,
+  db: Executor
+): CourseDiscordDeletionOffer {
+  if (!course.discordEnabled) return { uses: false }
+  const unavailable = (reason: string) =>
+    ({ uses: true, available: false, reason }) as const
+  if (course.categories.length === 0) {
+    return unavailable('the course lists no categories')
+  }
+  const guild = resolveGuild(organizationId, course, db)
+  if (!guild.ok) return unavailable(guild.reason)
+  for (const categoryName of distinctCategoryNames(course)) {
+    const declared = describeDeclaration(
+      organizationId,
+      {
+        guildId: guild.serverId,
+        categoryName,
+        excludeCourseId: course.id,
+      },
+      db
+    )
+    if (declared) return unavailable(declared)
+  }
+  return {
+    uses: true,
+    available: true,
+    serverId: guild.serverId,
+    serverName: guild.serverName,
+    categoryNames: course.categories.map((category) => category.name),
+  }
+}
+
+const deleteCourseInputSchema = z.strictObject({
+  courseId: z.string().min(1),
+  /** The Discord server the person was shown and confirmed. */
+  serverId: z.string().min(1),
+  /** Every category name the person was shown, one per listed category. */
+  categoryNames: z.array(z.string().min(1)).min(1),
+})
+type DeleteCourseInput = z.infer<typeof deleteCourseInputSchema>
+
+export interface DeleteDiscordCourseResult {
+  deletions: { jobId: string; categoryName: string }[]
+}
+
+export const deleteDiscordCourseAction: Action<
+  'discordServers.deleteCourse',
+  DeleteCourseInput,
+  ResolvedCourse,
+  DeleteDiscordCourseResult
+> = {
+  name: 'discordServers.deleteCourse',
+  description:
+    "Delete a course and delete its categories, with every channel inside them, from the course's Discord server. The course can be restored for a while; the Discord messages are lost permanently. The Discord deletions run as background jobs. Only an existing owner of the organization may call this.",
+  inputSchema: deleteCourseInputSchema,
+  policy: {
+    descriptor: { resource: 'course', access: 'write' },
+    resolve: (input, context) =>
+      courses.getCourse(context.organizationId, input.courseId, context.db),
+  },
+  // One transaction: the course is deleted and every category queued, or
+  // nothing changes at all.
+  execute: ({ organizationId, input, accountId, db }) =>
+    writeTransaction(db, (tx) => {
+      const deleterId = requireCourseDeleter(organizationId, accountId, tx)
+      // Re-read under the write lock, so what is checked is what is deleted.
+      const course = courses.getCourse(organizationId, input.courseId, tx)
+      if (!course) throw new ActionRefusedError()
+      const guildId = requireGuildId(organizationId, course, tx)
+
+      // Compared as sorted lists: the same names, each as many times.
+      const stored = course.categories.map((category) => category.name).sort()
+      const confirmed = [...input.categoryNames].sort()
+      requireConfirmed([
+        [input.serverId, guildId],
+        [String(confirmed.length), String(stored.length)],
+        ...confirmed.map((name, index): [string, string] => [
+          name,
+          stored[index] ?? '',
+        ]),
+      ])
+
+      const names = distinctCategoryNames(course)
+      for (const categoryName of names) {
+        requireUndeclared(
+          organizationId,
+          { guildId, categoryName, excludeCourseId: course.id },
+          tx
+        )
+      }
+
+      if (!courses.softDeleteCourse(organizationId, course.id, deleterId, tx)) {
+        throw new ActionRefusedError()
+      }
+      return {
+        deletions: names.map((categoryName) => ({
+          categoryName,
+          ...enqueueDeletion(
+            organizationId,
+            { target: 'category', courseId: course.id, guildId, categoryName },
+            tx
+          ),
+        })),
+      }
     }),
 }

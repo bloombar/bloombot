@@ -143,7 +143,6 @@ import {
   getCourse,
   listDiscordServers,
   saveCourse,
-  softDeleteCourse,
 } from '../api/client.js'
 import type { SaveCourseCategoryInput, SaveCourseInput } from '../api/client.js'
 import { isActiveDiscordBinding } from '../api/types.js'
@@ -183,6 +182,7 @@ import {
   SkeletonLine,
 } from '../components/Skeleton.js'
 import { TranscriptBrowser } from '../components/TranscriptBrowser.js'
+import { useDeleteCourse } from '../hooks/useDeleteCourse.js'
 import { useDiscordSync } from '../hooks/useDiscordSync.js'
 import { useFormDirty } from '../hooks/useFormDirty.js'
 import { useUnsavedChangesGuard } from '../hooks/useUnsavedChangesGuard.js'
@@ -637,7 +637,8 @@ export function CourseEditor({
   const formDirty = useFormDirty(baseline, form)
   const isDirty = formDirty || instructionsDirty
   const { confirmDiscard } = useUnsavedChangesGuard(isDirty)
-  const { confirm, choose, prompt } = useModal()
+  const { confirm, choose } = useModal()
+  const deleteCourse = useDeleteCourse(organizationId)
   // WEB-72/DATA-7 — the Danger zone's own busy/error state, separate from
   // this form's own `saveError` (below) — a delete is a different async
   // write than a save, the same split every other Danger zone in this
@@ -1799,47 +1800,36 @@ export function CourseEditor({
   }
 
   /**
-   * WEB-72/DATA-7 — delete this course: asks first, naming it and gating
-   * on typing its own title exactly (`form.title` — the same typed-name
-   * discipline `components/CourseRows.tsx#handleDelete`/
-   * `hooks/useProjectMenu.tsx` already apply to a course/project row).
-   * Reversible for the deployment's retention window, then permanent —
-   * worded that way, not "cannot be undone" (this Danger zone's own
-   * `courses.softDelete`, distinct from `CourseRows.tsx`'s own
-   * `courses.delete`, PROJ-8's permanent wipe). Only ever reached once
-   * `courseId !== undefined` (this file's own module comment on why the
-   * tabbed layout, and so this Danger zone, only renders for an existing
-   * course) — asserted, not merely assumed, since nothing about this
-   * function's own type narrows that for it the way the render branch
-   * above does.
+   * WEB-72/DATA-7/WEB-85 — delete this course: asks whether to delete it from
+   * Discord too where that can be done, then requires its own title
+   * (`form.title`) to be typed (`hooks/useDeleteCourse.ts`, shared with the
+   * course rows). The course is reversible for the deployment's retention
+   * window, then permanent — worded that way, not "cannot be undone". Only
+   * ever reached with a `courseId` (the Danger zone renders for an existing
+   * course only).
    */
   const handleDelete = async () => {
     if (courseId === undefined) return
-    const typed = await prompt({
-      title: `Delete ${form.title || 'this course'}?`,
-      description:
-        `This deletes ${form.title || 'this course'}. It is reversible ` +
-        'for a while, and permanent after that. Type the course’s title ' +
-        'to confirm.',
-      label: 'Course title',
-      placeholder: form.title,
-      confirmLabel: 'Delete course',
-      destructive: true,
-      validate: (value) =>
-        value === form.title ? undefined : 'Type the title exactly to confirm.',
-    })
-    if (typed === undefined || !isCurrentVisit()) return
-
+    const name = form.title || 'this course'
     setDeleteError(undefined)
-    setDeleting(true)
     try {
-      await softDeleteCourse(organizationId, courseId)
-      // The course this screen was editing is gone — the same "must not
-      // strand the caller on the thing they just deleted" reasoning
-      // `handleCancel` above already reaches through `onCancel`, which
-      // `pages/ProjectsPanel.tsx` wires to this project's own course list
-      // (that file's own module comment).
-      if (isCurrentVisit()) onCancel()
+      const outcome = await deleteCourse({
+        courseId,
+        title: form.title,
+        confirmLabel: 'Delete course',
+        describe: (_preview, discordNote) =>
+          `This deletes ${name}. It is reversible for a while, and permanent ` +
+          `after that. ${discordNote}Type the course’s title to confirm.`,
+        isCurrent: isCurrentVisit,
+        // A running sync could re-create what is being deleted (as WEB-83).
+        blockedReason: sync.running
+          ? 'a sync with Discord is still running'
+          : undefined,
+        onStart: () => setDeleting(true),
+      })
+      // Leave a course that is, or may be, gone — to the course list, where
+      // `ProjectsPanel` still shows the outcome.
+      if (outcome !== 'cancelled' && isCurrentVisit()) onCancel()
     } catch (caught) {
       if (!(caught instanceof ApiError)) throw caught
       if (isCurrentVisit()) setDeleteError(caught)

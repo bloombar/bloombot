@@ -73,6 +73,9 @@ const CHANNEL_TYPE_GUILD_TEXT = 0
 /** Discord's own real channel-name length limit (API v10) — enforced below the same way the real API would refuse a create with a `name` over this, so a test cannot see a name the real API would reject: round 3's own must-fix. Before this, this fake simply echoed back whatever name it was posted, however long, which is exactly the kind of drift the `normalizeChannelName` cleanup (this file's own module comment) was meant to end. */
 const MAX_CHANNEL_NAME_LENGTH = 100
 
+/** The most channels Discord lets one category hold; a create beyond it is a 400. */
+const MAX_CHANNELS_PER_CATEGORY = 50
+
 /** The bot's own user id this fake reports from `/users/@me`, exported so a test can assert the overwrite the scaffold grants itself. */
 export const FAKE_BOT_USER_ID = 'fake-bot-user-id'
 
@@ -229,6 +232,31 @@ export class FakeDiscordGuildServer {
             message: 'Invalid Form Body',
             errors: {
               name: { _errors: [{ message: 'String value too long' }] },
+            },
+          })
+          return
+        }
+        const parentId = parsedBody?.['parent_id']
+        const siblings = (this.guildChannels.get(guildId) ?? []).filter(
+          (entry) => (entry as { parent_id?: unknown }).parent_id === parentId
+        )
+        if (
+          typeof parentId === 'string' &&
+          siblings.length >= MAX_CHANNELS_PER_CATEGORY
+        ) {
+          this.respondJson(res, 400, {
+            code: 50035,
+            message: 'Invalid Form Body',
+            errors: {
+              parent_id: {
+                _errors: [
+                  {
+                    code: 'CHANNEL_PARENT_MAX_CHANNELS',
+                    message:
+                      'Maximum number of channels in category reached (50)',
+                  },
+                ],
+              },
             },
           })
           return

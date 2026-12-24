@@ -104,6 +104,9 @@ const CHANNEL_TYPE_GUILD_CATEGORY = 4
 /** SRV-4's placeholder — a bare category (a plain string in the YAML this table mirrors, per `schema.ts`'s own `courseCategories` comment) declares no channels of its own, so it gets exactly one, named `temp`, to keep Discord from hiding an empty category. */
 const PLACEHOLDER_CHANNEL_NAME = 'temp'
 
+/** The most channels Discord lets one category hold. */
+const MAX_CHANNELS_PER_CATEGORY = 50
+
 /**
  * The job `kind` this handler is registered under (`index.ts`), and the one
  * `@bloombot/actions`' `discordServers.scaffold` action enqueues
@@ -704,7 +707,22 @@ export async function runDiscordScaffold(
     }
 
     const channelReports: ScaffoldChannelReport[] = []
-    for (const channel of declaredChannels(category)) {
+    // SRV-4's placeholder only makes an empty category visible. One that
+    // already holds channels (a student category, say, which may be full)
+    // needs none, so there it is neither created nor looked for.
+    const siblings = guildChannels.filter(
+      (candidate) => candidate.parentId === categoryId
+    )
+    const wanted =
+      category.channels.length === 0 &&
+      siblings.length > 0 &&
+      !siblings.some(
+        (candidate) =>
+          normalizeChannelName(candidate.name) === PLACEHOLDER_CHANNEL_NAME
+      )
+        ? []
+        : declaredChannels(category)
+    for (const channel of wanted) {
       const existingChannel = guildChannels.find(
         (candidate) =>
           candidate.parentId === categoryId &&
@@ -766,6 +784,19 @@ export async function runDiscordScaffold(
           accessRepaired,
         })
         continue
+      }
+
+      // Discord would answer a bare 400, naming neither.
+      if (
+        guildChannels.filter((candidate) => candidate.parentId === categoryId)
+          .length >= MAX_CHANNELS_PER_CATEGORY
+      ) {
+        throw Object.assign(
+          new Error(
+            `The channel “${channel.name}” could not be created: the category “${category.name}” already holds ${MAX_CHANNELS_PER_CATEGORY} channels, the most Discord allows.`
+          ),
+          { permanent: true }
+        )
       }
 
       const created = await deps.discordRestClient.createGuildChannel(

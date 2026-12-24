@@ -98,6 +98,8 @@ export interface DiscordOAuthToken {
  */
 function explainDiscordStatus(status: number): string {
   switch (status) {
+    case 400:
+      return ' — Discord rejected what it was sent. Usually a name it does not accept, or a limit already reached (50 channels in a category, 500 in a server).'
     case 401:
       return ' — the bot token was rejected. Check BOT_TOKEN, and that the token was not reset in the developer portal.'
     case 403:

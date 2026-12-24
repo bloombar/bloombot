@@ -155,7 +155,8 @@ A category declared as a plain string, with no channels of its own, receives a s
 placeholder channel named `temp`. Discord hides a category that contains no channels, so
 the placeholder is what makes the category visible and available to receive per-student
 channels later. The placeholder's permissions are explicitly synced with its category,
-and a one-time notice is posted in it when it is first created.
+and a one-time notice is posted in it when it is first created. On the platform, a category that already holds
+any channel in Discord is given no placeholder: it is visible without one, and may be full.
 
 #### SRV-5 Idempotent re-runs
 

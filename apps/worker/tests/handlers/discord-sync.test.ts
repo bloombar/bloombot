@@ -226,6 +226,65 @@ describe('discordServers.sync handler (SRV-14)', () => {
     expect(creates()).toHaveLength(made)
   })
 
+  // The reported failure: a full student category, listed with no channels.
+  it('adds no placeholder to a listed category that already holds channels, full or not', async () => {
+    const seeded = seedOrganizationWithBoundCourse(testDb.db, [
+      { name: 'Web - STUDENTS 01', channels: [] },
+      { name: 'Web - TEAMS 01', channels: [] },
+      { name: 'Week 1', channels: [{ name: 'labs', adminsOnly: false }] },
+    ])
+    discordServer.setGuildChannels(seeded.guildId, [
+      category('cat-1', 'Web - STUDENTS 01'),
+      ...Array.from({ length: 50 }, (_, index) =>
+        channel(`c-${index}`, `student-${index}`, 'cat-1', {
+          permission_overwrites: [member(`member-${index}`)],
+        })
+      ),
+      category('cat-2', 'Web - TEAMS 01'),
+      channel('c-team', 'team-a', 'cat-2'),
+      category('cat-3', 'Week 1'),
+    ])
+
+    const report = await sync(seeded)
+
+    expect(creates().map((request) => request.body?.['name'])).toEqual(['labs'])
+    expect(report.created).toEqual({ categories: 0, channels: 1 })
+    expect(report.categories).toEqual([
+      {
+        name: 'Web - TEAMS 01',
+        channels: [{ name: 'team-a', adminsOnly: false }],
+      },
+    ])
+  })
+
+  it('still adds the placeholder to a listed category that is empty on Discord', async () => {
+    const seeded = seedOrganizationWithBoundCourse(testDb.db, [
+      { name: 'Week 1', channels: [] },
+    ])
+    discordServer.setGuildChannels(seeded.guildId, [
+      category('cat-1', 'Week 1'),
+    ])
+    await sync(seeded)
+    expect(creates().map((request) => request.body?.['name'])).toEqual(['temp'])
+  })
+
+  it('says which category is full when a channel the course lists cannot fit', async () => {
+    const seeded = seedOrganizationWithBoundCourse(testDb.db, [
+      { name: 'Week 1', channels: [{ name: 'labs', adminsOnly: false }] },
+    ])
+    discordServer.setGuildChannels(seeded.guildId, [
+      category('cat-1', 'Week 1'),
+      ...Array.from({ length: 50 }, (_, index) =>
+        channel(`c-${index}`, `room-${index}`, 'cat-1')
+      ),
+    ])
+    await expect(sync(seeded)).rejects.toMatchObject({
+      permanent: true,
+      message: expect.stringMatching(/“labs”.*“Week 1”.*50 channels/) as string,
+    })
+    expect(creates()).toEqual([])
+  })
+
   it("leaves the temp placeholder of a bare category alone, and doesn't import it", async () => {
     const seeded = seedOrganizationWithBoundCourse(testDb.db, [
       { name: 'Week 1', channels: [] },

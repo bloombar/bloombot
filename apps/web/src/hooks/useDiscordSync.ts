@@ -15,6 +15,8 @@ export interface DiscordSyncOutcome {
   addedChannels: number
   /** Something found was not added. */
   skipped: boolean
+  /** How many private channels the job left out. */
+  withheld: number
   /** The course's server is no longer the one read, so nothing was added. */
   serverChanged: boolean
   created: DiscordSyncResult['created']

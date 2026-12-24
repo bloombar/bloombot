@@ -13,6 +13,7 @@ import {
   people,
   projects,
   rosterChannelAssignments,
+  schema,
 } from '@bloombot/db'
 import { createDiscordRestClient } from '@bloombot/discord-rest'
 import { HandlerRegistry, runNextJob } from '@bloombot/jobs'
@@ -23,6 +24,10 @@ import {
   DISCORD_SYNC_JOB_KIND,
   type DiscordSyncReport,
 } from '../../src/handlers/discord-sync.js'
+import {
+  createRosterImportHandler,
+  type RosterImportReport,
+} from '../../src/handlers/roster-import.js'
 import { createFakeLogger } from '../helpers/fake-logger.js'
 import {
   FAKE_BOT_USER_ID,
@@ -60,14 +65,18 @@ const channel = (
 ) => ({ id, type: 0, name, parent_id: parent, ...extra })
 const member = (id: string) => ({ id, type: 1, allow: VIEW, deny: '0' })
 
+function client() {
+  return createDiscordRestClient({
+    clientId: 'unused',
+    clientSecret: 'unused',
+    apiBase: discordServer.baseUrl,
+    oauthBase: discordServer.baseUrl,
+  })
+}
+
 function handler() {
   return createDiscordSyncHandler({
-    discordRestClient: createDiscordRestClient({
-      clientId: 'unused',
-      clientSecret: 'unused',
-      apiBase: discordServer.baseUrl,
-      oauthBase: discordServer.baseUrl,
-    }),
+    discordRestClient: client(),
     botToken: 'bot-token',
   })
 }
@@ -148,6 +157,7 @@ describe('discordServers.sync handler (SRV-14)', () => {
       courseId: seeded.courseId,
       guildId: seeded.guildId,
       created: { categories: 0, channels: 1 },
+      withheld: 0,
       categories: [
         {
           name: 'Week 1',
@@ -408,7 +418,12 @@ describe('discordServers.sync handler (SRV-14)', () => {
         )
         discordServer.setGuildChannels(seeded.guildId, [
           category('cat-1', name),
-          channel('c-ada', 'ada-lovelace', 'cat-1'),
+          // What roster import makes for a handle that did not resolve.
+          channel('c-ada', 'ada-lovelace', 'cat-1', {
+            permission_overwrites: [
+              { id: seeded.guildId, type: 0, allow: '0', deny: VIEW },
+            ],
+          }),
           channel('c-alan', 'alan-turing', 'cat-1', {
             permission_overwrites: [member('u-alan')],
           }),
@@ -420,6 +435,94 @@ describe('discordServers.sync handler (SRV-14)', () => {
       }
     )
   })
+
+  it('imports the ordinary channels beside one naming a person, in a listed category', async () => {
+    const seeded = seedOrganizationWithBoundCourse(testDb.db, [
+      { name: 'Week 1', channels: [] },
+    ])
+    discordServer.setGuildChannels(seeded.guildId, [
+      category('cat-1', 'Week 1'),
+      channel('c-office', 'office', 'cat-1'),
+      channel('c-ta', 'ta-desk', 'cat-1', {
+        permission_overwrites: [member('u-instructor')],
+      }),
+    ])
+
+    const report = await sync(seeded)
+    expect(report.categories).toEqual([
+      { name: 'Week 1', channels: [{ name: 'office', adminsOnly: false }] },
+    ])
+    expect(report.withheld).toBe(1)
+    expect(JSON.stringify(report)).not.toContain('ta-desk')
+  })
+
+  // The real shapes: roster import makes the channels, under a base name the
+  // `STUDENTS NN` rule does not know, and the records are then gone (a
+  // permanent deletion).
+  it.each([
+    { adminsRole: 'course-admins', studentsRole: 'course-students' },
+    { adminsRole: null, studentsRole: null },
+  ])(
+    'withholds an unresolved student in a custom-named listed category (students role: $studentsRole)',
+    async ({ adminsRole, studentsRole }) => {
+      const seeded = seedOrganizationWithBoundCourse(testDb.db, [
+        { name: 'Web Rooms 01', channels: [] },
+      ])
+      testDb.db.update(schema.courses).set({ adminsRole, studentsRole }).run()
+      discordServer.setGuildChannels(seeded.guildId, [
+        category('cat-1', 'Web Rooms 01'),
+      ])
+      discordServer.setGuildMembers(seeded.guildId, [
+        { user: { id: 'u-grace', username: 'gracehopper' } },
+      ])
+      const imported = (await createRosterImportHandler({
+        discordRestClient: client(),
+        botToken: 'bot-token',
+      })(
+        {
+          courseId: seeded.courseId,
+          csvText: [
+            'First,Last,Email,Discord,GitHub',
+            'Grace,Hopper,gracehopper@example.edu,gracehopper,g',
+            'Ada,Lovelace,adalovelace@example.edu,nobody-by-this-name,a',
+          ].join('\n'),
+          createStudentCategories: true,
+          studentCategoryBaseName: 'Web Rooms',
+        },
+        {
+          organizationId: seeded.organizationId,
+          jobId: randomUUID(),
+          attempts: 1,
+          db: testDb.db,
+          logger: createFakeLogger(),
+        }
+      )) as RosterImportReport
+      expect(imported.channelsCreated.map((c) => c.channelName)).toEqual([
+        'gracehopper',
+        'adalovelace',
+      ])
+      testDb.db.delete(schema.rosterChannelAssignments).run()
+      discordServer.setGuildChannels(seeded.guildId, [
+        ...discordServer.guildChannelsFor(seeded.guildId),
+        // Open in its own right: roster import closed the category.
+        channel('c-welcome', 'welcome', 'cat-1', {
+          permission_overwrites: [member(FAKE_BOT_USER_ID)],
+        }),
+      ])
+
+      const report = await sync(seeded)
+
+      expect(report.categories).toEqual([
+        {
+          name: 'Web Rooms 01',
+          channels: [{ name: 'welcome', adminsOnly: false }],
+        },
+      ])
+      expect(report.withheld).toBe(2)
+      expect(JSON.stringify(report)).not.toContain('adalovelace')
+      expect(JSON.stringify(report)).not.toContain('gracehopper')
+    }
+  )
 
   it('skips a new category holding only voice and forum channels, not an empty one', async () => {
     const seeded = seedOrganizationWithBoundCourse(testDb.db, [])

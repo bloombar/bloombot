@@ -14882,9 +14882,16 @@ Save sent `null`. A slow network could do the same to a real owner.
 - **A record of ownership is not enough.** Deleting a course or person permanently removes
   `roster_channel_assignments` rows but not the channels, and an unresolved handle's channel never had a member
   overwrite. So a category named by roster import's `… STUDENTS NN` rule (now in one module,
-  `student-categories.ts`), or holding any channel still known to be private, offers nothing, listed or not.
-  **Not covered:** a category made under a custom base name (ROST-15), which nothing stores, once every record in
-  it is gone and no channel in it names a member.
+  `student-categories.ts`), or holding a channel on record, offers nothing, listed or not. An unlisted category
+  holding any channel that names a member offers nothing either.
+- **A listed category is narrowed, not dropped,** when a channel in it merely names a member: an instructor
+  added by name would otherwise stop the whole category syncing. That channel and every admins-only one are
+  left out (roster import's unresolved-student channel reads as admins-only, with or without a students role),
+  and counted. With no students role, a channel inheriting an `@everyone` denial reads as admins-only too and
+  is left out with them.
+- **Not covered,** all needing a custom base name (ROST-15, which nothing stores) and no ownership rows left:
+  an unlisted such category with no member overwrites can still return names; so can a listed one in which no
+  channel names a member, as when every student's handle was unresolved.
 - **A sync during a deletion fails; it does not wait.** One worker runs one job at a time, so waiting inside the
   handler would block the deletion it waits for, and retries with backoff could run out or meet it again. The
   failure is permanent and the person syncs again. The action refuses first, which covers a reload or a second

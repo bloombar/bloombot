@@ -14,7 +14,12 @@
  *
  * A record of who owns a channel can be gone while the channel is not (a
  * deleted course or person), so a student category is judged by its name and
- * by its other channels too, and nothing is offered from one.
+ * by its other channels too. Nothing is offered from a category named as a
+ * student category, or holding a channel with a record. In another category
+ * the course lists, a channel naming a person is left out, along with the
+ * admins-only ones (the shape roster import gives a student whose handle did
+ * not resolve), and only their number is reported. An unlisted category
+ * holding any person's channel is left out whole.
  */
 
 import {
@@ -73,6 +78,8 @@ export interface DiscordSyncReport {
   created: { categories: number; channels: number }
   /** What Discord has that the course does not list. Nothing here is stored. */
   categories: ImportableCategory[]
+  /** How many channels of listed categories were left out as possibly someone's own — a count, never names. */
+  withheld: number
 }
 
 function countCreated(report: ScaffoldReport): DiscordSyncReport['created'] {
@@ -152,6 +159,7 @@ export function createDiscordSyncHandler(
     refuseDuringDeletion(guildId)
 
     const categories: ImportableCategory[] = []
+    let withheld = 0
     // Only the first category of a name, as the scaffold matches: a channel
     // imported from a second one would be created again in the first.
     const seenCategories = new Set<string>()
@@ -179,23 +187,25 @@ export function createDiscordSyncHandler(
 
       const categoryOverwrites = category.permissionOverwrites ?? []
       // A channel with no overwrites of its own has its category's.
-      const isPersonal = (channel: DiscordChannel): boolean => {
+      const namesSomeone = (channel: DiscordChannel): boolean => {
         const own = channel.permissionOverwrites ?? []
-        return (
-          assigned.has(channel.id) ||
-          namesAPerson(own.length > 0 ? own : categoryOverwrites, botUserId)
+        return namesAPerson(
+          own.length > 0 ? own : categoryOverwrites,
+          botUserId
         )
       }
 
       const children = guild.filter((entry) => entry.parentId === category.id)
-      // Roster import's own categories, and any holding someone's channel: a
+      // Roster import's own categories, and any with a channel on record: a
       // channel there with no record left may still be named after a student.
       const studentCategory =
         studentCategoryNumber(category.name) !== undefined ||
-        children.some(isPersonal)
+        children.some((entry) => assigned.has(entry.id))
+      const holdsNamed = children.some(namesSomeone)
       if (
         !listed &&
         (studentCategory ||
+          holdsNamed ||
           namesAPerson(categoryOverwrites, botUserId) ||
           // Only voice, forum and the like: nothing a course could list.
           (children.length > 0 &&
@@ -215,16 +225,20 @@ export function createDiscordSyncHandler(
         if (!IMPORTABLE_CHANNEL_TYPES.has(channel.type)) continue
         const name = normalizeChannelName(channel.name)
         if (seenChannels.has(name)) continue
+        const adminsOnly = channelIsAdminsOnly(
+          channel.permissionOverwrites ?? [],
+          categoryOverwrites,
+          studentsRoleId,
+          guildId
+        )
+        // Beside a person's channel, an admins-only one may be a student's
+        // who was never resolved.
+        if (holdsNamed && (namesSomeone(channel) || adminsOnly)) {
+          withheld += 1
+          continue
+        }
         seenChannels.add(name)
-        channels.push({
-          name: channel.name,
-          adminsOnly: channelIsAdminsOnly(
-            channel.permissionOverwrites ?? [],
-            categoryOverwrites,
-            studentsRoleId,
-            guildId
-          ),
-        })
+        channels.push({ name: channel.name, adminsOnly })
       }
 
       if (listed && channels.length === 0) continue
@@ -236,6 +250,7 @@ export function createDiscordSyncHandler(
       guildId,
       created: countCreated(report),
       categories,
+      withheld,
     }
   }
 }

@@ -82,6 +82,7 @@ const FOUND = {
   courseId: 'course-1',
   guildId: 'guild-1',
   created: { categories: 0, channels: 0 },
+  withheld: 0,
   categories: [
     { name: 'Week 1', channels: [{ name: 'office', adminsOnly: true }] },
     { name: 'Week 2', channels: [{ name: 'reading', adminsOnly: false }] },
@@ -216,6 +217,19 @@ describe('CourseEditor: Sync with Discord (WEB-84)', () => {
       )
     ).toBeInTheDocument()
     expect(saveButton()).toBeDisabled()
+  })
+
+  it('says private channels were left out, not that both sides agree', async () => {
+    await open()
+    mocks.getJobStatus.mockResolvedValue(
+      job('succeeded', { ...FOUND, categories: [], withheld: 2 })
+    )
+    fireEvent.click(button())
+
+    expect(
+      await screen.findByText('Some private channels in Discord were left out.')
+    ).toBeInTheDocument()
+    expect(screen.queryByText(/Already in sync/)).not.toBeInTheDocument()
   })
 
   it('does not sync over unsaved changes unless they are saved first', async () => {

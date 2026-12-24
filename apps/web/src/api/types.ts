@@ -504,6 +504,8 @@ export interface DiscordSyncResult {
     name: string
     channels: { name: string; adminsOnly: boolean }[]
   }[]
+  /** Private channels left out; a count only. */
+  withheld: number
 }
 
 /**

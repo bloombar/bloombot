@@ -55,6 +55,7 @@ function outcomeSentence({
   addedCategories,
   addedChannels,
   skipped,
+  withheld,
   serverChanged,
   created,
 }: DiscordSyncOutcome): string {
@@ -77,6 +78,9 @@ function outcomeSentence({
     sentences.push(
       'Some of what Discord has was not added, because its category was removed or renamed here. Sync again to look for it.'
     )
+  }
+  if (withheld > 0) {
+    sentences.push('Some private channels in Discord were left out.')
   }
   return sentences.length > 0
     ? sentences.join(' ')

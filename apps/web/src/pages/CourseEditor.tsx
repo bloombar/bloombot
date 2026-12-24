@@ -942,6 +942,7 @@ export function CourseEditor({
           addedCategories: 0,
           addedChannels: 0,
           skipped: false,
+          withheld: 0,
           serverChanged: true,
         }
       }
@@ -954,6 +955,7 @@ export function CourseEditor({
         addedCategories,
         addedChannels,
         skipped,
+        withheld: result.withheld,
         serverChanged: false,
       }
     },

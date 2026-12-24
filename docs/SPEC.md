@@ -1468,9 +1468,11 @@ the same server, or one whose server cannot be told, declares it.
 
 A student's private channel is one recorded as a person's own in any course, or one whose permissions name an
 individual member other than the bot. That record can be gone while the channel remains, so nothing at all is
-returned from a category holding such a channel, or named as roster import names student categories
-(`… STUDENTS NN`), whether or not the course lists it. Their names appear nowhere in the job's result or the
-logs. The action is not offered to assistants over MCP.
+returned from a category holding a recorded channel, or named as roster import names student categories
+(`… STUDENTS NN`), whether or not the course lists it. In any other listed category holding a channel that
+names a member, that channel and every admins-only one are left out, and the rest are returned. An unlisted
+category holding any private channel is left out whole. Private channels' names appear nowhere in the job's
+result or the logs; the result carries at most the number left out. The action is not offered to assistants over MCP.
 
 ### 22. Roster Import on the Platform
 
@@ -3863,5 +3865,6 @@ asks for them to be reviewed and saved, since a listed category is one the bot a
 (BOT-13). Edits made while the sync ran are kept, nothing is listed twice, and a category removed meanwhile is
 not brought back. If something found is left out for that reason, the screen says so; only when nothing was
 lacking on either side does it say they already agree. If the course's selected or saved server is no longer
-the one read, nothing is added and the screen says why. A failure is shown and the form is left as it was. While a sync runs, removing a row does not offer to delete it from Discord.
+the one read, nothing is added and the screen says why. If private channels were left out of a listed
+category, the screen says so rather than that both sides agree. A failure is shown and the form is left as it was. While a sync runs, removing a row does not offer to delete it from Discord.
 

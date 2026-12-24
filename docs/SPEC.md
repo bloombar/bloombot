@@ -3905,7 +3905,7 @@ told, it lists at least one category or has a student channel on record, and no 
 its categories. The course's title is then typed, as before, and that is the final confirmation. For Discord it
 names the server and the listed categories and says every channel inside them goes too, including unlisted and
 students' channels, except that a category holding another course's student channels is left; that the private
-student channels roster import made for the course go wherever they are in that server, with how many are on
+student channels roster import made or took over for the course go wherever they are in that server, with how many are on
 record, as does any category that leaves empty and no other course lists; that messages are lost permanently,
 that the deletion starts immediately and cannot be undone although the course can be restored for a while; and
 that Discord roles are left alone. Where a course uses Discord but the deletion cannot be offered, the prompt

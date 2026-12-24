@@ -899,8 +899,8 @@ export function deleteDiscordChannel(
 /**
  * SRV-15: delete a course (as `softDeleteCourse` does) *and*, from its Discord
  * server, its categories with every channel inside them and the student
- * channels roster import made for it. The course is gone when this resolves;
- * the Discord half is the returned jobs.
+ * channels roster import made or took over for it. The course is gone when
+ * this resolves; the Discord half is the returned jobs.
  */
 export function deleteDiscordCourse(
   organizationId: string,

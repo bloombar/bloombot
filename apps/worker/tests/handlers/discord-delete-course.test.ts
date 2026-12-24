@@ -5,6 +5,8 @@
  * `discordServers.delete` handler carries them out against the fake guild.
  */
 
+import { inspect } from 'node:util'
+
 import {
   deleteDiscordCategoryAction,
   deleteDiscordChannelAction,
@@ -244,7 +246,12 @@ async function runInOrder(first: Target) {
   return reports
 }
 
-const everything = () => JSON.stringify(jobs) + JSON.stringify(logger)
+/** All a deletion leaves behind: job rows and log lines, errors spelled out. */
+const everything = () =>
+  JSON.stringify(jobs.listJobsForOrganization(organizationId, 50, testDb.db)) +
+  inspect([logger.infoCalls, logger.warnCalls, logger.errorCalls], {
+    depth: 10,
+  })
 
 describe('another course’s student channels (SRV-13, SRV-15)', () => {
   /** Last term lists the students category; this term's import then fills it. */
@@ -407,6 +414,20 @@ describe('student channels roster import made (SRV-15)', () => {
       deletedChannelCount: 2,
       deletedCategoryCount: 1,
     })
+    expect(everything()).not.toMatch(/\bada\b|grace/)
+  })
+
+  it('are not named by a deletion that fails either', async () => {
+    await importRoster(courseId, 'ada', 'grace')
+    testDb.db.$client.exec('DELETE FROM course_channels')
+    testDb.db.$client.exec('DELETE FROM course_categories')
+    await deleteCourse()
+    discordServer.failChannelDelete(403, { code: 50013 })
+
+    const [job] = await runJobs()
+
+    expect(job!.status).toBe('failed')
+    expect(everything()).toContain(job!.lastError)
     expect(everything()).not.toMatch(/\bada\b|grace/)
   })
 
@@ -639,5 +660,19 @@ describe('a course restored and deleted again while a job runs (SRV-15)', () => 
 
     expect(job!.status).toBe('failed')
     expect(namesIn(STUDENTS)).toHaveLength(1)
+  })
+
+  it('keeps an emptied category once the course is restored', async () => {
+    await importRoster(courseId, 'ada')
+    testDb.db.$client.exec('DELETE FROM course_channels')
+    testDb.db.$client.exec('DELETE FROM course_categories')
+    await deleteCourse()
+
+    // Its one student channel goes, then the restore, before the category.
+    const [job] = await runJobs(redelete())
+
+    expect(job!.status).toBe('failed')
+    expect(hasCategory(STUDENTS)).toBe(true)
+    expect(namesIn(STUDENTS)).toEqual([])
   })
 })

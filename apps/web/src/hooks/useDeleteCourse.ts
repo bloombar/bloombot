@@ -58,7 +58,7 @@ function describeDiscordDeletion({
       : `It deletes the ${what} ${names}, with every channel inside, including channels the course does not list and students’ channels. A listed category holding another course’s student channels is not deleted.`
   const recorded =
     studentChannelCount === 0 ? 'none' : String(studentChannelCount)
-  return `From the Discord server “${serverName ?? serverId}”: ${listed} It also deletes the private student channels roster import made for this course, wherever they are in that server (${recorded} on record), and any category that leaves empty and no other course lists. Messages in deleted channels are lost permanently. This starts immediately, and this part cannot be undone, even though the course itself can be restored for a while. Discord roles are left alone.`
+  return `From the Discord server “${serverName ?? serverId}”: ${listed} It also deletes the private student channels roster import made or took over for this course, wherever they are in that server (${recorded} on record), and any category that leaves empty and no other course lists. Messages in deleted channels are lost permanently. This starts immediately, and this part cannot be undone, even though the course itself can be restored for a while. Discord roles are left alone.`
 }
 
 /** `'unknown'`: no answer came back, so it may or may not have happened. */
@@ -100,7 +100,7 @@ export function useDeleteCourse(organizationId: string) {
     if (server) {
       const choice = await choose({
         title: `Delete ${title || 'this course'}?`,
-        description: `Delete it from Bloombot only, which leaves Discord as it is, or also delete from the Discord server “${server.serverName ?? server.serverId}” what the course has there: the categories it lists, with every channel inside them, and the private student channels roster import made for it, wherever they are. Either way, you will be asked to type the course’s title next.`,
+        description: `Delete it from Bloombot only, which leaves Discord as it is, or also delete from the Discord server “${server.serverName ?? server.serverId}” what the course has there: the categories it lists, with every channel inside them, and the private student channels roster import made or took over for it, wherever they are. Either way, you will be asked to type the course’s title next.`,
         confirmLabel: 'Delete from Bloombot only',
         altLabel: 'Also delete from Discord',
       })

@@ -19,8 +19,9 @@
  *
  * SRV-15: `discordServers.deleteCourse` does the same for a whole course —
  * it soft-deletes it, queues one category deletion per listed category and,
- * if roster import made student channels for it, one job for those. Each of
- * its jobs carries the deletion's timestamp, and stops once that is gone.
+ * if roster import made or took over student channels for it, one job for
+ * those. Each of its jobs carries the deletion's timestamp, and stops once
+ * that is gone.
  *
  * Deliberately not exposed over MCP (`apps/mcp/src/tool-surface.ts`).
  */
@@ -414,7 +415,7 @@ export const deleteDiscordCourseAction: Action<
 > = {
   name: 'discordServers.deleteCourse',
   description:
-    "Delete a course and delete from the course's Discord server its categories, with every channel inside them, and the student channels roster import made for it. The course can be restored for a while; the Discord messages are lost permanently. The Discord deletions run as background jobs. Only an existing owner of the organization may call this.",
+    "Delete a course and delete from the course's Discord server its categories, with every channel inside them, and the student channels roster import made or took over for it. The course can be restored for a while; the Discord messages are lost permanently. The Discord deletions run as background jobs. Only an existing owner of the organization may call this.",
   inputSchema: deleteCourseInputSchema,
   policy: {
     descriptor: { resource: 'course', access: 'write' },

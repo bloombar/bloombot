@@ -84,7 +84,7 @@ function studentSentence(job: Pick<JobStatus, 'attempts' | 'result'>): string {
     return 'Finished deleting the private student channels from Discord.'
   }
   if (result.notFound) {
-    return 'No private student channel on record was found in this Discord server.'
+    return 'No private student channels were left to delete in this Discord server.'
   }
   return `Deleted private student channels from Discord: ${result.deletedChannelCount}. Categories left empty and deleted: ${result.deletedCategoryCount ?? 0}.`
 }

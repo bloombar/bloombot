@@ -234,7 +234,7 @@ describe.each(PLACES)(
         'From the Discord server “CS Guild”: It deletes the categories “Week 1”, “Students”',
         'including channels the course does not list and students’ channels',
         'holding another course’s student channels is not deleted',
-        'private student channels roster import made for this course, wherever they are in that server (3 on record)',
+        'private student channels roster import made or took over for this course, wherever they are in that server (3 on record)',
         'any category that leaves empty and no other course lists',
         'lost permanently',
         'starts immediately',
@@ -490,7 +490,16 @@ describe('the outcome and the request (WEB-85)', () => {
     expect(screen.queryByText(/Title of org-2/)).toBeNull()
   })
 
-  it('follows the student channels’ job, in counts', async () => {
+  it.each([
+    [
+      { deletedChannelCount: 4, deletedCategoryCount: 1 },
+      'Deleted private student channels from Discord: 4. Categories left empty and deleted: 1.',
+    ],
+    [
+      { deletedChannelCount: 0, deletedCategoryCount: 0, notFound: true },
+      'No private student channels were left to delete in this Discord server.',
+    ],
+  ])('follows the student channels’ job: %o', async (result, sentence) => {
     mocks.deleteDiscordCourse.mockResolvedValue({
       deletions: [],
       studentChannels: { jobId: 'job-s' },
@@ -503,7 +512,7 @@ describe('the outcome and the request (WEB-85)', () => {
       status: 'succeeded',
       attempts: 1,
       lastError: null,
-      result: { deletedChannelCount: 4, deletedCategoryCount: 1 },
+      result,
     })
     renderWithModal(<Harness start={listRoute} />)
     await PLACES[1]!.open()
@@ -513,11 +522,7 @@ describe('the outcome and the request (WEB-85)', () => {
     await press('Delete')
 
     expect(
-      await screen.findByText(
-        'Deleted private student channels from Discord: 4. Categories left empty and deleted: 1.',
-        {},
-        { timeout: 5_000 }
-      )
+      await screen.findByText(sentence, {}, { timeout: 5_000 })
     ).toBeInTheDocument()
   })
 

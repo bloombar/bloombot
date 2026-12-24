@@ -121,6 +121,7 @@ describe('MCP-2 — the tool surface is chosen, not derived', () => {
     for (const name of [
       'discordServers.deleteCategory',
       'discordServers.deleteChannel',
+      'discordServers.deleteCourse',
     ]) {
       expect(registered).toContain(name)
       expect(exposed).not.toContain(name)

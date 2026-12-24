@@ -64,6 +64,7 @@ import {
 import {
   deleteDiscordCategoryAction,
   deleteDiscordChannelAction,
+  deleteDiscordCourseAction,
 } from './discord-deletions.js'
 import { getJobAction, listJobsAction } from './jobs.js'
 import {
@@ -175,6 +176,9 @@ export {
 export {
   deleteDiscordCategoryAction,
   deleteDiscordChannelAction,
+  deleteDiscordCourseAction,
+  type CourseDiscordDeletionOffer,
+  type DeleteDiscordCourseResult,
 } from './discord-deletions.js'
 export { getJobAction, listJobsAction, type JobStatus } from './jobs.js'
 export {
@@ -326,6 +330,7 @@ export function createPlatformRegistry(options?: {
   registry.register(syncDiscordServerAction)
   registry.register(deleteDiscordCategoryAction)
   registry.register(deleteDiscordChannelAction)
+  registry.register(deleteDiscordCourseAction)
   registry.register(getJobAction)
   registry.register(listJobsAction)
   registry.register(importRosterAction)

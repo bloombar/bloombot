@@ -80,6 +80,7 @@ export const MILESTONE_TITLE = {
   51: 'Phase 51 — Deleting categories and channels from Discord',
   52: "Phase 52 — Denying a course's approval",
   53: 'Phase 53 — Syncing categories and channels with Discord',
+  54: 'Phase 54 — Deleting a course from Discord too',
 }
 // Optional due dates (none set yet — add as the schedule firms up).
 export const MILESTONE_DUE = {}

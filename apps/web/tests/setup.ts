@@ -4,11 +4,13 @@ import { cleanup } from '@testing-library/react'
 import { afterEach } from 'vitest'
 import '@testing-library/jest-dom/vitest'
 
+import { forgetCourseDeletions } from '../src/hooks/course-deletion-outcomes.js'
 import { forgetCourseWrites } from '../src/pages/pending-course-writes.js'
 
 afterEach(() => {
   cleanup()
   forgetCourseWrites()
+  forgetCourseDeletions()
 })
 
 /**

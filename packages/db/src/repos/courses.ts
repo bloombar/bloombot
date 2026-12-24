@@ -2345,7 +2345,8 @@ export function softDeleteCourse(
   organizationId: string,
   courseId: string,
   deletedByAccountId: string,
-  db: Database
+  // SRV-15: also called inside a caller's transaction (a savepoint).
+  db: TransactingExecutor
 ): Course | undefined {
   return writeTransaction(db, (tx) => {
     const now = Date.now()
@@ -2376,6 +2377,24 @@ export function softDeleteCourse(
 
     return course
   })
+}
+
+/**
+ * SRV-15: when `courseId` was soft-deleted; `null` if it is not deleted (or
+ * was restored), `undefined` if there is no such course here (TEN-2).
+ */
+export function getCourseDeletedAt(
+  organizationId: string,
+  courseId: string,
+  db: Executor
+): number | null | undefined {
+  return db
+    .select({ deletedAt: courses.deletedAt })
+    .from(courses)
+    .where(
+      and(eq(courses.id, courseId), eq(courses.organizationId, organizationId))
+    )
+    .get()?.deletedAt
 }
 
 /**

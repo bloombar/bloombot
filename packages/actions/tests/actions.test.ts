@@ -1325,7 +1325,10 @@ describe('courses.previewDelete / courses.delete (PROJ-8)', () => {
       { courseId: created.course.id },
       { organizationId, accountId: owner.id, db: testDb.db }
     )
-    expect(result).toMatchObject(preview as object)
+    // `discord` (SRV-15) is the preview's own: what else could be asked for.
+    const counts: Record<string, unknown> = { ...preview }
+    delete counts.discord
+    expect(result).toMatchObject(counts)
     expect(
       courses.getCourse(organizationId, created.course.id, testDb.db)
     ).toBeUndefined()

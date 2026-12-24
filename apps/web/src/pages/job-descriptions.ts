@@ -55,7 +55,7 @@ export function describeJob(kind: string): JobDescription {
       return {
         title: 'Delete from Discord',
         detail:
-          'Deleted a category or channel, and the messages in it, from the course’s Discord server, if one with that name was found there.',
+          'Deleted a category or channel, or a deleted course’s student channels, and the messages in them, from the course’s Discord server, where they were found there.',
       }
     case 'roster.import':
       return {

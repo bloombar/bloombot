@@ -98,7 +98,8 @@
  * no deletion) bound its blast radius the way `discordServers.remove` and
  * `roster.import` are not yet bounded.
  *
- * `discordServers.deleteCategory` and `.deleteChannel` (SRV-13) are excluded
+ * `discordServers.deleteCategory`, `.deleteChannel` (SRV-13) and
+ * `.deleteCourse` (SRV-15) are excluded
  * for good, not merely for now: they destroy messages in a live Discord server
  * with no way back, and SPEC says they are not offered to assistants.
  * `courseChannels.removeCategory`/`.removeChannel`, which only edit the

@@ -3,7 +3,7 @@
  * course must not touch that course's form, nor take them back.
  */
 
-import { act, fireEvent, screen, waitFor } from '@testing-library/react'
+import { act, fireEvent, screen, waitFor, within } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { ApiError } from '../src/api/client.js'
@@ -16,6 +16,7 @@ const mocks = vi.hoisted(() => ({
   saveCourse: vi.fn(),
   softDeleteCourse: vi.fn(),
   listDiscordServers: vi.fn(),
+  listCourseInstructionRevisions: vi.fn(),
 }))
 
 vi.mock('../src/api/client.js', async () => ({
@@ -103,6 +104,7 @@ async function startSave() {
 
 beforeEach(() => {
   mocks.listDiscordServers.mockResolvedValue([])
+  mocks.listCourseInstructionRevisions.mockResolvedValue([])
   mocks.getCourse.mockImplementation((_organization: string, id: string) =>
     Promise.resolve(
       id === 'course-1'
@@ -196,6 +198,43 @@ describe('CourseEditor: a save that finishes after switching course', () => {
     expect(onSaved).not.toHaveBeenCalled()
   })
 
+  it('waits for the save too when the course is reopened from the course list', async () => {
+    const { save, view } = await startSave()
+    view.unmount()
+    mocks.getCourse.mockClear()
+    renderWithModal(editor('course-1'))
+    await act(async () => {})
+    expect(mocks.getCourse).not.toHaveBeenCalled()
+
+    mocks.getCourse.mockResolvedValue(course('course-1', 'Web Design II'))
+    await act(async () => save.resolve(course('course-1', 'Web Design II')))
+    expect(await titleField('Web Design II')).toBeInTheDocument()
+  })
+
+  it('reads the course after a refused save as well', async () => {
+    const { save, view } = await startSave()
+    view.unmount()
+    renderWithModal(editor('course-1'))
+    await act(async () =>
+      save.reject(new ApiError(409, { error: 'action_conflict' }))
+    )
+    expect(await titleField('Web Design')).toBeInTheDocument()
+  })
+
+  it("does not count the last course's unsaved instructions as the next one's", async () => {
+    const view = renderWithModal(editor('course-1'))
+    await titleField('Web Design')
+    fireEvent.click(screen.getByRole('tab', { name: 'AI' }))
+    fireEvent.change(await screen.findByLabelText('Instructions'), {
+      target: { value: 'Be brief.' },
+    })
+    await waitFor(() => expect(saveButton()).toBeEnabled())
+
+    view.rerender(withModal(editor('course-2')))
+    await titleField('Databases')
+    expect(saveButton()).toBeDisabled()
+  })
+
   it('does not carry a refusal already shown to the next course', async () => {
     const { save, view } = await startSave()
     await act(async () =>
@@ -240,5 +279,25 @@ describe('CourseEditor: a deletion that finishes after switching course', () => 
     await act(async () => deletion.resolve(undefined))
 
     expect(onCancel).not.toHaveBeenCalled()
+  })
+  it('deletes nothing when the prompt is answered over another course', async () => {
+    const view = renderWithModal(editor('course-1'))
+    await titleField('Web Design')
+    fireEvent.click(screen.getByRole('button', { name: 'Delete course' }))
+    fireEvent.change(await screen.findByLabelText('Course title'), {
+      target: { value: 'Web Design' },
+    })
+    view.rerender(withModal(editor('course-2')))
+    await titleField('Databases')
+
+    const dialog = screen.getByRole('dialog')
+    await act(async () => {
+      fireEvent.click(
+        within(dialog).getByRole('button', { name: 'Delete course' })
+      )
+    })
+
+    expect(mocks.softDeleteCourse).not.toHaveBeenCalled()
+    expect(screen.getByRole('button', { name: 'Delete course' })).toBeEnabled()
   })
 })

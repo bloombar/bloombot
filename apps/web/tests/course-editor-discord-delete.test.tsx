@@ -493,6 +493,7 @@ describe('CourseEditor: deletion edge cases (WEB-83)', () => {
       ).toBeEnabled()
     )
     await deleteGeneral()
+    await waitFor(() => expect(mocks.deleteDiscordChannel).toHaveBeenCalled())
 
     mocks.getCourse.mockResolvedValue({
       ...COURSE,
@@ -501,6 +502,10 @@ describe('CourseEditor: deletion edge cases (WEB-83)', () => {
     })
     view.rerender(withModal(editor('course-2')))
     await screen.findByLabelText('Category name')
+    // The next course is not held up by the last one's request.
+    expect(
+      screen.getByRole('button', { name: 'Remove channel general' })
+    ).toBeEnabled()
     finish({ jobId: 'job-2' })
     await settle()
 
@@ -508,6 +513,50 @@ describe('CourseEditor: deletion edge cases (WEB-83)', () => {
       screen.queryByTestId('discord-deletion-status')
     ).not.toBeInTheDocument()
     expect(channelNames()).toEqual(['general', 'labs'])
+  })
+
+  it('does not let a reload asked for on an earlier visit replace later edits', async () => {
+    mocks.deleteDiscordChannel.mockResolvedValue(undefined)
+    mocks.getCourse.mockResolvedValue(COURSE)
+    const editor = (courseId: string) => (
+      <CourseEditor
+        navigate={vi.fn()}
+        organizationId="org-1"
+        project={PROJECT}
+        courseId={courseId}
+        tab="discord"
+        onSaved={vi.fn()}
+        onOpenChat={vi.fn()}
+        onCancel={vi.fn()}
+      />
+    )
+    const view = renderWithModal(editor('course-1'))
+    await waitFor(() =>
+      expect(
+        screen.getByRole('button', { name: 'Remove channel general' })
+      ).toBeEnabled()
+    )
+    await deleteGeneral()
+    await screen.findByText(/it is not known whether/)
+
+    let finishReload: (course: Course) => void = () => {}
+    mocks.getCourse.mockReturnValueOnce(
+      new Promise<Course>((resolve) => {
+        finishReload = resolve
+      })
+    )
+    click('Reload course')
+    await settle()
+
+    view.rerender(withModal(editor('course-2')))
+    await screen.findByLabelText('Category name')
+    view.rerender(withModal(editor('course-1')))
+    fireEvent.change(await screen.findByLabelText('Category name'), {
+      target: { value: 'Week One' },
+    })
+    await act(async () => finishReload(COURSE))
+
+    expect(screen.getByLabelText('Category name')).toHaveValue('Week One')
   })
 
   // The `Save course` button is disabled meanwhile; this is the other way to

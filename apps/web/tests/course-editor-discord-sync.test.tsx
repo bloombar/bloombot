@@ -4,7 +4,7 @@
  * the form.
  */
 
-import { fireEvent, screen, waitFor, within } from '@testing-library/react'
+import { act, fireEvent, screen, waitFor, within } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import type { Course, JobStatus, Project } from '../src/api/types.js'
@@ -443,10 +443,10 @@ describe('CourseEditor: Sync with Discord (WEB-84)', () => {
     })
     view.rerender(withModal(editor('course-2')))
     await screen.findByRole('heading', { name: 'Other', level: 1 })
-    finishSave(COURSE)
     // The save's own end is what resumes the sync.
-    await screen.findByText('Saved')
+    await act(async () => finishSave(COURSE))
 
+    expect(screen.queryByText('Saved')).not.toBeInTheDocument()
     expect(mocks.syncCourseDiscord).not.toHaveBeenCalled()
     expect(screen.queryByText('Syncing with Discord…')).not.toBeInTheDocument()
     expect(button()).toBeEnabled()

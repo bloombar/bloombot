@@ -194,6 +194,10 @@ import {
   WarningIcon,
 } from '../icons.js'
 import { mergeDiscordStructure } from './discord-structure-merge.js'
+import {
+  pendingCourseWrite,
+  trackCourseWrite,
+} from './pending-course-writes.js'
 
 export interface CourseEditorProps {
   organizationId: string
@@ -835,6 +839,10 @@ export function CourseEditor({
     setDiscordDeleteError(undefined)
     setUnconfirmedDeletion(undefined)
     unconfirmedDeletionRef.current = false
+    setDeletingFromDiscord(false)
+    deletingFromDiscordRef.current = false
+    // The instructions editor is remounted by the switch, edits and all.
+    setInstructionsDirty(false)
   }
 
   const mountedRef = useRef(true)
@@ -851,9 +859,6 @@ export function CourseEditor({
    */
   const visit = visitRef.current
   const isCurrentVisit = () => mountedRef.current && visitRef.current === visit
-
-  // Saves still in flight, by course, for the read below to wait on.
-  const pendingSavesRef = useRef(new Map<string, Promise<unknown>>())
 
   /**
    * Shows `Saved` beside the button, then clears it after `savedClearAfterMs`
@@ -1041,11 +1046,10 @@ export function CourseEditor({
     }
     setLoading(true)
     setLoadError(undefined)
-    // Back at a course whose save has not finished: read it afterwards, or the
-    // form would show, and could later save, what that save replaced.
-    const pendingSave = pendingSavesRef.current.get(courseId)
-    const reading = pendingSave
-      ? pendingSave.then(() => getCourse(organizationId, courseId))
+    // Back at a course with a save or deletion unfinished: read it afterwards.
+    const pendingWrite = pendingCourseWrite(organizationId, courseId)
+    const reading = pendingWrite
+      ? pendingWrite.then(() => getCourse(organizationId, courseId))
       : getCourse(organizationId, courseId)
     reading.then(
       (course) => {
@@ -1215,15 +1219,7 @@ export function CourseEditor({
       }
       const request = saveCourse(organizationId, input)
       if (courseId !== undefined) {
-        const pendingSaves = pendingSavesRef.current
-        const settled: Promise<unknown> = request
-          .catch(() => undefined)
-          .then(() => {
-            if (pendingSaves.get(courseId) === settled) {
-              pendingSaves.delete(courseId)
-            }
-          })
-        pendingSaves.set(courseId, settled)
+        trackCourseWrite(organizationId, courseId, request)
       }
       const saved = await request
       if (!isCurrentVisit()) return undefined
@@ -1591,9 +1587,13 @@ export function CourseEditor({
     deletingFromDiscordRef.current = true
     setDeletingFromDiscord(true)
     try {
-      const jobId = (await request())?.jobId
+      const sent = request()
+      if (courseId !== undefined) {
+        trackCourseWrite(organizationId, courseId, sent)
+      }
+      const jobId = (await sent)?.jobId
       // The screen may have moved to another course meanwhile.
-      if (resetForCourseIdRef.current !== courseId) return
+      if (!isCurrentVisit()) return
       // A success whose body could not be read carries no job to follow.
       if (typeof jobId !== 'string') return outcomeUnknown()
       setForm(without)
@@ -1601,7 +1601,7 @@ export function CourseEditor({
       setDiscordDeletions((current) => [...current, { jobId, ...deletion }])
     } catch (caught) {
       if (!(caught instanceof ApiError)) throw caught
-      if (resetForCourseIdRef.current !== courseId) return
+      if (!isCurrentVisit()) return
       if (
         caught.body.error === 'network_error' ||
         caught.body.error === 'unreadable_response'
@@ -1611,8 +1611,10 @@ export function CourseEditor({
         setDiscordDeleteError(caught)
       }
     } finally {
-      deletingFromDiscordRef.current = false
-      setDeletingFromDiscord(false)
+      if (isCurrentVisit()) {
+        deletingFromDiscordRef.current = false
+        setDeletingFromDiscord(false)
+      }
     }
   }
 
@@ -1636,7 +1638,7 @@ export function CourseEditor({
     }
     try {
       const course = await getCourse(organizationId, courseId)
-      if (resetForCourseIdRef.current !== courseId) return
+      if (!isCurrentVisit()) return
       const loaded = formFromCourse(course)
       setForm(loaded)
       setBaseline(loaded)
@@ -1664,7 +1666,7 @@ export function CourseEditor({
       finalDescription: (serverLabel) =>
         `The category “${stored?.name}” and every channel inside it, including any not listed here, will be deleted from the Discord server “${serverLabel}”, and their messages lost permanently. This starts immediately and cannot be undone.`,
     })
-    if (answer.how === 'cancel') return
+    if (answer.how === 'cancel' || !isCurrentVisit()) return
     const without = (state: FormState): FormState => ({
       ...state,
       categories: state.categories.filter((entry) => entry.key !== key),
@@ -1731,7 +1733,7 @@ export function CourseEditor({
       finalDescription: (serverLabel) =>
         `The channel “${stored?.name}” in the category “${category.stored?.name}” will be deleted from the Discord server “${serverLabel}”, and its messages lost permanently. This starts immediately and cannot be undone.`,
     })
-    if (answer.how === 'cancel') return
+    if (answer.how === 'cancel' || !isCurrentVisit()) return
     const without = (state: FormState): FormState => ({
       ...state,
       categories: state.categories.map((entry) =>
@@ -1826,7 +1828,7 @@ export function CourseEditor({
       validate: (value) =>
         value === form.title ? undefined : 'Type the title exactly to confirm.',
     })
-    if (typed === undefined) return
+    if (typed === undefined || !isCurrentVisit()) return
 
     setDeleteError(undefined)
     setDeleting(true)

@@ -101,8 +101,11 @@ type CourseCategoryWithChannels = CourseWithCategories['categories'][number]
 /** Discord's own channel-type enum (API v10) — the one value this handler needs to tell a category apart from a text channel in `listGuildChannels`' own flat list. */
 const CHANNEL_TYPE_GUILD_CATEGORY = 4
 
-/** SRV-4's placeholder — a bare category (a plain string in the YAML this table mirrors, per `schema.ts`'s own `courseCategories` comment) declares no channels of its own, so it gets exactly one, named `temp`, to keep Discord from hiding an empty category. */
+/** SRV-4's placeholder — a bare category (a plain string in the YAML this table mirrors, per `schema.ts`'s own `courseCategories` comment) declares no channels of its own, so while it is empty on Discord it gets exactly one, named `temp`, to keep Discord from hiding it. */
 const PLACEHOLDER_CHANNEL_NAME = 'temp'
+
+/** The most channels Discord lets one category hold. */
+const MAX_CHANNELS_PER_CATEGORY = 50
 
 /**
  * The job `kind` this handler is registered under (`index.ts`), and the one
@@ -287,12 +290,34 @@ export function parsePayload(raw: unknown): { courseId: string } {
   return { courseId: (raw as { courseId: string }).courseId }
 }
 
-/** A category the course declares as a bare string has no `channels` of its own — SRV-4 fills that in with the one placeholder channel, so the create loop below never has to special-case an empty list. */
+/** A category the course declares as a bare string has no `channels` of its own — SRV-4 fills that in with the one placeholder channel. Whether the placeholder is needed is the create loop's to decide. */
 function declaredChannels(
   category: CourseCategoryWithChannels
 ): { name: string; adminsOnly: boolean }[] {
   if (category.channels.length > 0) return category.channels
   return [{ name: PLACEHOLDER_CHANNEL_NAME, adminsOnly: false }]
+}
+
+/**
+ * Runs one Discord write and, if it is refused, says which one: a bare status
+ * told nobody what to change. `step` names only what the course lists, never
+ * something read from Discord, and of Discord's response only its numeric
+ * error code is repeated. `permanent` is kept, so retries are unchanged.
+ */
+async function namingStep<T>(step: string, write: Promise<T>): Promise<T> {
+  try {
+    return await write
+  } catch (error) {
+    if (!(error instanceof DiscordRequestError)) throw error
+    const code = (error.body as { code?: unknown } | null | undefined)?.code
+    throw Object.assign(
+      new Error(
+        `Could not ${step}. ${describeDiscordError(error)}${typeof code === 'number' ? ` (Discord error ${code})` : ''}`,
+        { cause: error }
+      ),
+      { permanent: error.permanent }
+    )
+  }
 }
 
 /** Every category name, and every channel name within it, every course in `organizationId` declares — the diff base for `undeclaredCategories`/`undeclaredChannels` (finding 2/3 of the SRV-6..8 rework, this file's own module comment). Deliberately every course, not only enabled ones in a non-archived project: PROJ-3's name-uniqueness guarantee only covers those, so a disabled or archived-project course could still share a name with something real on the guild, and treating it as undeclared risks exactly the false positive — reporting a live course's own category as safe to delete — this fix exists to remove. Under-reporting a genuinely stale leftover is the direction it is safe to err in; over-reporting a live course's own category is not. */
@@ -680,10 +705,13 @@ export async function runDiscordScaffold(
         (entry) => entry.id === botUserId
       )
       if (!botAlreadyGranted) {
-        await deps.discordRestClient.grantBotChannelAccess(
-          deps.botToken,
-          categoryId,
-          botUserId
+        await namingStep(
+          `give the bot access to the category “${category.name}”`,
+          deps.discordRestClient.grantBotChannelAccess(
+            deps.botToken,
+            categoryId,
+            botUserId
+          )
         )
         categoryOverwritesObserved = [
           ...categoryOverwritesObserved,
@@ -691,12 +719,13 @@ export async function runDiscordScaffold(
         ]
       }
     } else {
-      const created: DiscordChannel =
-        await deps.discordRestClient.createGuildCategory(
-          deps.botToken,
-          guildId,
-          { name: category.name, permissionOverwrites: categoryOverwrites }
-        )
+      const created: DiscordChannel = await namingStep(
+        `create the category “${category.name}”`,
+        deps.discordRestClient.createGuildCategory(deps.botToken, guildId, {
+          name: category.name,
+          permissionOverwrites: categoryOverwrites,
+        })
+      )
       categoryId = created.id
       categoryStatus = 'created'
       categoryOverwritesObserved = categoryOverwrites
@@ -704,7 +733,22 @@ export async function runDiscordScaffold(
     }
 
     const channelReports: ScaffoldChannelReport[] = []
-    for (const channel of declaredChannels(category)) {
+    // SRV-4's placeholder only makes an empty category visible. One that
+    // already holds channels (a student category, say, which may be full)
+    // needs none, so there it is neither created nor looked for.
+    const siblings = guildChannels.filter(
+      (candidate) => candidate.parentId === categoryId
+    )
+    const wanted =
+      category.channels.length === 0 &&
+      siblings.length > 0 &&
+      !siblings.some(
+        (candidate) =>
+          normalizeChannelName(candidate.name) === PLACEHOLDER_CHANNEL_NAME
+      )
+        ? []
+        : declaredChannels(category)
+    for (const channel of wanted) {
       const existingChannel = guildChannels.find(
         (candidate) =>
           candidate.parentId === categoryId &&
@@ -740,10 +784,13 @@ export async function runDiscordScaffold(
           // per-member permission an instructor added by hand, and the
           // `@everyone` denial that makes an admins-only channel
           // admins-only all survive untouched.
-          await deps.discordRestClient.grantBotChannelAccess(
-            deps.botToken,
-            existingChannel.id,
-            botUserId
+          await namingStep(
+            `give the bot access to the channel “${channel.name}” in “${category.name}”`,
+            deps.discordRestClient.grantBotChannelAccess(
+              deps.botToken,
+              existingChannel.id,
+              botUserId
+            )
           )
         }
         channelReports.push({
@@ -768,10 +815,22 @@ export async function runDiscordScaffold(
         continue
       }
 
-      const created = await deps.discordRestClient.createGuildChannel(
-        deps.botToken,
-        guildId,
-        {
+      // Discord would answer a bare 400, naming neither.
+      if (
+        guildChannels.filter((candidate) => candidate.parentId === categoryId)
+          .length >= MAX_CHANNELS_PER_CATEGORY
+      ) {
+        throw Object.assign(
+          new Error(
+            `The channel “${channel.name}” could not be created: the category “${category.name}” already holds ${MAX_CHANNELS_PER_CATEGORY} channels, the most Discord allows.`
+          ),
+          { permanent: true }
+        )
+      }
+
+      const created = await namingStep(
+        `create the channel “${channel.name}” in “${category.name}”`,
+        deps.discordRestClient.createGuildChannel(deps.botToken, guildId, {
           name: channel.name,
           parentId: categoryId,
           // SRV-3: an admins-only channel gets its own overwrite; every
@@ -781,7 +840,7 @@ export async function runDiscordScaffold(
           ...(channel.adminsOnly
             ? { permissionOverwrites: adminsOnlyOverwrites }
             : {}),
-        }
+        })
       )
       guildChannels = [...guildChannels, created]
       channelReports.push({

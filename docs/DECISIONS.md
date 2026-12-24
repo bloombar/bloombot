@@ -14903,3 +14903,20 @@ Save sent `null`. A slow network could do the same to a real owner.
   back as an unsaved row.
 - **The panel never says "in sync".** Only channels withheld from a listed category that names a person are
   counted, so with nothing to report it says what is always left out instead.
+
+---
+
+## D-157 — SRV-4: the placeholder goes only into a category that is empty on Discord
+
+**Problem.** Every category a course lists without channels was treated as needing `temp`, whatever Discord held
+in it. Student categories are listed that way and filled by roster import, up to Discord's limit of 50 channels.
+A sync (or scaffold) of such a course tried to add a 51st, and failed with a bare "status 400".
+
+**Choice.**
+
+- `temp` is created only when the category holds no channel at all, which is the reason SRV-4 gives for it. An
+  existing `temp` is still matched and its access repaired (SRV-9).
+- A channel the course does list, in a category already full, fails before the request is sent, permanently, and
+  names the channel and category. Both names come from the course, not from Discord.
+- A refused write names what it was creating or repairing, and Discord's numeric error code. A 400 also says what
+  it usually means. Nothing else of Discord's response reaches a message.

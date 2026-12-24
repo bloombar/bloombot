@@ -493,6 +493,13 @@ describe('describeDiscordError (SRV-10)', () => {
     expect(describeDiscordError(error)).toContain('Manage Roles')
   })
 
+  it('explains a 400 without repeating what Discord sent', () => {
+    const error = new DiscordRequestError(400, { message: 'secret detail' })
+
+    expect(describeDiscordError(error)).toContain('50 channels in a category')
+    expect(describeDiscordError(error)).not.toContain('secret detail')
+  })
+
   it('falls back to a plain Error message for anything else Discord-shaped', () => {
     expect(describeDiscordError(new Error('socket hang up'))).toBe(
       'socket hang up'

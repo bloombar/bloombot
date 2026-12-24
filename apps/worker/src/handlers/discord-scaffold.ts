@@ -32,11 +32,10 @@
  * the SRV-6..8 rework). Categories are not slugged this way and keep using
  * `normalizeName`.
  *
- * SRV-8's "never delete" is structural, not a rule this file remembers to
- * follow: `DiscordRestClient` (`packages/discord-rest/src/client.ts`) has no
- * method that edits or removes a category or channel at all, so there is
- * nothing here to call even for a guild holding a category or channel the
- * course no longer declares — `undeclaredCategories`/`undeclaredChannels` in
+ * SRV-8: scaffolding never deletes. `DiscordRestClient`'s one deletion,
+ * `deleteGuildChannel`, is SRV-13's (`discord-delete.ts`) and is never called
+ * from here, even for a guild holding a category or channel the course no
+ * longer declares — `undeclaredCategories`/`undeclaredChannels` in
  * the report below are exactly that: named, never touched. Both are diffed
  * against every course *this organization* declares, not only the one being
  * scaffolded (finding 2/3 of the rework) — a guild can host more than one

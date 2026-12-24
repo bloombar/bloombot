@@ -1456,9 +1456,9 @@ export function updateCourseSettings(
 // sibling category, channel and every other course field exactly as it was.
 //
 // Nothing here touches Discord itself: these functions edit the declaration
-// only, the same rows `updateCourse` already writes. SRV-6's scaffold
-// remains the one thing that creates, renames or deletes anything in a live
-// server, and SRV-8's "scaffolding never deletes" is unchanged — a channel
+// only, the same rows `updateCourse` already writes. Creating structure in a
+// live server is SRV-6's scaffold, deleting from one is SRV-13's explicit
+// request, and SRV-8's "scaffolding never deletes" is unchanged — a channel
 // removed here is simply absent the next time a scaffold reads this course's
 // declaration, never removed from the server it already reached.
 //
@@ -1825,9 +1825,10 @@ export interface RemoveCourseCategoryResult {
 /**
  * SRV-12: remove a category and every channel declared inside it. Nothing
  * here reaches Discord — SRV-8's "scaffolding never deletes" means the
- * channels this category named stay in the live server until an
- * administrator removes them there directly; the next scaffold simply stops
- * reporting them as declared.
+ * channels this category named stay in the live server; the next scaffold
+ * simply stops reporting them as declared. Deleting them there too is a
+ * separate, explicit request (SRV-13, `discordServers.deleteCategory`), which
+ * calls this function alongside queueing that deletion.
  *
  * `undefined` when `categoryId` does not exist or does not belong to
  * `organizationId` (TEN-2) — `getCourseCategory`'s own guarantee.
@@ -1845,7 +1846,8 @@ export interface RemoveCourseCategoryResult {
 export function removeCourseCategory(
   organizationId: string,
   categoryId: string,
-  db: Database
+  // SRV-13: also called inside a caller's transaction (a savepoint).
+  db: TransactingExecutor
 ): RemoveCourseCategoryResult | undefined {
   return writeTransaction(db, (tx) => {
     const resolved = getCourseCategory(organizationId, categoryId, tx)
@@ -1998,7 +2000,7 @@ export function updateCourseChannel(
 export function removeCourseChannel(
   organizationId: string,
   channelId: string,
-  db: Database
+  db: Executor
 ): boolean {
   const result = db
     .delete(courseChannels)

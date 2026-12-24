@@ -864,6 +864,30 @@ export function scaffoldCourseDiscord(
 }
 
 /**
+ * SRV-13: remove a category from its course *and* delete it, with every
+ * channel inside it, from the course's Discord server. The declaration is gone
+ * when this resolves; the Discord half is the returned job.
+ */
+export function deleteDiscordCategory(
+  organizationId: string,
+  categoryId: string
+): Promise<{ jobId: string }> {
+  return dispatchAction(organizationId, 'discordServers.deleteCategory', {
+    categoryId,
+  })
+}
+
+/** SRV-13: the same for one channel. */
+export function deleteDiscordChannel(
+  organizationId: string,
+  channelId: string
+): Promise<{ jobId: string }> {
+  return dispatchAction(organizationId, 'discordServers.deleteChannel', {
+    channelId,
+  })
+}
+
+/**
  * WEB-20 — a course's join links: issuing one (the secret is the response's
  * own, one-time payload — nothing about it is ever fetched again), the
  * current list (never a secret among them), and revoking one. Each a thin

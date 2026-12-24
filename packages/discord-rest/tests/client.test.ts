@@ -699,3 +699,47 @@ describe('putChannelPermissionOverwrite (ROST-15)', () => {
     )
   })
 })
+
+describe('deleteGuildChannel (SRV-13)', () => {
+  it('sends DELETE /channels/{id} with the bot token, and the channel is gone', async () => {
+    server.setGuildChannels('guild-1', [
+      { id: 'chan-1', type: 0, name: 'general', parent_id: null },
+    ])
+
+    await client.deleteGuildChannel('bot-token', 'chan-1')
+
+    expect(server.requests[0]).toMatchObject({
+      method: 'DELETE',
+      path: '/channels/chan-1',
+      headers: expect.objectContaining({
+        authorization: 'Bot bot-token',
+      }) as unknown,
+    })
+    expect(server.guildChannelsFor('guild-1')).toEqual([])
+  })
+
+  it('accepts a 204 No Content answer', async () => {
+    server.respondToChannelDelete({ status: 204, body: undefined })
+
+    await expect(
+      client.deleteGuildChannel('bot-token', 'chan-1')
+    ).resolves.toBeUndefined()
+  })
+
+  it('treats a 404 as already deleted', async () => {
+    await expect(
+      client.deleteGuildChannel('bot-token', 'no-such-channel')
+    ).resolves.toBeUndefined()
+  })
+
+  it('throws DiscordRequestError for a 403', async () => {
+    server.respondToChannelDelete({
+      status: 403,
+      body: { message: 'Missing Permissions' },
+    })
+
+    await expect(
+      client.deleteGuildChannel('bot-token', 'chan-1')
+    ).rejects.toMatchObject({ status: 403, permanent: true })
+  })
+})

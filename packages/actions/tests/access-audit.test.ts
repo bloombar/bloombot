@@ -115,6 +115,10 @@ const EXPECTED_DESCRIPTORS: Record<string, AccessDescriptor> = {
   // course it names is what a write grant against `'course'` already
   // protects everywhere else in this table (`courses.enable`/`.disable`).
   'discordServers.scaffold': { resource: 'course', access: 'write' },
+  // SRV-13: resolves the course through the category or channel, as
+  // `courseChannels.remove*` do — the access editing the course needs.
+  'discordServers.deleteCategory': { resource: 'course', access: 'write' },
+  'discordServers.deleteChannel': { resource: 'course', access: 'write' },
   // Resolves the job itself, read — a job id belonging to another
   // organization resolves to nothing (TEN-5), the same as every other
   // scoped read in this table.

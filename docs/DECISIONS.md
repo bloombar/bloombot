@@ -14817,3 +14817,20 @@ Save sent `null`. A slow network could do the same to a real owner.
   edit. A successful save or clear, and Discard, drop the edit.
 - **Kept behaviour.** An unsaved edit and its WEB-69 dirty flag still survive applying a filter.
 - **Test.** A deferred fetch types before the report lands, then resolves it (`usage.test.tsx`); it fails without the fix.
+
+## D-154 — SRV-13: deleting a category or channel from Discord, on explicit request
+
+- **SRV-8 is narrowed to scaffolding.** Scaffolding and roster import still never delete. The REST client now has
+  `deleteGuildChannel`, so "never delete" is no longer structural; `apps/worker`'s `discord-delete.ts` is its only
+  caller.
+- **The declaration is removed with the enqueue, not after the job.** One transaction does both. Waiting for the job
+  would leave a row that a later save or scaffold could act on while the deletion was pending. The cost: a failed job
+  leaves Discord structure Bloombot no longer lists, which the panel says.
+- **Undeclared channels go with their category.** Discord has no "delete category and contents", and leaving handmade
+  or student channels orphaned is not what "delete the category" says. The confirmation states it.
+- **Ambiguity refuses.** Two matches in the server, another course using the server that still declares the name, or a
+  server that is gone or undecidable: nothing is deleted.
+- **A queued job is not re-checked against declarations.** It deletes the names it was asked to. Re-creating the same
+  name and scaffolding it while that job is still retrying would let the retry delete the new one.
+- **Not on MCP.** Messages are lost for good; an assistant keeps the declaration-only removals.
+

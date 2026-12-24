@@ -179,3 +179,16 @@ export async function putJson(
     options
   )
 }
+
+/** `DELETE` with an `Authorization` header — Discord's "Delete/Close Channel" call, `client.ts#deleteGuildChannel` (SRV-13). */
+export async function deleteRequest(
+  url: string,
+  authorization: string,
+  options: RequestOptions
+): Promise<JsonResponse> {
+  return runFetch(
+    url,
+    { method: 'DELETE', headers: { Authorization: authorization } },
+    options
+  )
+}

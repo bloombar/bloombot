@@ -97,6 +97,7 @@ export class FakeDiscordServer {
   private guildMembers = new Map<string, unknown[]>()
   private guildChannelsQueue: (FakeResponse | undefined)[] = []
   private channelPermissionPutQueue: (FakeResponse | undefined)[] = []
+  private channelDeleteQueue: FakeResponse[] = []
   // SRV-10 — queued the same way `guildChannelsQueue` is, for a test proving
   // `createGuildRole` surfaces a non-2xx response (a 403 for a bot missing
   // Manage Roles, say) rather than assuming every call succeeds.
@@ -153,6 +154,11 @@ export class FakeDiscordServer {
   /** Queue one response for the next `PUT /channels/{id}/permissions/{id}` — for a test proving `grantChannelMemberAccess` (rework finding 5) surfaces a non-2xx response the same as every other write in this package. */
   respondToChannelPermissionPut(response: FakeResponse): void {
     this.channelPermissionPutQueue.push(response)
+  }
+
+  /** Queue one response for the next `DELETE /channels/{id}` (SRV-13). */
+  respondToChannelDelete(response: FakeResponse): void {
+    this.channelDeleteQueue.push(response)
   }
 
   /** Queue one response for the next `POST /guilds/{id}/roles` — for a test proving `createGuildRole` (SRV-10) surfaces a non-2xx response (a bot missing Manage Roles, say) rather than assuming every call succeeds. */
@@ -416,6 +422,28 @@ export class FakeDiscordServer {
       res.writeHead(204)
       res.end()
       return
+    }
+
+    // SRV-13 — "Delete/Close Channel".
+    const channelMatch = /^\/channels\/([^/]+)$/.exec(pathname ?? '')
+    if (req.method === 'DELETE' && channelMatch) {
+      const queued = this.channelDeleteQueue.shift()
+      if (queued) {
+        this.respondJson(res, queued.status, queued.body)
+        return
+      }
+      for (const [guildId, channels] of this.guildChannels) {
+        const found = channels.find(
+          (channel) => (channel as { id?: string }).id === channelMatch[1]
+        )
+        if (!found) continue
+        this.guildChannels.set(
+          guildId,
+          channels.filter((channel) => channel !== found)
+        )
+        this.respondJson(res, 200, found)
+        return
+      }
     }
 
     res.writeHead(404)

@@ -144,6 +144,11 @@ export function createFakeDiscordRestClient(
       return Promise.resolve('fake-bot-user-id')
     },
 
+    // SRV-13 — `apps/api` only enqueues a deletion; the worker performs it.
+    deleteGuildChannel(): Promise<void> {
+      return Promise.resolve()
+    },
+
     grantBotChannelAccess(): Promise<void> {
       return Promise.resolve()
     },

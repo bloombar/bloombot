@@ -111,6 +111,22 @@ const EXPECTED_DESTRUCTIVE: Record<string, boolean> = {
 }
 
 describe('MCP-2 — the tool surface is chosen, not derived', () => {
+  // SRV-13 — deleting from a live Discord server is never an assistant's to do.
+  it('does not expose the Discord deletions, though they are registered', () => {
+    const registry = createPlatformRegistry()
+    const registered = registry.catalog().map((entry) => entry.name)
+    const exposed = buildToolDefinitions(registry).map(
+      (definition) => definition.name
+    )
+    for (const name of [
+      'discordServers.deleteCategory',
+      'discordServers.deleteChannel',
+    ]) {
+      expect(registered).toContain(name)
+      expect(exposed).not.toContain(name)
+    }
+  })
+
   it('does not expose a newly registered action that is not on the allowlist', () => {
     // The real platform registry (so every allowlisted action already
     // resolves) plus one brand-new action nothing added to `MCP_TOOL_SURFACE`

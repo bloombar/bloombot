@@ -17,7 +17,7 @@
  * from a hang.
  */
 
-import { useEffect, useRef, useState } from 'react'
+import { useState } from 'react'
 
 import {
   ApiError,
@@ -25,6 +25,7 @@ import {
   listDiscordServers,
   scaffoldCourseDiscord,
 } from '../api/client.js'
+import { useJobPolling } from '../hooks/useJobPolling.js'
 import { isActiveDiscordBinding } from '../api/types.js'
 import type { JobStatus } from '../api/types.js'
 import {
@@ -113,57 +114,20 @@ export function ScaffoldButton({
   const [starting, setStarting] = useState(false)
   const [job, setJob] = useState<JobStatus | undefined>(undefined)
   const [error, setError] = useState<ApiError | undefined>(undefined)
-  const [stillQueued, setStillQueued] = useState(false)
-  const pollingSinceRef = useRef<number | undefined>(undefined)
   const { confirm } = useModal()
 
-  const settled = job?.status === 'succeeded' || job?.status === 'failed'
-
-  useEffect(() => {
-    if (!job || settled) return
-    pollingSinceRef.current ??= Date.now()
-    const poll = () => {
-      getJobStatus(organizationId, job.id).then(
-        (status) => {
-          setJob(status)
-          // Rework finding — gated on the *freshly fetched* status, not
-          // merely elapsed time: before this, the hint was set purely from
-          // how long polling had been running, so a job that spent a while
-          // `pending` and then started `running` (scaffolding a dozen
-          // channels through Discord's own rate limit routinely takes
-          // longer than the hint threshold) kept showing "Still queued —
-          // make sure the background worker is running" *while the worker
-          // was demonstrably running it* — the UI claimed two contradictory
-          // states at once. The hint now means only what it says: this job
-          // is still `pending`, past the threshold, and nothing has claimed
-          // it yet.
-          setStillQueued(
-            status.status === 'pending' &&
-              Date.now() - (pollingSinceRef.current ?? Date.now()) >
-                stillQueuedHintAfterMs
-          )
-        },
-        (caught: unknown) => {
-          if (caught instanceof ApiError) setError(caught)
-          else throw caught
-        }
-      )
-    }
-    const timer = setInterval(poll, pollIntervalMs)
-    return () => clearInterval(timer)
-  }, [organizationId, job, settled, stillQueuedHintAfterMs, pollIntervalMs])
-
-  useEffect(() => {
-    if (settled) {
-      pollingSinceRef.current = undefined
-      setStillQueued(false)
-    }
-  }, [settled])
+  const { settled, stillQueued } = useJobPolling({
+    organizationId,
+    job,
+    onStatus: setJob,
+    onError: setError,
+    pollIntervalMs,
+    stillQueuedHintAfterMs,
+  })
 
   const handleClick = async () => {
     setError(undefined)
     setStarting(true)
-    setStillQueued(false)
     try {
       // SRV-6 — checked fresh, at click time, rather than from a prop:
       // the worker's own guard (`discord-scaffold.ts`'s own "...has no
@@ -200,7 +164,6 @@ export function ScaffoldButton({
 
       const { jobId } = await scaffoldCourseDiscord(organizationId, courseId)
       const status = await getJobStatus(organizationId, jobId)
-      pollingSinceRef.current = Date.now()
       setJob(status)
     } catch (caught) {
       if (caught instanceof ApiError) setError(caught)
@@ -235,7 +198,7 @@ export function ScaffoldButton({
       {job?.status === 'failed' && job.lastError && (
         <p className="text-sm text-danger-700">{job.lastError}</p>
       )}
-      {stillQueued && !settled && (
+      {stillQueued && (
         <p role="status" className="text-sm text-warning-600">
           Still queued — make sure the background worker (
           <code>npm run worker:dev</code>) is running.

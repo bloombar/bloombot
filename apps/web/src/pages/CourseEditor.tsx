@@ -99,6 +99,12 @@
  * tabs (every panel stays mounted), so this is about not wandering away
  * from an edit and forgetting it, not about rescuing state.
  *
+ * WEB-83/SRV-13: removing a saved category or channel from a course that
+ * uses Discord can also delete it from the Discord server. That one path does
+ * not wait for `Save course`: it removes the row from `form` and `baseline`
+ * alike, and saving is blocked while its request is in flight, since
+ * `courses.save` rewrites the whole list.
+ *
  * A brand-new course (`courseId === undefined`) has none of this — it
  * cannot have join links, a roster import, people, attachments,
  * instructions or websites (they are all already gated on
@@ -126,6 +132,8 @@ import { normalizeCategoryName } from '@bloombot/schemas'
 
 import {
   ApiError,
+  deleteDiscordCategory,
+  deleteDiscordChannel,
   getCourse,
   listDiscordServers,
   saveCourse,
@@ -144,6 +152,7 @@ import {
   type Route,
 } from '../routing/route.js'
 import { DangerZoneSection } from '../components/DangerZoneSection.js'
+import { DiscordDeletionStatus } from '../components/DiscordDeletionStatus.js'
 import { Button } from '../components/Button.js'
 import { CourseAttachments } from '../components/CourseAttachments.js'
 import { CourseInstructions } from '../components/CourseInstructions.js'
@@ -285,14 +294,25 @@ const FIELD_TABS: Record<string, CourseEditorTab> = {
   maxRequestsPerDay: 'ai',
 }
 
-/** Form-local shape for one category being edited — a generated `key` for React's list identity, never sent to the server (`SaveCourseCategoryInput` carries no id at all — `courses.save` always replaces a course's whole category/channel list). */
+/**
+ * SRV-13: a row as last saved — absent on a row never saved. Deleting from
+ * Discord targets this, not whatever has since been typed over the name.
+ */
+interface StoredRow {
+  id: string
+  name: string
+}
+
+/** Form-local shape for one category being edited — a generated `key` for React's list identity. Neither it nor `stored` is sent by a save (`SaveCourseCategoryInput` carries no id at all — `courses.save` always replaces a course's whole category/channel list). */
 interface EditableChannel {
   key: string
+  stored?: StoredRow
   name: string
   adminsOnly: boolean
 }
 interface EditableCategory {
   key: string
+  stored?: StoredRow
   name: string
   channels: EditableChannel[]
 }
@@ -470,9 +490,11 @@ function formFromCourse(course: Course) {
     discordEnabled: course.discordEnabled,
     categories: course.categories.map((category) => ({
       key: newKey(),
+      stored: { id: category.id, name: category.name },
       name: category.name,
       channels: category.channels.map((channel) => ({
         key: newKey(),
+        stored: { id: channel.id, name: channel.name },
         name: channel.name,
         adminsOnly: channel.adminsOnly,
       })),
@@ -605,6 +627,17 @@ export function CourseEditor({
   const [deleteError, setDeleteError] = useState<ApiError | undefined>(
     undefined
   )
+  // SRV-13 — the Discord deletion request in flight (the ref is what
+  // `handleSave` reads), its refusal, and every job started here, so each
+  // one's progress stays on screen after its row has gone.
+  const [deletingFromDiscord, setDeletingFromDiscord] = useState(false)
+  const deletingFromDiscordRef = useRef(false)
+  const [discordDeleteError, setDiscordDeleteError] = useState<
+    ApiError | undefined
+  >(undefined)
+  const [discordDeletions, setDiscordDeletions] = useState<
+    { jobId: string; label: string }[]
+  >([])
   // The handles `components/CourseInstructions.tsx` registers, so the tab
   // prompt's own Save/Discard can reach an unsaved instructions edit —
   // that section owns its text and its own save (its module comment), so
@@ -754,6 +787,9 @@ export function CourseEditor({
     setTouchedCategoryKeys(new Set())
     setCategorySaveAttempted(false)
     setCategoryConflict(undefined)
+    // SRV-13 — likewise, a previous course's deletions.
+    setDiscordDeletions([])
+    setDiscordDeleteError(undefined)
   }
 
   /**
@@ -945,6 +981,8 @@ export function CourseEditor({
    * way somewhere else (`goToTabGuarded`, below) needs to know not to go.
    */
   const handleSave = async (): Promise<boolean> => {
+    // SRV-13 — a save now would write back the row being deleted.
+    if (deletingFromDiscordRef.current) return false
     setError(undefined)
     setHalfSaved(false)
     // WEB-51 (rework round 1, must-fix 2) — a category conflict from a
@@ -1234,7 +1272,7 @@ export function CourseEditor({
     // having done nothing and said nothing — no duplicate request, but a
     // silent dead end. Not opening the prompt at all is the honest
     // version of "a save is already running."
-    if (saving || switchSaving) return
+    if (saving || switchSaving || deletingFromDiscordRef.current) return
     if (instructionsActionsRef.current?.isSaving()) return
     if (!isDirty) {
       goToTab(next)
@@ -1326,24 +1364,114 @@ export function CourseEditor({
       categories: [...current.categories, emptyCategory()],
     }))
   }
+  /**
+   * WEB-83 — asks how a row should be removed. `'bloombot'` is the ordinary
+   * removal, applied by the next Save; `'discord'` has been confirmed twice
+   * and happens now; `'cancel'` changes nothing.
+   */
+  const askRemoval = async (options: {
+    title: string
+    /** Said in the ordinary confirmation and the three-way question alike. */
+    note: string
+    stored: StoredRow | undefined
+    finalDescription: string
+  }): Promise<'bloombot' | 'discord' | 'cancel'> => {
+    const { title, note, stored, finalDescription } = options
+    // Only a saved row, in a course saved as using Discord, has anything
+    // there — and an unsaved server choice leaves open which server.
+    const canDelete =
+      stored !== undefined && baseline.discordEnabled && !serverEditedSinceSave
+
+    if (!canDelete) {
+      const saveFirst =
+        stored !== undefined && serverEditedSinceSave
+          ? ' To delete it from Discord as well, save the Discord server choice first.'
+          : ''
+      const confirmed = await confirm({
+        title,
+        description: `${note}This takes effect once the form is saved.${saveFirst}`,
+        confirmLabel: 'Remove',
+        destructive: true,
+      })
+      return confirmed ? 'bloombot' : 'cancel'
+    }
+
+    const choice = await choose({
+      title,
+      description: `${note}Removing it from Bloombot only takes effect once the form is saved, and leaves Discord as it is. Deleting it from Discord too starts immediately.`,
+      confirmLabel: 'Remove from Bloombot only',
+      altLabel: 'Also delete from Discord',
+    })
+    if (choice === 'confirm') return 'bloombot'
+    if (choice === 'cancel') return 'cancel'
+    const confirmed = await confirm({
+      title: `Delete “${stored.name}” from Discord?`,
+      description: finalDescription,
+      confirmLabel: 'Delete from Discord',
+      destructive: true,
+    })
+    return confirmed ? 'discord' : 'cancel'
+  }
+
+  /**
+   * SRV-13 — sends a confirmed deletion. On success the row leaves `form`
+   * *and* `baseline` (`without` is applied to both), so other unsaved edits
+   * stay as they were and the deletion itself leaves nothing to save.
+   * `onSaved` is deliberately not called: nothing outside this screen holds
+   * this course's channels, and nothing was saved.
+   */
+  const deleteFromDiscord = async (
+    request: () => Promise<{ jobId: string }>,
+    label: string,
+    without: (state: FormState) => FormState
+  ) => {
+    setDiscordDeleteError(undefined)
+    deletingFromDiscordRef.current = true
+    setDeletingFromDiscord(true)
+    try {
+      const { jobId } = await request()
+      // The screen may have moved to another course meanwhile.
+      if (resetForCourseIdRef.current !== courseId) return
+      setForm(without)
+      setBaseline(without)
+      setDiscordDeletions((current) => [...current, { jobId, label }])
+    } catch (caught) {
+      if (!(caught instanceof ApiError)) throw caught
+      if (resetForCourseIdRef.current === courseId) {
+        setDiscordDeleteError(caught)
+      }
+    } finally {
+      deletingFromDiscordRef.current = false
+      setDeletingFromDiscord(false)
+    }
+  }
+
   // WEB-15: removing a category (with it, every channel inside) or a
   // channel from the list below confirms first — "removing from a list"
   // is explicitly one of this panel's own destructive intents, the same
-  // modal every other one shares, even though nothing here is sent to the
+  // modal every other one shares. The ordinary removal sends nothing to the
   // server until Save; the list itself is what a person sees change.
-  const removeCategory = async (key: string, name: string) => {
-    const confirmed = await confirm({
+  const removeCategory = async (category: EditableCategory) => {
+    const { key, name, stored } = category
+    const answer = await askRemoval({
       title: `Remove ${name || 'this category'}?`,
-      description:
-        'Every channel inside it is removed too. This takes effect once the form is saved.',
-      confirmLabel: 'Remove',
-      destructive: true,
+      note: 'Every channel inside it is removed too. ',
+      stored,
+      finalDescription: `The category “${stored?.name}” and every channel inside it, including any not listed here, will be deleted from the Discord server, and their messages lost permanently. This starts immediately and cannot be undone.`,
     })
-    if (!confirmed) return
-    setForm((current) => ({
-      ...current,
-      categories: current.categories.filter((category) => category.key !== key),
-    }))
+    if (answer === 'cancel') return
+    const without = (state: FormState): FormState => ({
+      ...state,
+      categories: state.categories.filter((entry) => entry.key !== key),
+    })
+    if (answer === 'bloombot') setForm(without)
+    else if (stored) {
+      await deleteFromDiscord(
+        () => deleteDiscordCategory(organizationId, stored.id),
+        `the category “${stored.name}”`,
+        without
+      )
+    }
   }
   const addChannel = (categoryKey: string) => {
     setForm((current) => ({
@@ -1381,30 +1509,36 @@ export function CourseEditor({
     }))
   }
   const removeChannel = async (
-    categoryKey: string,
-    channelKey: string,
-    name: string
+    category: EditableCategory,
+    channel: EditableChannel
   ) => {
-    const confirmed = await confirm({
+    const { key, name, stored } = channel
+    const answer = await askRemoval({
       title: `Remove ${name || 'this channel'}?`,
-      description: 'This takes effect once the form is saved.',
-      confirmLabel: 'Remove',
-      destructive: true,
+      note: '',
+      stored,
+      finalDescription: `The channel “${stored?.name}” in the category “${category.stored?.name}” will be deleted from the Discord server, and its messages lost permanently. This starts immediately and cannot be undone.`,
     })
-    if (!confirmed) return
-    setForm((current) => ({
-      ...current,
-      categories: current.categories.map((category) =>
-        category.key === categoryKey
+    if (answer === 'cancel') return
+    const without = (state: FormState): FormState => ({
+      ...state,
+      categories: state.categories.map((entry) =>
+        entry.key === category.key
           ? {
-              ...category,
-              channels: category.channels.filter(
-                (channel) => channel.key !== channelKey
-              ),
+              ...entry,
+              channels: entry.channels.filter((other) => other.key !== key),
             }
-          : category
+          : entry
       ),
-    }))
+    })
+    if (answer === 'bloombot') setForm(without)
+    else if (stored) {
+      await deleteFromDiscord(
+        () => deleteDiscordChannel(organizationId, stored.id),
+        `the channel “${stored.name}” in “${category.stored?.name}”`,
+        without
+      )
+    }
   }
 
   // WEB-16: Cancel goes through the same unsaved-changes confirmation a
@@ -1769,6 +1903,8 @@ export function CourseEditor({
   // value; a course rarely has more than a handful of categories, so this
   // costs nothing worth guarding against.
   const categoryDuplicates = findCategoryDuplicates(form.categories)
+  // SRV-13 — no removal while a save or another deletion is in flight.
+  const removalBlocked = saving || switchSaving || deletingFromDiscord
   const categoriesFieldset = (
     // WEB-80 — `disabled` on a fieldset disables every input and button
     // inside it (the nested per-category fieldsets included) while no
@@ -1859,7 +1995,8 @@ export function CourseEditor({
                 variant="ghost"
                 aria-label={`Remove category ${category.name || ''}`.trim()}
                 icon={<DeleteIcon aria-hidden="true" className="size-4" />}
-                onClick={() => void removeCategory(category.key, category.name)}
+                disabled={removalBlocked}
+                onClick={() => void removeCategory(category)}
               />
             </div>
             {category.channels.map((channel) => (
@@ -1902,9 +2039,8 @@ export function CourseEditor({
                   variant="ghost"
                   aria-label={`Remove channel ${channel.name || ''}`.trim()}
                   icon={<DeleteIcon aria-hidden="true" className="size-4" />}
-                  onClick={() =>
-                    void removeChannel(category.key, channel.key, channel.name)
-                  }
+                  disabled={removalBlocked}
+                  onClick={() => void removeChannel(category, channel)}
                 />
               </div>
             ))}
@@ -2391,6 +2527,19 @@ export function CourseEditor({
 
                 {categoriesFieldset}
 
+                {/* WEB-83 — outside the fieldset: these outlive their rows. */}
+                {discordDeleteError && (
+                  <ErrorMessage error={discordDeleteError} />
+                )}
+                {discordDeletions.map((deletion) => (
+                  <DiscordDeletionStatus
+                    key={deletion.jobId}
+                    organizationId={organizationId}
+                    jobId={deletion.jobId}
+                    label={deletion.label}
+                  />
+                ))}
+
                 {/* SRV-6: scaffolding needs a persisted course to name in
                     the job payload. Mounted only once this tab is first
                     visited (rework round 1, must-fix 1) — its own polling
@@ -2578,7 +2727,7 @@ export function CourseEditor({
         <Button
           variant="primary"
           onClick={() => void handleSave()}
-          disabled={saving || switchSaving || !isDirty}
+          disabled={saving || switchSaving || deletingFromDiscord || !isDirty}
         >
           Save course
         </Button>

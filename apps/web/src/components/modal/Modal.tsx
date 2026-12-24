@@ -223,7 +223,9 @@ export function Modal({
             )}
           </div>
         )}
-        <div className="flex justify-end gap-2">
+        {/* Wraps: a `choice` with two long labels (WEB-83) does not fit one
+            row of this dialog, least of all on a narrow screen. */}
+        <div className="flex flex-wrap justify-end gap-2">
           {kind !== 'alert' && (
             <Button
               ref={cancelRef}

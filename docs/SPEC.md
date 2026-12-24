@@ -1426,6 +1426,24 @@ Creating structure is not the same operation as removing it. A category or chann
 configuration no longer mentions is reported, never deleted — a student's messages live in those
 channels, and DATA-4's transcript is not a substitute for them.
 
+This governs scaffolding, which never infers a deletion from what a configuration leaves out. A person
+explicitly asking for one named category or channel to be deleted is a different operation (SRV-13).
+
+#### SRV-13 A category or channel can be deleted from Discord, when a person explicitly asks
+
+Removing a category or channel from a course leaves Discord alone (SRV-12). Deleting it from the course's
+Discord server too is a separate action, requiring the same access as editing the course. It removes the
+stored declaration and queues the Discord deletion together, so neither happens without the other being
+requested, and the deletion runs as a job (JOB-1) whose outcome is reported.
+
+Deleting a category deletes every channel inside it in Discord, including channels the course does not
+declare, and then the category. Deleting a channel deletes only that channel, found inside its own category.
+The target is the name last saved, in the server the course was using when the request was made. Something
+already gone counts as deleted, so a retry is safe. Nothing is deleted when the target is uncertain: when more
+than one category or channel in the server matches the name, when another course using that server still
+declares the same category, or when the server is no longer connected. The action is not offered to
+assistants over MCP.
+
 ### 22. Roster Import on the Platform
 
 #### ROST-9 A roster is imported as a file, into a job
@@ -3041,7 +3059,7 @@ it removed six.
 
 Editing the declaration is not the same operation as changing Discord: nothing here creates,
 renames or deletes anything in a live server. SRV-6's scaffold remains the one thing that does,
-and SRV-8's "scaffolding never deletes" is unchanged — a channel dropped from the declaration is
+except for SRV-13's explicit deletion of a named category or channel, and SRV-8's "scaffolding never deletes" is unchanged — a channel dropped from the declaration is
 reported by the next scaffold, never removed from the server.
 
 #### ENRL-17 A join link's expiry is chosen from named durations
@@ -3767,3 +3785,17 @@ A course's People list shows each invitation not yet accepted (ROST-21) as invit
 the roster gave, so an instructor can see who has not signed in. An instructor can remove an invitation that has
 not been accepted — the way to correct a mistyped address before somebody else accepts it.
 
+
+#### WEB-83 Removing a category or channel asks whether to delete it from Discord too
+
+Removing a saved category or channel from a course that uses Discord asks whether to remove it from Bloombot
+only, or to delete it from the Discord server as well. Removing it from Bloombot only takes effect when the
+form is saved, as before. Choosing Discord too asks for one final confirmation, which names what will be
+deleted, says that its messages are lost permanently and, for a category, that every channel inside it goes
+too, including any not listed in the course. Cancelling either dialog changes nothing.
+
+Once confirmed, the deletion starts immediately rather than waiting for the form to be saved, leaves other
+unsaved edits as they were, and shows its progress and any failure on the course's screen. A category or
+channel that was never saved, or a course without Discord, has nothing in Discord to delete, so only the
+ordinary removal is offered. While the choice of Discord server has unsaved changes, the dialog says to save
+them first instead of offering the Discord deletion.

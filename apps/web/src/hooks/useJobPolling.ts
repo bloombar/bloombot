@@ -4,8 +4,8 @@
  * `components/DiscordDeletionStatus.tsx` (SRV-13).
  *
  * The caller owns the job state and hands it in; this only schedules the
- * reads and says when a job has sat unclaimed long enough that the person
- * should be told a worker has to be running.
+ * reads and says when a job that has never been attempted has sat long enough
+ * that the person should be told a worker has to be running.
  */
 
 import { useEffect, useRef, useState } from 'react'
@@ -21,7 +21,7 @@ export interface UseJobPollingOptions {
   onStatus: (status: JobStatus) => void
   onError: (error: ApiError) => void
   pollIntervalMs: number
-  /** How long a job may stay `pending` before `stillQueued` turns on. */
+  /** How long a job may stay unclaimed before `stillQueued` turns on. */
   stillQueuedHintAfterMs: number
 }
 
@@ -51,9 +51,11 @@ export function useJobPolling({
         (status) => {
           onStatus(status)
           // Judged on the freshly read status, not elapsed time alone: a job
-          // that has started `running` must not still be called queued.
+          // that has started `running`, or is `pending` again after a failed
+          // attempt, has plainly been claimed by a worker.
           setStillQueued(
             status.status === 'pending' &&
+              status.attempts === 0 &&
               Date.now() - since > stillQueuedHintAfterMs
           )
         },

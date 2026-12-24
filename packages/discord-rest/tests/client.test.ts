@@ -732,6 +732,35 @@ describe('deleteGuildChannel (SRV-13)', () => {
     ).resolves.toBeUndefined()
   })
 
+  it('carries how long a 429 asks to wait', async () => {
+    server.respondToChannelDelete({ status: 429, body: { retry_after: 1.5 } })
+
+    await expect(
+      client.deleteGuildChannel('bot-token', 'chan-1')
+    ).rejects.toMatchObject({
+      status: 429,
+      permanent: false,
+      retryAfterMs: 1500,
+    })
+  })
+
+  it('falls back to the Retry-After header', async () => {
+    const limited = createDiscordRestClient({
+      clientId: 'unused',
+      clientSecret: 'unused',
+      apiBase: server.baseUrl,
+      oauthBase: server.baseUrl,
+      fetchFn: () =>
+        Promise.resolve(
+          new Response('{}', { status: 429, headers: { 'Retry-After': '2' } })
+        ),
+    })
+
+    await expect(
+      limited.deleteGuildChannel('bot-token', 'chan-1')
+    ).rejects.toMatchObject({ retryAfterMs: 2000 })
+  })
+
   it('throws DiscordRequestError for a 403', async () => {
     server.respondToChannelDelete({
       status: 403,

@@ -14828,9 +14828,14 @@ Save sent `null`. A slow network could do the same to a real owner.
   leaves Discord structure Bloombot no longer lists, which the panel says.
 - **Undeclared channels go with their category.** Discord has no "delete category and contents", and leaving handmade
   or student channels orphaned is not what "delete the category" says. The confirmation states it.
-- **Ambiguity refuses.** Two matches in the server, another course using the server that still declares the name, or a
-  server that is gone or undecidable: nothing is deleted.
-- **A queued job is not re-checked against declarations.** It deletes the names it was asked to. Re-creating the same
-  name and scaffolding it while that job is still retrying would let the retry delete the new one.
+- **Ambiguity refuses.** Two matches in the server, any course using the server (the edited one included) that still
+  declares the name, a course that might be using it, or a server that is gone or undecidable: nothing is deleted.
+- **The request carries what was confirmed.** A rename keeps a row's id, so an id alone could delete something the
+  dialog never named. Names and server id are required and compared exactly.
+- **The job re-checks before each deletion.** The name may be declared again while it waits or retries. The check is
+  one function, `discordDeclarations.findDiscordDeclaration` in `packages/db`, shared with the action; the channel
+  normalizer is passed in so `db` gains no dependency. A save landing while Discord is performing a call is not caught.
+- **Not found is not "already gone".** A rename in Discord looks the same as a deletion, so the panel says so.
+- **Rate limits are waited out in the handler**, up to 30s an attempt, because `JobContext` carries no deadline.
 - **Not on MCP.** Messages are lost for good; an assistant keeps the declaration-only removals.
 

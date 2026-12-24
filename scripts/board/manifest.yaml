@@ -4134,7 +4134,7 @@
     channel must not discover it removed six. Editing the declaration is not the
     same operation as changing Discord: nothing here creates, renames or deletes
     anything in a live server. SRV-6's scaffold remains the one thing that does,
-    and SRV-8's…"
+    except for SRV-13's…"
   section: §36 Course Administration Through an Assistant
   family: SRV
   phase: 30
@@ -5195,8 +5195,8 @@
     (JOB-1) whose outcome is reported. Deleting a category deletes every channel
     inside it in Discord, including channels the course does not declare, and
     then the category. Deleting a channel deletes only that channel, found
-    inside its own category. The target is the name last saved, in the server
-    the course was using when the request was…
+    inside its own category. The request states the names and the server the
+    person confirmed, and is refused if any of them…
   section: §21 Server Scaffolding on the Platform
   family: SRV
   phase: 51
@@ -5210,10 +5210,10 @@
     saved, as before. Choosing Discord too asks for one final confirmation,
     which names what will be deleted, says that its messages are lost
     permanently and, for a category, that every channel inside it goes too,
-    including any not listed in the course. Cancelling either dialog changes
-    nothing. Once confirmed, the deletion starts immediately rather than waiting
-    for the form to be saved, leaves other unsaved edits as they were, and shows
-    its progress and any failure on the…
+    including any not listed in the course. It names the Discord server, and the
+    deletion is offered only when one connected server can be told. Cancelling
+    either dialog changes nothing. Once confirmed, the deletion starts
+    immediately rather than waiting for the form…
   section: §51 Courses Without Discord
   family: WEB
   phase: 51

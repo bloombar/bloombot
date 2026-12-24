@@ -23,6 +23,8 @@ export interface JsonResponse {
   status: number
   ok: boolean
   body: unknown
+  /** The `Retry-After` header in seconds, present only when a response sent one (a `429`). */
+  retryAfterSeconds?: number
 }
 
 /** Thrown only for a timeout or a genuine transport failure — a non-2xx response is returned, not thrown, the same split `@bloombot/openai`'s `http.ts` uses so each caller classifies its own upstream failures. */
@@ -82,7 +84,15 @@ async function runFetch(
       }
       throw error
     }
-    return { status: response.status, ok: response.ok, body }
+    const retryAfter = Number.parseFloat(
+      response.headers.get('retry-after') ?? ''
+    )
+    return {
+      status: response.status,
+      ok: response.ok,
+      body,
+      ...(Number.isFinite(retryAfter) ? { retryAfterSeconds: retryAfter } : {}),
+    }
   } finally {
     clearTimeout(timer)
   }

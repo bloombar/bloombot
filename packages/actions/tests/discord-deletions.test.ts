@@ -88,10 +88,48 @@ const context = () => ({
   db: testDb.db,
   accountId: installerAccountId,
 })
-const deleteCategory = (categoryId: string) =>
-  dispatch(deleteDiscordCategoryAction, { categoryId }, context())
-const deleteChannel = (channelId: string) =>
-  dispatch(deleteDiscordChannelAction, { channelId }, context())
+/** Dispatches with the names and server as stored now, unless `confirmed` says the person saw something else. */
+const deleteCategory = (
+  categoryId: string,
+  confirmed: { categoryName?: string; serverId?: string } = {}
+) => {
+  const stored = courses.getCourseCategory(
+    organizationId,
+    categoryId,
+    testDb.db
+  )!
+  return dispatch(
+    deleteDiscordCategoryAction,
+    {
+      categoryId,
+      categoryName: stored.category.name,
+      serverId,
+      ...confirmed,
+    },
+    context()
+  )
+}
+const deleteChannel = (
+  channelId: string,
+  confirmed: {
+    channelName?: string
+    categoryName?: string
+    serverId?: string
+  } = {}
+) => {
+  const stored = courses.getCourseChannel(organizationId, channelId, testDb.db)!
+  return dispatch(
+    deleteDiscordChannelAction,
+    {
+      channelId,
+      channelName: stored.channel.name,
+      categoryName: stored.category.name,
+      serverId,
+      ...confirmed,
+    },
+    context()
+  )
+}
 
 const firstCategory = () => course.categories[0]!
 const officeHours = () => firstCategory().channels[1]!
@@ -249,7 +287,7 @@ describe('discordServers.deleteCategory (SRV-13)', () => {
     await expect(
       dispatch(
         deleteDiscordCategoryAction,
-        { categoryId: firstCategory().id },
+        { categoryId: firstCategory().id, categoryName: 'Week 1', serverId },
         { organizationId: otherOrg, db: testDb.db }
       )
     ).rejects.toBeInstanceOf(ActionRefusedError)
@@ -261,7 +299,12 @@ describe('discordServers.deleteCategory (SRV-13)', () => {
     await expect(
       dispatch(
         deleteDiscordCategoryAction,
-        { categoryId: firstCategory().id, guildId: 'x' },
+        {
+          categoryId: firstCategory().id,
+          categoryName: 'Week 1',
+          serverId,
+          guildId: 'x',
+        },
         context()
       )
     ).rejects.toBeInstanceOf(ActionInputError)
@@ -308,7 +351,7 @@ describe('discordServers.deleteChannel (SRV-13)', () => {
 
     await expectRefusal(
       deleteChannel(officeHours().id),
-      /course "Other course" still declares a channel/
+      /course "Other course" uses this Discord server and still declares a channel/
     )
   })
 
@@ -344,10 +387,141 @@ describe('discordServers.deleteChannel (SRV-13)', () => {
     await expect(
       dispatch(
         deleteDiscordChannelAction,
-        { channelId: officeHours().id },
+        {
+          channelId: officeHours().id,
+          channelName: 'office hours',
+          categoryName: 'Week 1',
+          serverId,
+        },
         { organizationId: other.organizationId, db: testDb.db }
       )
     ).rejects.toBeInstanceOf(ActionRefusedError)
     expect(declared()).toEqual(UNCHANGED)
+  })
+})
+
+describe('what was confirmed must still be what is stored (SRV-13)', () => {
+  const STALE = /changed since the page was loaded\. Reload/
+
+  it('refuses a category renamed since the page was loaded', async () => {
+    const category = firstCategory()
+    courses.renameCourseCategory(
+      organizationId,
+      category.id,
+      'Week One',
+      testDb.db
+    )
+
+    await expect(
+      deleteCategory(category.id, { categoryName: 'Week 1' })
+    ).rejects.toThrow(STALE)
+    expect(declared()[0]![0]).toBe('Week One')
+    expect(queued()).toEqual([])
+  })
+
+  it.each([
+    [
+      'its channel',
+      () => {
+        courses.updateCourseChannel(
+          organizationId,
+          officeHours().id,
+          { name: 'help desk' },
+          testDb.db
+        )
+      },
+    ],
+    [
+      'its category',
+      () => {
+        courses.renameCourseCategory(
+          organizationId,
+          firstCategory().id,
+          'Week One',
+          testDb.db
+        )
+      },
+    ],
+  ])('refuses a channel when %s was renamed since', async (_, rename) => {
+    rename()
+
+    await expect(
+      deleteChannel(officeHours().id, {
+        channelName: 'office hours',
+        categoryName: 'Week 1',
+      })
+    ).rejects.toThrow(STALE)
+    expect(declared()[0]![1]).toHaveLength(2)
+    expect(queued()).toEqual([])
+  })
+
+  it.each(['category', 'channel'])(
+    'refuses a %s when the course has moved to another server since',
+    async (target) => {
+      const other = randomUUID()
+      discordServers.claimDiscordServerBinding(
+        organizationId,
+        { serverId: other, installedByAccountId: installerAccountId },
+        testDb.db
+      )
+      testDb.db.$client
+        .prepare('UPDATE courses SET discord_server_id = ?')
+        .run(other)
+
+      // Confirmed against the server the page showed, `serverId`.
+      await expectRefusal(
+        target === 'category'
+          ? deleteCategory(firstCategory().id)
+          : deleteChannel(officeHours().id),
+        STALE
+      )
+    }
+  )
+})
+
+describe('the placeholder channel and unknown servers (SRV-13)', () => {
+  it("refuses to delete a category's only channel when it is the placeholder name, since the category would still declare it", async () => {
+    const only = createCourse([
+      { name: 'Labs', channels: [{ name: 'temp', adminsOnly: false }] },
+    ])
+
+    await expect(
+      deleteChannel(only.categories[0]!.channels[0]!.id)
+    ).rejects.toThrow(/still declares a channel named "temp"/)
+    expect(queued()).toEqual([])
+  })
+
+  it('refuses `temp` when another course declares the category with no channels', async () => {
+    const mine = createCourse([
+      {
+        name: 'Labs',
+        channels: [
+          { name: 'temp', adminsOnly: false },
+          { name: 'help', adminsOnly: false },
+        ],
+      },
+    ])
+    createCourse([{ name: 'Labs', channels: [] }], { title: 'Bare course' })
+
+    await expect(
+      deleteChannel(mine.categories[0]!.channels[0]!.id)
+    ).rejects.toThrow(/"Bare course"/)
+    expect(queued()).toEqual([])
+  })
+
+  it('counts a course whose server cannot be told', async () => {
+    const otherServer = randomUUID()
+    discordServers.claimDiscordServerBinding(
+      organizationId,
+      { serverId: otherServer, installedByAccountId: installerAccountId },
+      testDb.db
+    )
+    // Created with no server of its own while two are connected: ambiguous.
+    createCourse([{ name: 'Week 1', channels: [] }], { title: 'Undecided' })
+
+    await expectRefusal(
+      deleteCategory(firstCategory().id),
+      /"Undecided" may use this Discord server/
+    )
   })
 })

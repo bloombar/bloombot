@@ -16,6 +16,7 @@ import { ErrorMessage } from './ErrorMessage.js'
 export interface DiscordDeletionStatusProps {
   organizationId: string
   jobId: string
+  target: 'category' | 'channel'
   /** What is being deleted, e.g. `the category “Week 1”`. */
   label: string
   /** Test-only override. */
@@ -44,34 +45,48 @@ const ICONS = {
 }
 
 function sentence(
-  status: JobStatus['status'],
-  label: string,
-  alreadyGone: boolean
+  job: Pick<JobStatus, 'status' | 'attempts' | 'result'>,
+  target: 'category' | 'channel',
+  label: string
 ): string {
-  switch (status) {
+  const retrying = job.attempts > 0
+  switch (job.status) {
     case 'pending':
-      return `Waiting to delete ${label} from Discord…`
+      return retrying
+        ? `Deleting ${label} from Discord did not finish. It will be tried again.`
+        : `Waiting to delete ${label} from Discord…`
     case 'running':
       return `Deleting ${label} from Discord…`
     case 'succeeded':
-      return alreadyGone
-        ? `Nothing to delete: ${label} was already gone from Discord.`
-        : `Deleted ${label} from Discord.`
+      if ((job.result as { notFound?: boolean } | null)?.notFound !== true) {
+        return `Deleted ${label} from Discord.`
+      }
+      // Not "already gone": a rename in Discord looks the same from here.
+      return `Looked for ${label}: no ${target} with that name was found in Discord. If it was renamed in Discord, it is still there.${
+        job.attempts > 1 ? ' An earlier attempt may have deleted it.' : ''
+      }`
     case 'failed':
-      return `Could not delete ${label} from Discord. It has been removed from this course in Bloombot, but Discord may still have it — check there.`
+      return `Could not finish deleting ${label} from Discord. Discord may still have all or part of it — check there.`
   }
 }
 
 export function DiscordDeletionStatus({
   organizationId,
   jobId,
+  target,
   label,
   pollIntervalMs = 2_000,
   stillQueuedHintAfterMs = 8_000,
 }: DiscordDeletionStatusProps) {
   const [job, setJob] = useState<
-    Pick<JobStatus, 'id' | 'status' | 'lastError' | 'result'>
-  >({ id: jobId, status: 'pending', lastError: null, result: null })
+    Pick<JobStatus, 'id' | 'status' | 'attempts' | 'lastError' | 'result'>
+  >({
+    id: jobId,
+    status: 'pending',
+    attempts: 0,
+    lastError: null,
+    result: null,
+  })
   const [error, setError] = useState<ApiError | undefined>(undefined)
   const handleStatus = useCallback((status: JobStatus) => {
     setError(undefined)
@@ -86,9 +101,6 @@ export function DiscordDeletionStatus({
     stillQueuedHintAfterMs,
   })
 
-  const alreadyGone =
-    (job.result as { alreadyGone?: boolean } | null)?.alreadyGone === true
-
   return (
     <div
       className="flex flex-col gap-1 text-sm"
@@ -99,7 +111,7 @@ export function DiscordDeletionStatus({
         className="flex items-start gap-1.5 text-neutral-700 [&>svg]:mt-0.5"
       >
         {ICONS[job.status]}
-        {sentence(job.status, label, alreadyGone)}
+        {sentence(job, target, label)}
       </p>
       {job.status === 'failed' && job.lastError && (
         <p className="text-danger-700">{job.lastError}</p>

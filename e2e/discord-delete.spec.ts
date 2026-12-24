@@ -16,6 +16,7 @@ import { expect, test } from '@playwright/test'
 import {
   accounts,
   closeDatabase,
+  courses,
   jobs,
   memberships,
   openDatabase,
@@ -46,6 +47,31 @@ function deletionJobs(email: string) {
     return jobs
       .listJobsForOrganization(membership!.organizationId, 50, db)
       .filter((job) => job.kind === DISCORD_DELETE_JOB_KIND)
+  } finally {
+    closeDatabase(db)
+  }
+}
+
+/** Renames a stored channel as another person would, keeping its id. */
+function renameChannel(
+  email: string,
+  courseTitle: string,
+  from: string,
+  to: string
+): void {
+  const db = openDatabase(E2E_DATABASE_PATH)
+  try {
+    const account = accounts.getAccountByEmail(email, db)!
+    const [membership] = memberships.listMembershipsForAccount(account.id, db)
+    const { organizationId } = membership!
+    const course = courses
+      .listCourses(organizationId, db)
+      .find((row) => row.title === courseTitle)!
+    const channel = courses
+      .getCourse(organizationId, course.id, db)!
+      .categories.flatMap((category) => category.channels)
+      .find((entry) => entry.name === from)!
+    courses.updateCourseChannel(organizationId, channel.id, { name: to }, db)
   } finally {
     closeDatabase(db)
   }
@@ -185,6 +211,7 @@ test('removing from Bloombot only leaves Discord alone; deleting from Discord re
       .getByRole('button', { name: 'Also delete from Discord' })
       .click()
     const final = dialog(`Delete “${doomed}” from Discord?`)
+    await expect(final).toContainText(`Discord server “${guildId}”`)
     await expect(final.getByRole('button', { name: 'Cancel' })).toBeFocused()
     await page.keyboard.press('Escape')
     await expect(final).toBeHidden()
@@ -192,6 +219,23 @@ test('removing from Bloombot only leaves Discord alone; deleting from Discord re
     expect(guildIds()).toEqual(everything)
     expect(deletionJobs(email)).toEqual([])
     await expect(save).toBeDisabled()
+
+    // Renamed elsewhere after the page loaded: the confirmation named the old
+    // channel, so the request is refused and nothing changes.
+    renameChannel(email, `Deleting ${suffix}`, 'by-discord', 'by-hand')
+    await remove('by-discord').click()
+    await dialog('Remove by-discord?')
+      .getByRole('button', { name: 'Also delete from Discord' })
+      .click()
+    await dialog('Delete “by-discord” from Discord?')
+      .getByRole('button', { name: 'Delete from Discord' })
+      .click()
+    await expect(
+      page.getByText(/changed since the page was loaded\. Reload/)
+    ).toBeVisible()
+    await expect(remove('by-discord')).toHaveCount(1)
+    expect(deletionJobs(email)).toEqual([])
+    renameChannel(email, `Deleting ${suffix}`, 'by-hand', 'by-discord')
 
     // A channel, from Discord too — without pressing Save.
     await remove('by-discord').click()

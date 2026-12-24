@@ -870,21 +870,23 @@ export function scaffoldCourseDiscord(
  */
 export function deleteDiscordCategory(
   organizationId: string,
-  categoryId: string
+  /** `categoryName` and `serverId` are what the person confirmed; the server refuses if either has changed. */
+  input: { categoryId: string; categoryName: string; serverId: string }
 ): Promise<{ jobId: string }> {
-  return dispatchAction(organizationId, 'discordServers.deleteCategory', {
-    categoryId,
-  })
+  return dispatchAction(organizationId, 'discordServers.deleteCategory', input)
 }
 
 /** SRV-13: the same for one channel. */
 export function deleteDiscordChannel(
   organizationId: string,
-  channelId: string
+  input: {
+    channelId: string
+    channelName: string
+    categoryName: string
+    serverId: string
+  }
 ): Promise<{ jobId: string }> {
-  return dispatchAction(organizationId, 'discordServers.deleteChannel', {
-    channelId,
-  })
+  return dispatchAction(organizationId, 'discordServers.deleteChannel', input)
 }
 
 /**

@@ -130,6 +130,9 @@ export class DiscordRequestError extends Error {
    */
   readonly permanent: boolean
 
+  /** How long Discord asked to be left alone before trying again (a `429`), when it said. Set only by `deleteGuildChannel` (SRV-13). */
+  retryAfterMs?: number
+
   constructor(status: number, body: unknown) {
     super(
       `Discord request failed with status ${status}${explainDiscordStatus(status)}`
@@ -949,9 +952,19 @@ export function createDiscordRestClient(
         `Bot ${botToken}`,
         requestOptions
       )
-      if (!response.ok && response.status !== 404) {
-        throw new DiscordRequestError(response.status, response.body)
+      if (response.ok || response.status === 404) return
+      const error = new DiscordRequestError(response.status, response.body)
+      if (response.status === 429) {
+        // Discord says how long in the body; the header is the fallback.
+        const inBody = (response.body as { retry_after?: unknown } | null)
+          ?.retry_after
+        const seconds =
+          typeof inBody === 'number' ? inBody : response.retryAfterSeconds
+        if (seconds !== undefined) {
+          error.retryAfterMs = Math.ceil(seconds * 1000)
+        }
       }
+      throw error
     },
 
     async createGuildRole(botToken, guildId, input): Promise<DiscordRole> {

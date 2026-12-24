@@ -1,0 +1,90 @@
+/**
+ * SRV-13: whether some course still needs a Discord category or channel that
+ * is about to be deleted. One implementation for both places that ask:
+ * `@bloombot/actions`' delete actions, before they change anything, and
+ * `apps/worker`'s deletion handler, immediately before every deletion (the
+ * name may have been declared again since the job was queued).
+ *
+ * The channel-name normalizer is passed in: it is Discord's own slugging rule
+ * (`@bloombot/discord-rest`'s `normalizeChannelName`), and this package does
+ * not depend on that one.
+ */
+
+import { normalizeCategoryName } from '../category-name.js'
+import type { Executor } from '../client.js'
+import { getCourse, listCourses } from './courses.js'
+import { resolveCourseDiscordServer } from './discord-servers.js'
+
+/** SRV-4: a category declared with no channels still has one, `temp`, in Discord. */
+const PLACEHOLDER_CHANNEL_NAME = 'temp'
+
+export interface DeclarationTarget {
+  guildId: string
+  categoryName: string
+  /** Present to ask about one channel; absent to ask about the category. */
+  channelName?: string
+  /** The category row being deleted, which must not count against itself. */
+  excludeCategoryId?: string
+  /** Likewise the channel row being deleted. */
+  excludeChannelId?: string
+}
+
+export interface Declaration {
+  courseTitle: string
+  /** `true` when the course uses Discord but its server cannot be told — it might be this one, so it counts. */
+  uncertainServer: boolean
+}
+
+/**
+ * The first course — enabled or not, including the one being edited — that
+ * declares `target` in the server `target.guildId`, or `undefined`.
+ * Soft-deleted courses and courses with Discord turned off do not count.
+ */
+export function findDiscordDeclaration(
+  organizationId: string,
+  target: DeclarationTarget,
+  normalizeChannel: (name: string) => string,
+  db: Executor
+): Declaration | undefined {
+  const wantedCategory = normalizeCategoryName(target.categoryName)
+  const wantedChannel =
+    target.channelName === undefined
+      ? undefined
+      : normalizeChannel(target.channelName)
+
+  for (const row of listCourses(organizationId, db)) {
+    if (!row.discordEnabled) continue
+    const resolution = resolveCourseDiscordServer(
+      organizationId,
+      row.discordServerId,
+      db
+    )
+    const uncertainServer = !resolution.ok && resolution.reason === 'ambiguous'
+    const usesGuild =
+      resolution.ok && resolution.binding?.serverId === target.guildId
+    if (!uncertainServer && !usesGuild) continue
+
+    const categories = getCourse(organizationId, row.id, db)?.categories ?? []
+    const declares = categories.some((category) => {
+      if (
+        category.id === target.excludeCategoryId ||
+        normalizeCategoryName(category.name) !== wantedCategory
+      ) {
+        return false
+      }
+      if (wantedChannel === undefined) return true
+      // Judged as the category will be once the excluded row has gone: left
+      // with no channels, it declares the placeholder.
+      const channels = category.channels.filter(
+        (channel) => channel.id !== target.excludeChannelId
+      )
+      const names =
+        channels.length > 0
+          ? channels.map((channel) => channel.name)
+          : [PLACEHOLDER_CHANNEL_NAME]
+      return names.some((name) => normalizeChannel(name) === wantedChannel)
+    })
+    if (declares) return { courseTitle: row.title, uncertainServer }
+  }
+  return undefined
+}

@@ -9,18 +9,22 @@
  * payload carries the names and the guild, because the rows are gone by the
  * time `apps/worker`'s `handlers/discord-delete.ts` runs.
  *
- * Anything uncertain is refused here, before anything changes: a course with
- * no Discord, no single active server, or a name another course in that
- * server still declares.
+ * The caller sends what the person confirmed — the names and the server — and
+ * each must still match what is stored: rows keep their ids through a rename.
+ *
+ * Anything uncertain is refused here, before anything changes: that mismatch,
+ * a course with no Discord, no single active server, or a name some course in
+ * that server still declares. The worker asks the last question again before
+ * it deletes.
  *
  * Deliberately not exposed over MCP (`apps/mcp/src/tool-surface.ts`).
  */
 
 import {
   courses,
+  discordDeclarations,
   discordServers,
   jobs,
-  normalizeCategoryName,
   writeTransaction,
   type Executor,
 } from '@bloombot/db'
@@ -42,9 +46,6 @@ type Course = ResolvedCategory['course']
 const DISCORD_DELETE_JOB_KIND = 'discordServers.delete'
 // JOB-2's bound on attempts, the same allowance a scaffold job gets.
 const DELETE_MAX_ATTEMPTS = 5
-
-/** SRV-4: a category declared with no channels still has one, `temp`, in Discord. */
-const PLACEHOLDER_CHANNEL_NAME = 'temp'
 
 /** The guild `course` uses right now, or a refusal saying why there is none to delete from. */
 function requireGuildId(
@@ -76,29 +77,39 @@ function requireGuildId(
 }
 
 /**
- * Every category entry named `categoryName` declared by any course that uses
- * `guildId`, enabled or not — the entries that may still need what is about
- * to be deleted.
+ * Refuses unless every value the person confirmed is still the stored one.
+ * Compared exactly: any difference means they were shown something else.
  */
-function declarationsInGuild(
+function requireConfirmed(pairs: [confirmed: string, stored: string][]): void {
+  if (pairs.every(([confirmed, stored]) => confirmed === stored)) return
+  throw new ActionConflictError({
+    message:
+      'Nothing was deleted: this course has changed since the page was loaded. Reload the page, check what is listed, and try again.',
+  })
+}
+
+/** Refuses while any course still declares `target` (`findDiscordDeclaration`). */
+function requireUndeclared(
   organizationId: string,
-  guildId: string,
-  categoryName: string,
+  target: discordDeclarations.DeclarationTarget,
   db: Executor
-) {
-  const wanted = normalizeCategoryName(categoryName)
-  return courses.listCourses(organizationId, db).flatMap((row) => {
-    if (!row.discordEnabled) return []
-    const resolution = discordServers.resolveCourseDiscordServer(
-      organizationId,
-      row.discordServerId,
-      db
-    )
-    if (!resolution.ok || resolution.binding?.serverId !== guildId) return []
-    const course = courses.getCourse(organizationId, row.id, db)
-    return (course?.categories ?? [])
-      .filter((category) => normalizeCategoryName(category.name) === wanted)
-      .map((category) => ({ courseTitle: row.title, category }))
+): void {
+  const found = discordDeclarations.findDiscordDeclaration(
+    organizationId,
+    target,
+    normalizeChannelName,
+    db
+  )
+  if (!found) return
+  const what =
+    target.channelName === undefined
+      ? `a category named "${target.categoryName}"`
+      : `a channel named "${target.channelName}" in the category "${target.categoryName}"`
+  const where = found.uncertainServer
+    ? 'may use this Discord server (it does not say which of them it uses)'
+    : 'uses this Discord server'
+  throw new ActionConflictError({
+    message: `Nothing was deleted: course "${found.courseTitle}" ${where} and still declares ${what}.`,
   })
 }
 
@@ -135,6 +146,10 @@ function enqueueDeletion(
 
 const deleteCategoryInputSchema = z.strictObject({
   categoryId: z.string().min(1),
+  /** The name the person was shown and confirmed. */
+  categoryName: z.string().min(1),
+  /** The Discord server the person was shown and confirmed. */
+  serverId: z.string().min(1),
 })
 type DeleteCategoryInput = z.infer<typeof deleteCategoryInputSchema>
 
@@ -169,18 +184,19 @@ export const deleteDiscordCategoryAction: Action<
       if (!resolved) throw new ActionRefusedError()
       const { category, course } = resolved
       const guildId = requireGuildId(organizationId, course, tx)
-
-      const other = declarationsInGuild(
+      requireConfirmed([
+        [input.categoryName, category.name],
+        [input.serverId, guildId],
+      ])
+      requireUndeclared(
         organizationId,
-        guildId,
-        category.name,
+        {
+          guildId,
+          categoryName: category.name,
+          excludeCategoryId: category.id,
+        },
         tx
-      ).find((declaration) => declaration.category.id !== category.id)
-      if (other) {
-        throw new ActionConflictError({
-          message: `Nothing was deleted: course "${other.courseTitle}" uses the same Discord server and still declares a category named "${category.name}".`,
-        })
-      }
+      )
 
       courses.removeCourseCategory(organizationId, category.id, tx)
       return enqueueDeletion(
@@ -198,6 +214,10 @@ export const deleteDiscordCategoryAction: Action<
 
 const deleteChannelInputSchema = z.strictObject({
   channelId: z.string().min(1),
+  /** The channel's and its category's names, as the person confirmed them. */
+  channelName: z.string().min(1),
+  categoryName: z.string().min(1),
+  serverId: z.string().min(1),
 })
 type DeleteChannelInput = z.infer<typeof deleteChannelInputSchema>
 
@@ -231,28 +251,21 @@ export const deleteDiscordChannelAction: Action<
       const { channel, category, course } = resolved
       const guildId = requireGuildId(organizationId, course, tx)
 
-      const wanted = normalizeChannelName(channel.name)
-      const other = declarationsInGuild(
+      requireConfirmed([
+        [input.channelName, channel.name],
+        [input.categoryName, category.name],
+        [input.serverId, guildId],
+      ])
+      requireUndeclared(
         organizationId,
-        guildId,
-        category.name,
+        {
+          guildId,
+          categoryName: category.name,
+          channelName: channel.name,
+          excludeChannelId: channel.id,
+        },
         tx
-      ).find((declaration) => {
-        const declared =
-          declaration.category.channels.length > 0
-            ? declaration.category.channels
-            : [{ id: undefined, name: PLACEHOLDER_CHANNEL_NAME }]
-        return declared.some(
-          (entry) =>
-            entry.id !== channel.id &&
-            normalizeChannelName(entry.name) === wanted
-        )
-      })
-      if (other) {
-        throw new ActionConflictError({
-          message: `Nothing was deleted: course "${other.courseTitle}" still declares a channel named "${channel.name}" in the category "${category.name}".`,
-        })
-      }
+      )
 
       courses.removeCourseChannel(organizationId, channel.id, tx)
       return enqueueDeletion(

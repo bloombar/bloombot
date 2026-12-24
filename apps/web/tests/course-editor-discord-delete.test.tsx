@@ -11,7 +11,7 @@ import { ApiError } from '../src/api/client.js'
 import type { Course, JobStatus, Project } from '../src/api/types.js'
 import { DiscordDeletionStatus } from '../src/components/DiscordDeletionStatus.js'
 import { CourseEditor } from '../src/pages/CourseEditor.js'
-import { renderWithModal } from './helpers/render-with-modal.js'
+import { renderWithModal, withModal } from './helpers/render-with-modal.js'
 
 const mocks = vi.hoisted(() => ({
   getCourse: vi.fn(),
@@ -169,6 +169,7 @@ describe('CourseEditor: removing from Discord (WEB-83)', () => {
     const final = await dialog('Delete “Week 1” from Discord?')
     expect(final).toHaveTextContent('including any not listed here')
     expect(final).toHaveTextContent('lost permanently')
+    expect(final).toHaveTextContent('Discord server “guild-1”')
     // A destructive confirmation never starts focused on the deletion.
     expect(within(final).getByRole('button', { name: 'Cancel' })).toHaveFocus()
     await answer('Delete “Week 1” from Discord?', 'Cancel')
@@ -191,7 +192,11 @@ describe('CourseEditor: removing from Discord (WEB-83)', () => {
         'Waiting to delete the category “Week 1” from Discord…'
       )
     ).toBeInTheDocument()
-    expect(mocks.deleteDiscordCategory).toHaveBeenCalledWith('org-1', 'cat-1')
+    expect(mocks.deleteDiscordCategory).toHaveBeenCalledWith('org-1', {
+      categoryId: 'cat-1',
+      categoryName: 'Week 1',
+      serverId: 'guild-1',
+    })
     expect(screen.queryByLabelText('Category name')).not.toBeInTheDocument()
     expect(saveButton()).toBeDisabled()
     expect(mocks.saveCourse).not.toHaveBeenCalled()
@@ -209,7 +214,12 @@ describe('CourseEditor: removing from Discord (WEB-83)', () => {
     await answer('Delete “general” from Discord?', 'Delete from Discord')
 
     await waitFor(() => expect(channelNames()).toEqual(['workshops']))
-    expect(mocks.deleteDiscordChannel).toHaveBeenCalledWith('org-1', 'chan-1')
+    expect(mocks.deleteDiscordChannel).toHaveBeenCalledWith('org-1', {
+      channelId: 'chan-1',
+      channelName: 'general',
+      categoryName: 'Week 1',
+      serverId: 'guild-1',
+    })
     // The other edit is still unsaved.
     expect(saveButton()).toBeEnabled()
 
@@ -354,6 +364,175 @@ describe('CourseEditor: removing from Discord (WEB-83)', () => {
   })
 })
 
+describe('CourseEditor: deletion edge cases (WEB-83)', () => {
+  const deleteGeneral = async () => {
+    click('Remove channel general')
+    await answer('Remove general?', 'Also delete from Discord')
+    await answer('Delete “general” from Discord?', 'Delete from Discord')
+  }
+
+  it('does not offer the deletion when two servers are connected and the course names neither', async () => {
+    mocks.getCourse.mockResolvedValue({ ...COURSE, discordServerId: null })
+    renderWithModal(
+      <CourseEditor
+        navigate={vi.fn()}
+        organizationId="org-1"
+        project={PROJECT}
+        courseId="course-1"
+        tab="discord"
+        onSaved={vi.fn()}
+        onOpenChat={vi.fn()}
+        onCancel={vi.fn()}
+      />
+    )
+    await screen.findByLabelText('Category name')
+    await settle()
+
+    // With no server to tell, the Discord settings are disabled outright.
+    expect(
+      screen.getByRole('button', { name: 'Remove channel general' })
+    ).toBeDisabled()
+    noDeletion()
+  })
+
+  it('does not offer the deletion for a course naming a disconnected server', async () => {
+    await openDiscordTab({ ...COURSE, discordServerId: 'guild-gone' })
+
+    click('Remove channel general')
+    const ordinary = await dialog('Remove general?')
+    expect(ordinary).toHaveTextContent('cannot tell which connected server')
+    expect(
+      within(ordinary).queryByRole('button', {
+        name: 'Also delete from Discord',
+      })
+    ).not.toBeInTheDocument()
+  })
+
+  it.each([
+    ['no answer', new ApiError(0, { error: 'network_error' })],
+    [
+      'an unreadable answer',
+      new ApiError(502, { error: 'unreadable_response' }),
+    ],
+  ])('after %s, blocks saving until the course is reloaded', async (_, why) => {
+    mocks.deleteDiscordChannel.mockRejectedValue(why)
+    await openDiscordTab()
+    fireEvent.change(screen.getByLabelText('Category name'), {
+      target: { value: 'Week One' },
+    })
+
+    await deleteGeneral()
+
+    expect(
+      await screen.findByText(/it is not known whether/)
+    ).toBeInTheDocument()
+    expect(saveButton()).toBeDisabled()
+    expect(
+      screen.getByRole('button', { name: 'Remove channel labs' })
+    ).toBeDisabled()
+
+    // It had in fact gone through. Reloading asks first, having edits to lose.
+    mocks.getCourse.mockResolvedValue({
+      ...COURSE,
+      categories: [
+        {
+          ...COURSE.categories[0]!,
+          channels: [COURSE.categories[0]!.channels[1]!],
+        },
+      ],
+    })
+    click('Reload course')
+    await answer('Reload this course?', 'Cancel')
+    await settle()
+    expect(channelNames()).toEqual(['general', 'labs'])
+
+    click('Reload course')
+    await answer('Reload this course?', 'Reload')
+    await waitFor(() => expect(channelNames()).toEqual(['labs']))
+    expect(
+      screen.queryByText(/it is not known whether/)
+    ).not.toBeInTheDocument()
+  })
+
+  it('treats a success with no readable job as unanswered', async () => {
+    mocks.deleteDiscordChannel.mockResolvedValue({
+      error: 'unreadable_response',
+    })
+    await openDiscordTab()
+
+    await deleteGeneral()
+
+    expect(
+      await screen.findByText(/it is not known whether/)
+    ).toBeInTheDocument()
+    expect(channelNames()).toEqual(['general', 'labs'])
+  })
+
+  it('does not put a finished deletion on the course switched to meanwhile', async () => {
+    let finish: (value: { jobId: string }) => void = () => {}
+    mocks.deleteDiscordChannel.mockReturnValue(
+      new Promise((resolve) => {
+        finish = resolve
+      })
+    )
+    const editor = (courseId: string) => (
+      <CourseEditor
+        navigate={vi.fn()}
+        organizationId="org-1"
+        project={PROJECT}
+        courseId={courseId}
+        tab="discord"
+        onSaved={vi.fn()}
+        onOpenChat={vi.fn()}
+        onCancel={vi.fn()}
+      />
+    )
+    const view = renderWithModal(editor('course-1'))
+    await waitFor(() =>
+      expect(
+        screen.getByRole('button', { name: 'Remove channel general' })
+      ).toBeEnabled()
+    )
+    await deleteGeneral()
+
+    mocks.getCourse.mockResolvedValue({
+      ...COURSE,
+      id: 'course-2',
+      title: 'Other',
+    })
+    view.rerender(withModal(editor('course-2')))
+    await screen.findByLabelText('Category name')
+    finish({ jobId: 'job-2' })
+    await settle()
+
+    expect(
+      screen.queryByTestId('discord-deletion-status')
+    ).not.toBeInTheDocument()
+    expect(channelNames()).toEqual(['general', 'labs'])
+  })
+
+  // The `Save course` button is disabled meanwhile; this is the other way to
+  // `handleSave`, a tab prompt already waiting when the deletion starts.
+  it('does not save from a tab prompt answered while the request is in flight', async () => {
+    mocks.deleteDiscordChannel.mockReturnValue(new Promise(() => {}))
+    await openDiscordTab()
+    fireEvent.change(screen.getByLabelText('Category name'), {
+      target: { value: 'Week One' },
+    })
+    click('Remove channel general')
+    await answer('Remove general?', 'Also delete from Discord')
+    await dialog('Delete “general” from Discord?')
+    // jsdom does not make the page behind a dialog inert: this queues the
+    // tab prompt behind the confirmation.
+    fireEvent.click(screen.getByRole('tab', { name: 'General' }))
+    await answer('Delete “general” from Discord?', 'Delete from Discord')
+    await answer('Save your changes?', 'Save changes')
+    await settle()
+
+    expect(mocks.saveCourse).not.toHaveBeenCalled()
+  })
+})
+
 describe('DiscordDeletionStatus (WEB-83)', () => {
   const job = (overrides: Partial<JobStatus>): JobStatus => ({
     id: 'job-1',
@@ -372,6 +551,7 @@ describe('DiscordDeletionStatus (WEB-83)', () => {
       <DiscordDeletionStatus
         organizationId="org-1"
         jobId="job-1"
+        target="category"
         label="the category “Week 1”"
         pollIntervalMs={5}
         stillQueuedHintAfterMs={10}
@@ -387,11 +567,36 @@ describe('DiscordDeletionStatus (WEB-83)', () => {
     ).toBeInTheDocument()
   })
 
-  it('says when it was already gone', async () => {
-    mocks.getJobStatus.mockResolvedValue(job({ result: { alreadyGone: true } }))
+  it('says nothing by that name was found, not that it was already gone', async () => {
+    mocks.getJobStatus.mockResolvedValue(job({ result: { notFound: true } }))
     show()
 
-    expect(await screen.findByText(/already gone/)).toBeInTheDocument()
+    const line = await screen.findByText(/no category with that name was found/)
+    expect(line).toHaveTextContent('If it was renamed in Discord, it is still')
+    expect(line).not.toHaveTextContent('gone')
+    expect(line).not.toHaveTextContent('earlier attempt')
+  })
+
+  it('says an earlier attempt may have deleted what a retry did not find', async () => {
+    mocks.getJobStatus.mockResolvedValue(
+      job({ attempts: 2, result: { notFound: true } })
+    )
+    show()
+
+    expect(
+      await screen.findByText(/earlier attempt may have deleted it/)
+    ).toBeInTheDocument()
+  })
+
+  it('does not blame a missing worker once the job has been attempted', async () => {
+    mocks.getJobStatus.mockResolvedValue(
+      job({ status: 'pending', attempts: 1 })
+    )
+    show()
+
+    expect(await screen.findByText(/will be tried again/)).toBeInTheDocument()
+    await new Promise((resolve) => setTimeout(resolve, 40))
+    expect(screen.queryByText(/Still queued/)).not.toBeInTheDocument()
   })
 
   it('on failure, says Discord may still have it, and why', async () => {
@@ -401,13 +606,15 @@ describe('DiscordDeletionStatus (WEB-83)', () => {
     show()
 
     expect(
-      await screen.findByText(/Discord may still have it/)
+      await screen.findByText(/Discord may still have all or part of it/)
     ).toBeInTheDocument()
     expect(screen.getByText('missing Manage Channels')).toBeInTheDocument()
   })
 
   it('says a worker is needed when the job stays queued', async () => {
-    mocks.getJobStatus.mockResolvedValue(job({ status: 'pending' }))
+    mocks.getJobStatus.mockResolvedValue(
+      job({ status: 'pending', attempts: 0 })
+    )
     show()
 
     expect(await screen.findByText(/Still queued/)).toBeInTheDocument()

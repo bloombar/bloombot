@@ -230,6 +230,8 @@ async function main(): Promise<void> {
         clientSecret: discordClientSecret,
       }),
       botToken: discordBotToken,
+      // Waiting out a rate limit must end well before the handler timeout.
+      rateLimitBudgetMs: Math.min(30_000, Math.floor(handlerTimeoutMs / 4)),
     })
   )
   // ROST-9..12 — this process's second real handler, the same shape the

@@ -13,7 +13,11 @@
 import { describe, expect, it } from 'vitest'
 
 import { normalizeCategoryName as dbNormalizeCategoryName } from '@bloombot/db'
-import { normalizeCategoryName as schemasNormalizeCategoryName } from '@bloombot/schemas'
+import { normalizeChannelName as discordNormalizeChannelName } from '@bloombot/discord-rest'
+import {
+  normalizeCategoryName as schemasNormalizeCategoryName,
+  normalizeChannelName as schemasNormalizeChannelName,
+} from '@bloombot/schemas'
 
 describe('normalizeCategoryName: @bloombot/db and @bloombot/schemas agree', () => {
   const inputs = [
@@ -32,6 +36,21 @@ describe('normalizeCategoryName: @bloombot/db and @bloombot/schemas agree', () =
   it.each(inputs)('normalizes %j identically', (input) => {
     expect(schemasNormalizeCategoryName(input)).toBe(
       dbNormalizeCategoryName(input)
+    )
+  })
+})
+
+// SRV-14 — the same arrangement for channel names.
+describe('normalizeChannelName: @bloombot/discord-rest and @bloombot/schemas agree', () => {
+  it.each([
+    'General Chat',
+    '  Office   Hours ',
+    'a\tb\n',
+    'already-slugged',
+    '',
+  ])('normalizes %j identically', (input) => {
+    expect(schemasNormalizeChannelName(input)).toBe(
+      discordNormalizeChannelName(input)
     )
   })
 })

@@ -1,0 +1,366 @@
+/**
+ * WEB-84/SRV-14: the course editor's "Sync with Discord" button — when it can
+ * be used, what it does with unsaved changes, and how the job's result reaches
+ * the form.
+ */
+
+import { fireEvent, screen, waitFor, within } from '@testing-library/react'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+
+import type { Course, JobStatus, Project } from '../src/api/types.js'
+import { ApiError } from '../src/api/client.js'
+import { CourseEditor } from '../src/pages/CourseEditor.js'
+import { renderWithModal, withModal } from './helpers/render-with-modal.js'
+
+const mocks = vi.hoisted(() => ({
+  getCourse: vi.fn(),
+  saveCourse: vi.fn(),
+  listDiscordServers: vi.fn(),
+  getJobStatus: vi.fn(),
+  syncCourseDiscord: vi.fn(),
+}))
+
+vi.mock('../src/api/client.js', async () => ({
+  ...(await vi.importActual<typeof import('../src/api/client.js')>(
+    '../src/api/client.js'
+  )),
+  ...mocks,
+}))
+
+const PROJECT: Project = {
+  id: 'project-1',
+  organizationId: 'org-1',
+  name: 'Fall 2026',
+  archivedAt: null,
+  createdAt: 0,
+}
+
+const COURSE: Course = {
+  id: 'course-1',
+  organizationId: 'org-1',
+  projectId: 'project-1',
+  title: 'Web Design',
+  enabled: true,
+  adminsRole: 'admins',
+  studentsRole: 'students',
+  promptId: null,
+  instructions: null,
+  model: null,
+  vectorStoreId: null,
+  maxRequestsPerDay: null,
+  conversationScope: 'course',
+  selfEnrolFromDiscord: false,
+  answerUnenrolled: true,
+  discordServerId: 'guild-1',
+  discordEnabled: true,
+  createdAt: 0,
+  aiApprovedAt: 1000,
+  categories: [
+    {
+      id: 'cat-1',
+      name: 'Week 1',
+      channels: [{ id: 'chan-1', name: 'general', adminsOnly: false }],
+    },
+  ],
+}
+
+const job = (status: JobStatus['status'], result: unknown = null) =>
+  ({
+    id: 'job-1',
+    kind: 'discordServers.sync',
+    status,
+    attempts: 1,
+    maxAttempts: 5,
+    lastError: status === 'failed' ? 'The bot cannot see the server.' : null,
+    result,
+    createdAt: 0,
+    updatedAt: 0,
+  }) satisfies JobStatus
+
+const FOUND = {
+  courseId: 'course-1',
+  created: { categories: 0, channels: 0 },
+  categories: [
+    { name: 'Week 1', channels: [{ name: 'office', adminsOnly: true }] },
+    { name: 'Week 2', channels: [{ name: 'reading', adminsOnly: false }] },
+  ],
+}
+
+beforeEach(() => {
+  mocks.getCourse.mockResolvedValue(COURSE)
+  mocks.listDiscordServers.mockResolvedValue([
+    {
+      serverId: 'guild-1',
+      organizationId: 'org-1',
+      installedByAccountId: 'account-1',
+      installedAt: 0,
+      removedAt: null,
+      serverName: null,
+    },
+  ])
+  mocks.syncCourseDiscord.mockResolvedValue({ jobId: 'job-1' })
+  // Running until a test says otherwise.
+  mocks.getJobStatus.mockResolvedValue(job('running'))
+})
+
+afterEach(() => {
+  vi.resetAllMocks()
+})
+
+const editor = (courseId: string | undefined) => (
+  <CourseEditor
+    navigate={vi.fn()}
+    organizationId="org-1"
+    project={PROJECT}
+    courseId={courseId}
+    tab="discord"
+    onSaved={vi.fn()}
+    onOpenChat={vi.fn()}
+    onCancel={vi.fn()}
+    syncPollIntervalMs={10}
+  />
+)
+
+const button = () => screen.getByRole('button', { name: 'Sync with Discord' })
+const channelNames = () =>
+  screen
+    .queryAllByLabelText('Channel name')
+    .map((input) => (input as HTMLInputElement).value)
+const saveButton = () => screen.getByRole('button', { name: 'Save course' })
+const finish = () =>
+  mocks.getJobStatus.mockResolvedValue(job('succeeded', FOUND))
+
+async function open() {
+  const view = renderWithModal(editor('course-1'))
+  await screen.findByLabelText('Category name')
+  await waitFor(() => expect(button()).toBeEnabled())
+  return view
+}
+
+/** Presses the button and waits for the job to be followed. */
+async function startSync() {
+  fireEvent.click(button())
+  await screen.findByText('Syncing with Discord…')
+  await waitFor(() => expect(mocks.getJobStatus).toHaveBeenCalled())
+}
+
+describe('CourseEditor: Sync with Discord (WEB-84)', () => {
+  it('sits beside the Categories heading, leaving the group named "Categories"', async () => {
+    await open()
+    const group = screen.getByRole('group', { name: 'Categories' })
+    const heading = within(group).getByRole('heading', { name: 'Categories' })
+    expect(heading.parentElement).toContainElement(button())
+    expect(button()).toHaveAttribute('title', 'Sync with Discord')
+    expect(button()).toHaveTextContent('')
+  })
+
+  it('is not offered for a new course', async () => {
+    renderWithModal(editor(undefined))
+    await screen.findByRole('group', { name: 'Categories' })
+    expect(
+      screen.queryByRole('button', { name: 'Sync with Discord' })
+    ).not.toBeInTheDocument()
+  })
+
+  it('is disabled for a course saved without Discord', async () => {
+    mocks.getCourse.mockResolvedValue({
+      ...COURSE,
+      discordEnabled: false,
+      discordServerId: null,
+    })
+    renderWithModal(editor('course-1'))
+    await screen.findByLabelText('Category name')
+    await waitFor(() =>
+      expect(screen.getByLabelText('Discord server')).toBeEnabled()
+    )
+    expect(button()).toBeDisabled()
+  })
+
+  it('is disabled while the server choice is unsaved', async () => {
+    await open()
+    fireEvent.change(screen.getByLabelText('Discord server'), {
+      target: { value: 'none' },
+    })
+    expect(button()).toBeDisabled()
+  })
+
+  it('adds what it found as unsaved rows, and says to review them', async () => {
+    await open()
+    await startSync()
+    expect(button()).toBeDisabled()
+    finish()
+
+    expect(
+      await screen.findByText(
+        'Added 1 category and 2 channels from Discord. Review them, then save.'
+      )
+    ).toBeInTheDocument()
+    expect(channelNames()).toEqual(['general', 'office', 'reading'])
+    expect(screen.getAllByLabelText('Admins only')[1]).toBeChecked()
+    expect(saveButton()).toBeEnabled()
+    expect(mocks.saveCourse).not.toHaveBeenCalled()
+  })
+
+  it('says so when there was nothing to add', async () => {
+    await open()
+    mocks.getJobStatus.mockResolvedValue(
+      job('succeeded', { ...FOUND, categories: [] })
+    )
+    fireEvent.click(button())
+
+    expect(
+      await screen.findByText(
+        'Already in sync: there was nothing to add here or on Discord.'
+      )
+    ).toBeInTheDocument()
+    expect(saveButton()).toBeDisabled()
+  })
+
+  it('does not sync over unsaved changes unless they are saved first', async () => {
+    await open()
+    fireEvent.change(screen.getByLabelText('Channel name'), {
+      target: { value: 'chatter' },
+    })
+
+    fireEvent.click(button())
+    const dialog = await screen.findByRole('dialog', {
+      name: 'Save your changes first',
+    })
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Cancel' }))
+    await waitFor(() =>
+      expect(
+        screen.queryByRole('dialog', { name: 'Save your changes first' })
+      ).not.toBeInTheDocument()
+    )
+    expect(mocks.syncCourseDiscord).not.toHaveBeenCalled()
+
+    mocks.saveCourse.mockResolvedValue(COURSE)
+    fireEvent.click(button())
+    fireEvent.click(
+      await screen.findByRole('button', { name: 'Save and sync' })
+    )
+    await waitFor(() => expect(mocks.syncCourseDiscord).toHaveBeenCalled())
+    expect(mocks.saveCourse).toHaveBeenCalled()
+  })
+
+  it('counts an unsaved import as unsaved', async () => {
+    await open()
+    finish()
+    fireEvent.click(button())
+    await screen.findByText(/Review them, then save/)
+
+    fireEvent.click(button())
+    expect(
+      await screen.findByRole('dialog', { name: 'Save your changes first' })
+    ).toBeInTheDocument()
+    expect(mocks.syncCourseDiscord).toHaveBeenCalledTimes(1)
+  })
+
+  it('keeps edits made while the job ran', async () => {
+    await open()
+    await startSync()
+    fireEvent.change(screen.getByLabelText('Channel name'), {
+      target: { value: 'chatter' },
+    })
+    fireEvent.click(screen.getByRole('button', { name: 'Add channel' }))
+    fireEvent.change(screen.getAllByLabelText('Channel name')[1]!, {
+      target: { value: 'Office' },
+    })
+    finish()
+
+    await screen.findByText(/Review them, then save/)
+    expect(channelNames()).toEqual(['chatter', 'Office', 'reading'])
+  })
+
+  it('holds the result while a save is in flight, so the save cannot drop it', async () => {
+    let finishSave: (course: Course) => void = () => {}
+    mocks.saveCourse.mockReturnValue(
+      new Promise<Course>((resolve) => {
+        finishSave = resolve
+      })
+    )
+    await open()
+    await startSync()
+    // Something to save, typed while the job runs.
+    fireEvent.change(screen.getByLabelText('Admins role'), {
+      target: { value: 'Renamed' },
+    })
+    fireEvent.click(saveButton())
+    expect(mocks.saveCourse).toHaveBeenCalled()
+    finish()
+    const reads = mocks.getJobStatus.mock.calls.length
+    await waitFor(() =>
+      expect(mocks.getJobStatus.mock.calls.length).toBeGreaterThan(reads)
+    )
+    expect(channelNames()).toEqual(['general'])
+
+    finishSave(COURSE)
+    await screen.findByText(/Review them, then save/)
+    expect(channelNames()).toEqual(['general', 'office', 'reading'])
+  })
+
+  it('offers no deletion from Discord while syncing', async () => {
+    await open()
+    await startSync()
+    fireEvent.click(
+      screen.getByRole('button', { name: 'Remove channel general' })
+    )
+    const dialog = await screen.findByRole('dialog', {
+      name: 'Remove general?',
+    })
+    expect(dialog).toHaveTextContent('wait for the sync')
+    expect(
+      within(dialog).queryByRole('button', {
+        name: 'Also delete from Discord',
+      })
+    ).not.toBeInTheDocument()
+  })
+
+  it("does not carry a sync into another course's form", async () => {
+    const view = await open()
+    await startSync()
+    mocks.getCourse.mockResolvedValue({
+      ...COURSE,
+      id: 'course-2',
+      title: 'Other',
+      categories: [],
+    })
+    view.rerender(withModal(editor('course-2')))
+    await screen.findByRole('heading', { name: 'Other', level: 1 })
+    finish()
+
+    await waitFor(() => expect(button()).toBeEnabled())
+    expect(screen.queryByText('Syncing with Discord…')).not.toBeInTheDocument()
+    expect(screen.queryByLabelText('Category name')).not.toBeInTheDocument()
+  })
+
+  it('shows a failed job and leaves the form alone', async () => {
+    await open()
+    mocks.getJobStatus.mockResolvedValue(job('failed'))
+    fireEvent.click(button())
+
+    expect(await screen.findByRole('alert')).toHaveTextContent(
+      'The bot cannot see the server.'
+    )
+    expect(channelNames()).toEqual(['general'])
+    expect(saveButton()).toBeDisabled()
+    expect(button()).toBeEnabled()
+  })
+
+  it('shows a refused request and leaves the form alone', async () => {
+    await open()
+    mocks.syncCourseDiscord.mockRejectedValue(
+      new ApiError(409, {
+        error: 'action_conflict',
+        conflict: { message: 'This course uses no Discord.' },
+      })
+    )
+    fireEvent.click(button())
+
+    expect(
+      await screen.findByText(/This course uses no Discord/)
+    ).toBeInTheDocument()
+    expect(saveButton()).toBeDisabled()
+    expect(button()).toBeEnabled()
+  })
+})

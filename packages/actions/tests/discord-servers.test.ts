@@ -24,9 +24,10 @@ import { afterEach, describe, expect, it } from 'vitest'
 import {
   removeDiscordServerAction,
   scaffoldDiscordServerAction,
+  syncDiscordServerAction,
 } from '../src/actions/discord-servers.js'
 import { dispatch } from '../src/dispatch.js'
-import { ActionRefusedError } from '../src/errors.js'
+import { ActionConflictError, ActionRefusedError } from '../src/errors.js'
 import { seedOrganizationWithBoundServer } from './helpers/seed.js'
 import { createTestDatabase, type TestDatabase } from './helpers/test-db.js'
 
@@ -278,6 +279,68 @@ describe('discordServers.scaffold (SRV-6)', () => {
     ).rejects.toThrow(ActionRefusedError)
 
     expect(allJobRows(testDb.db)).toHaveLength(0)
+  })
+})
+
+describe('discordServers.sync (SRV-14)', () => {
+  it('enqueues a discordServers.sync job naming the course', async () => {
+    testDb = createTestDatabase()
+    const { organizationId } = seedOrganizationWithBoundServer(testDb.db)
+    const courseId = seedCourse(organizationId, testDb.db)
+
+    const result = await dispatch(
+      syncDiscordServerAction,
+      { courseId },
+      { organizationId, db: testDb.db }
+    )
+
+    const rows = allJobRows(testDb.db)
+    expect(rows).toHaveLength(1)
+    expect(rows[0]).toMatchObject({
+      id: result.jobId,
+      organizationId,
+      kind: 'discordServers.sync',
+      status: 'pending',
+    })
+    expect(JSON.parse(rows[0]?.payload ?? '{}')).toEqual({ courseId })
+  })
+
+  it("refuses another organization's course, enqueueing nothing", async () => {
+    testDb = createTestDatabase()
+    const { organizationId: orgA } = seedOrganizationWithBoundServer(
+      testDb.db,
+      'Org A'
+    )
+    const courseId = seedCourse(orgA, testDb.db)
+    const { organizationId: orgB } = seedOrganizationWithBoundServer(
+      testDb.db,
+      'Org B'
+    )
+
+    await expect(
+      dispatch(
+        syncDiscordServerAction,
+        { courseId },
+        { organizationId: orgB, db: testDb.db }
+      )
+    ).rejects.toThrow(ActionRefusedError)
+    expect(countJobRows(testDb.db)).toBe(0)
+  })
+
+  it('refuses a course with no Discord, enqueueing nothing', async () => {
+    testDb = createTestDatabase()
+    const { organizationId } = seedOrganizationWithBoundServer(testDb.db)
+    const courseId = seedCourse(organizationId, testDb.db)
+    testDb.db.update(schema.courses).set({ discordEnabled: false }).run()
+
+    await expect(
+      dispatch(
+        syncDiscordServerAction,
+        { courseId },
+        { organizationId, db: testDb.db }
+      )
+    ).rejects.toThrow(ActionConflictError)
+    expect(countJobRows(testDb.db)).toBe(0)
   })
 })
 

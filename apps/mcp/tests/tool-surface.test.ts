@@ -127,6 +127,17 @@ describe('MCP-2 — the tool surface is chosen, not derived', () => {
     }
   })
 
+  // SRV-14 — what it finds is reviewed and saved in the panel.
+  it('does not expose the Discord sync, though it is registered', () => {
+    const registry = createPlatformRegistry()
+    expect(registry.catalog().map((entry) => entry.name)).toContain(
+      'discordServers.sync'
+    )
+    expect(
+      buildToolDefinitions(registry).map((definition) => definition.name)
+    ).not.toContain('discordServers.sync')
+  })
+
   it('does not expose a newly registered action that is not on the allowlist', () => {
     // The real platform registry (so every allowlisted action already
     // resolves) plus one brand-new action nothing added to `MCP_TOOL_SURFACE`

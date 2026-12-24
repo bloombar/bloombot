@@ -107,6 +107,10 @@
  * server the person confirmed, and is refused if they have since changed. If
  * no answer arrives, saving stays blocked until the course is reloaded.
  *
+ * WEB-84/SRV-14: the button beside "Categories" syncs a saved course with
+ * Discord. What only Discord has arrives as unsaved rows (`discord-structure-
+ * merge.ts`), merged into the form as it then stands.
+ *
  * A brand-new course (`courseId === undefined`) has none of this — it
  * cannot have join links, a roster import, people, attachments,
  * instructions or websites (they are all already gated on
@@ -155,6 +159,10 @@ import {
 } from '../routing/route.js'
 import { DangerZoneSection } from '../components/DangerZoneSection.js'
 import { DiscordDeletionStatus } from '../components/DiscordDeletionStatus.js'
+import {
+  DiscordSyncButton,
+  DiscordSyncStatus,
+} from '../components/DiscordSync.js'
 import { Button } from '../components/Button.js'
 import { CourseAttachments } from '../components/CourseAttachments.js'
 import { CourseInstructions } from '../components/CourseInstructions.js'
@@ -175,6 +183,7 @@ import {
   SkeletonLine,
 } from '../components/Skeleton.js'
 import { TranscriptBrowser } from '../components/TranscriptBrowser.js'
+import { useDiscordSync } from '../hooks/useDiscordSync.js'
 import { useFormDirty } from '../hooks/useFormDirty.js'
 import { useUnsavedChangesGuard } from '../hooks/useUnsavedChangesGuard.js'
 import {
@@ -184,6 +193,7 @@ import {
   ErrorIcon,
   WarningIcon,
 } from '../icons.js'
+import { mergeDiscordStructure } from './discord-structure-merge.js'
 
 export interface CourseEditorProps {
   organizationId: string
@@ -244,6 +254,8 @@ export interface CourseEditorProps {
    * otherwise have to wait out the real default for no reason.
    */
   savedClearAfterMs?: number
+  /** WEB-84 — test-only override of how often a Discord sync's job is read. */
+  syncPollIntervalMs?: number
   /**
    * Rework finding (cheap-fix) — threaded straight to the Roster tab's own
    * `RosterImport` (that component's own doc comment on why: the D-54 gap
@@ -520,6 +532,7 @@ export function CourseEditor({
   onCancel,
   savedClearAfterMs = DEFAULT_SAVED_CLEAR_AFTER_MS,
   viewerAccountId,
+  syncPollIntervalMs = 2_000,
 }: CourseEditorProps) {
   // WEB-35 — local UI state, not part of `form`/`baseline`: which tab is
   // rendered is not part of the record being edited. Seeded from the `tab`
@@ -895,6 +908,30 @@ export function CourseEditor({
       ? form.discordServerId
       : undefined
 
+  // SRV-14/WEB-84
+  const sync = useDiscordSync<EditableCategory[]>({
+    organizationId,
+    courseId,
+    // A save or deletion in flight replaces `form`; merge after it.
+    holdResult:
+      loading ||
+      saving ||
+      switchSaving ||
+      deletingFromDiscord ||
+      unconfirmedDeletion !== undefined,
+    apply: (result, asked) => {
+      const merge = (categories: EditableCategory[]) =>
+        mergeDiscordStructure(categories, asked, result.categories, newKey)
+      setForm((current) => ({
+        ...current,
+        categories: merge(current.categories).categories,
+      }))
+      return merge(form.categories)
+    },
+    pollIntervalMs: syncPollIntervalMs,
+    stillQueuedHintAfterMs: 8_000,
+  })
+
   useEffect(() => {
     let stale = false
     setBindingsStatus('loading')
@@ -1120,6 +1157,7 @@ export function CourseEditor({
       // `saveDirtyWork`'s half-saved outcome, which sets `halfSaved`
       // instead of reaching this line at all.
       showSavedConfirmation()
+      sync.clearOutcome()
       onSaved(saved)
       // WEB-51 (rework round 1, must-fix 5) — a successful save clears the
       // "a save was attempted" flag too, the same "the form now agrees with
@@ -1239,6 +1277,7 @@ export function CourseEditor({
     // behind, "your instructions were saved before this was refused"
     // stayed on screen after a later discard, with no refusal in sight.
     setHalfSaved(false)
+    sync.clearOutcome()
     instructionsActionsRef.current?.discard()
   }
 
@@ -1397,14 +1436,21 @@ export function CourseEditor({
     const { title, note, stored, finalDescription } = options
     // Only a saved row, in a course saved as using Discord, has anything
     // there; and only when one connected server can be told is it offered.
+    // Nor while a sync runs: it could re-create or re-list what is deleted.
     const server =
-      stored !== undefined && baseline.discordEnabled && !serverEditedSinceSave
+      stored !== undefined &&
+      baseline.discordEnabled &&
+      !serverEditedSinceSave &&
+      !sync.running
         ? savedServer
         : undefined
 
     if (stored === undefined || server === undefined) {
       let why = ''
-      if (stored !== undefined && serverEditedSinceSave) {
+      if (stored !== undefined && sync.running) {
+        why =
+          ' To delete it from Discord as well, wait for the sync with Discord to finish.'
+      } else if (stored !== undefined && serverEditedSinceSave) {
         why =
           ' To delete it from Discord as well, save the Discord server choice first.'
       } else if (stored !== undefined && baseline.discordEnabled) {
@@ -1514,6 +1560,7 @@ export function CourseEditor({
       unconfirmedDeletionRef.current = false
       setUnconfirmedDeletion(undefined)
       setDiscordDeleteError(undefined)
+      sync.clearOutcome()
     } catch (caught) {
       if (!(caught instanceof ApiError)) throw caught
       setDiscordDeleteError(caught)
@@ -1633,6 +1680,23 @@ export function CourseEditor({
         without
       )
     }
+  }
+
+  /**
+   * WEB-84 — syncs the *saved* course, so unsaved settings (an earlier
+   * import included) are saved first, or nothing happens.
+   */
+  const handleSync = async () => {
+    if (formDirty) {
+      const confirmed = await confirm({
+        title: 'Save your changes first',
+        description:
+          'Syncing with Discord uses the saved course, and this form has unsaved changes. Save them, then sync?',
+        confirmLabel: 'Save and sync',
+      })
+      if (!confirmed || !(await handleSave())) return
+    }
+    await sync.start(form.categories)
   }
 
   // WEB-16: Cancel goes through the same unsaved-changes confirmation a
@@ -2007,13 +2071,41 @@ export function CourseEditor({
     // WEB-80 — `disabled` on a fieldset disables every input and button
     // inside it (the nested per-category fieldsets included) while no
     // server is selected; the stored categories stay as they are.
+    // Named by its heading rather than a `<legend>`, which cannot share a
+    // row with the sync button (WEB-84) without taking the button's name too.
     <fieldset
       disabled={!serverChosen}
-      className="flex flex-col gap-3 rounded-md border border-neutral-200 p-4"
+      aria-labelledby="course-categories-heading"
+      className="flex min-w-0 flex-col gap-3 rounded-md border border-neutral-200 p-4"
     >
-      <legend className="px-1 text-section-title font-semibold text-neutral-900">
-        Categories
-      </legend>
+      <div className="flex items-center justify-between gap-2">
+        <h2
+          id="course-categories-heading"
+          className="text-section-title font-semibold text-neutral-900"
+        >
+          Categories
+        </h2>
+        {courseId !== undefined && (
+          <DiscordSyncButton
+            running={sync.running}
+            disabled={
+              !baseline.discordEnabled ||
+              serverEditedSinceSave ||
+              savedServer === undefined ||
+              deleting ||
+              removalBlocked
+            }
+            onClick={() => void handleSync()}
+          />
+        )}
+      </div>
+      <DiscordSyncStatus
+        running={sync.running}
+        stillQueued={sync.stillQueued}
+        outcome={sync.outcome}
+        failure={sync.failure}
+        error={sync.error}
+      />
       {form.categories.map((category) => {
         // WEB-51 — a server conflict on this row takes precedence over the
         // client-side duplicate check: it is the more specific finding (it

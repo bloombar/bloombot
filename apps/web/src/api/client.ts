@@ -863,6 +863,14 @@ export function scaffoldCourseDiscord(
   })
 }
 
+/** SRV-14: create in Discord what the course lacks there, and read back what only Discord has — a job; `getJobStatus`'s `result` is a `DiscordSyncResult`. */
+export function syncCourseDiscord(
+  organizationId: string,
+  courseId: string
+): Promise<{ jobId: string }> {
+  return dispatchAction(organizationId, 'discordServers.sync', { courseId })
+}
+
 /**
  * SRV-13: remove a category from its course *and* delete it, with every
  * channel inside it, from the course's Discord server. The declaration is gone

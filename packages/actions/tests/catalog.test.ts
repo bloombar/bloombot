@@ -130,6 +130,8 @@ describe('ACT-6 — machine-readable catalog', () => {
         // SRV-13 — added by this slice.
         'discordServers.deleteCategory',
         'discordServers.deleteChannel',
+        // SRV-14 — added by this slice.
+        'discordServers.sync',
         'jobs.get',
         'jobs.list',
         'roster.import',

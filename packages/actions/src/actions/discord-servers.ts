@@ -41,6 +41,9 @@ type Course = NonNullable<ReturnType<typeof courses.getCourse>>
 // not depend on `apps/worker`.
 const DISCORD_SCAFFOLD_JOB_KIND = 'discordServers.scaffold'
 
+// SRV-14's job kind, matched by `apps/worker`'s `handlers/discord-sync.ts`.
+const DISCORD_SYNC_JOB_KIND = 'discordServers.sync'
+
 // JOB-2's bound on attempts for a scaffold job — a plain constant here
 // rather than a shared default (`docs/DECISIONS.md` D-29's rework finding
 // 4: `packages/jobs` deleted its own shared `maxAttempts` default because
@@ -174,6 +177,47 @@ export const scaffoldDiscordServerAction: Action<
       organizationId,
       {
         kind: DISCORD_SCAFFOLD_JOB_KIND,
+        payload: { courseId: entity.id },
+        maxAttempts: SCAFFOLD_MAX_ATTEMPTS,
+      },
+      db
+    )
+    return { jobId: job.id }
+  },
+}
+
+/**
+ * SRV-14: request that a course and its Discord server be brought into
+ * agreement by adding only. The job creates what the course declares and the
+ * server lacks, and returns what the server has and the course lacks — it
+ * stores none of that; the person saves it from the panel.
+ */
+export const syncDiscordServerAction: Action<
+  'discordServers.sync',
+  ScaffoldInput,
+  Course,
+  { jobId: string }
+> = {
+  name: 'discordServers.sync',
+  description:
+    "Create a course's declared categories and channels that its Discord server lacks, and report those the server has and the course does not list (SRV-14), as a background job. Nothing on either side is deleted, renamed or stored in the course.",
+  inputSchema: scaffoldInputSchema,
+  policy: {
+    descriptor: { resource: 'course', access: 'write' },
+    resolve: (input, context) =>
+      courses.getCourse(context.organizationId, input.courseId, context.db),
+  },
+  execute: ({ organizationId, entity, db }) => {
+    // TEN-11 — the same refusal the scaffold gives.
+    if (!entity.discordEnabled) {
+      throw new ActionConflictError({
+        message: `Course "${entity.title}" uses no Discord. Choose a Discord server for it before syncing.`,
+      })
+    }
+    const job = jobs.enqueueJob(
+      organizationId,
+      {
+        kind: DISCORD_SYNC_JOB_KIND,
         payload: { courseId: entity.id },
         maxAttempts: SCAFFOLD_MAX_ATTEMPTS,
       },

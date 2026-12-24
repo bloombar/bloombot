@@ -45,6 +45,12 @@ export function describeJob(kind: string): JobDescription {
         detail:
           "Created the course's Discord categories and channels, leaving anything that already existed untouched.",
       }
+    case 'discordServers.sync':
+      return {
+        title: 'Sync with Discord',
+        detail:
+          "Created the course's missing Discord categories and channels, and looked for ones in Discord that the course does not list.",
+      }
     case 'discordServers.delete':
       return {
         title: 'Delete from Discord',

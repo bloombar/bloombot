@@ -79,6 +79,23 @@ export function getChannelAssignmentByDiscordChannelId(
 }
 
 /**
+ * SRV-14: every channel id this organization remembers as some person's own,
+ * in any course — a sync must never import one, since its name can be the
+ * person's.
+ */
+export function listAssignedDiscordChannelIds(
+  organizationId: string,
+  db: Executor
+): string[] {
+  return db
+    .select({ id: rosterChannelAssignments.discordChannelId })
+    .from(rosterChannelAssignments)
+    .where(eq(rosterChannelAssignments.organizationId, organizationId))
+    .all()
+    .map((row) => row.id)
+}
+
+/**
  * Record (or update) which channel belongs to a person in a course — called
  * once a channel is created fresh, once an existing one is adopted by name
  * for the first time (requirement 3), and once a remembered channel that

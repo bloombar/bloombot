@@ -602,3 +602,11 @@ pending list for good. This phase adds a Deny beside Approve that archives the a
 archived list from which the course can still be approved.
 
 **In scope:** ADMIN-16
+
+## Phase 53 — Syncing categories and channels with Discord
+
+Scaffolding only ever wrote to Discord, so a category or channel made there by hand had to be typed into the
+course editor again. This phase adds one button that creates in Discord what the course lacks there and brings
+into the form, for review, what only Discord has.
+
+**In scope:** SRV-14, WEB-84

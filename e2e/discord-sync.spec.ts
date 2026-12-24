@@ -1,0 +1,216 @@
+/**
+ * SRV-14/WEB-84, end to end: syncing a course's categories and channels with
+ * Discord in both directions, saving what was pulled in, and syncing again.
+ *
+ * Real: the browser, `apps/api`, a throwaway SQLite database, the action, and
+ * `apps/worker`'s own sync handler run through `@bloombot/jobs` (no worker
+ * *process* runs in this harness, so this spec claims the job itself, as
+ * `discord-delete.spec.ts` does). Not real: Discord — a loopback fake guild,
+ * and a server binding inserted directly.
+ */
+
+import { randomUUID } from 'node:crypto'
+
+import { expect, test } from '@playwright/test'
+
+import {
+  accounts,
+  closeDatabase,
+  jobs,
+  memberships,
+  openDatabase,
+} from '@bloombot/db'
+import { createDiscordRestClient } from '@bloombot/discord-rest'
+import { HandlerRegistry, runNextJob } from '@bloombot/jobs'
+
+import {
+  createDiscordSyncHandler,
+  DISCORD_SYNC_JOB_KIND,
+} from '../apps/worker/src/handlers/discord-sync.js'
+import {
+  bindDiscordServer,
+  chooseDiscordServer,
+} from './support/discord-server.js'
+import { E2E_DATABASE_PATH } from './support/env.js'
+import { FakeDiscordGuildServer } from './support/fake-discord-guild-server.js'
+import { createFakeLogger } from './support/fake-logger.js'
+import { navigateTo } from './support/navigate.js'
+import { signIn } from './support/sign-in.js'
+
+/** Waits for this organization's next sync job to be queued, then runs it. */
+async function runSyncJob(
+  email: string,
+  discordServer: FakeDiscordGuildServer
+): Promise<void> {
+  const handlers = new HandlerRegistry()
+  handlers.register(
+    DISCORD_SYNC_JOB_KIND,
+    createDiscordSyncHandler({
+      discordRestClient: createDiscordRestClient({
+        clientId: 'unused',
+        clientSecret: 'unused',
+        apiBase: discordServer.baseUrl,
+        oauthBase: discordServer.baseUrl,
+      }),
+      botToken: 'bot-token',
+    })
+  )
+  const db = openDatabase(E2E_DATABASE_PATH)
+  try {
+    const account = accounts.getAccountByEmail(email, db)!
+    const [membership] = memberships.listMembershipsForAccount(account.id, db)
+    const pending = () =>
+      jobs
+        .listJobsForOrganization(membership!.organizationId, 50, db)
+        .filter(
+          (job) =>
+            job.kind === DISCORD_SYNC_JOB_KIND && job.status === 'pending'
+        ).length
+    await expect.poll(pending).toBe(1)
+    // The queue is shared with other specs, so claim until ours has run.
+    for (let attempt = 0; attempt < 30 && pending() > 0; attempt++) {
+      await runNextJob({
+        db,
+        logger: createFakeLogger(),
+        handlers,
+        owner: 'e2e-worker',
+        leaseMs: 60_000,
+        handlerTimeoutMs: 60_000,
+        retryPolicy: { baseDelayMs: 1000, backoffFactor: 2 },
+      })
+    }
+    expect(pending()).toBe(0)
+  } finally {
+    closeDatabase(db)
+  }
+}
+
+test('syncing creates what Discord lacks, pulls in what the course lacks to be saved, and then finds nothing (SRV-14, WEB-84)', async ({
+  page,
+}) => {
+  const suffix = randomUUID().slice(0, 8)
+  const email = `srv14-${suffix}@example.edu`
+  const week = `Week ${suffix}`
+  const labs = `Labs ${suffix}`
+  const extras = `Extras ${suffix}`
+
+  const discordServer = await FakeDiscordGuildServer.start()
+  try {
+    await signIn(page, email)
+    const guildId = await bindDiscordServer(email)
+    await expect(page.getByTestId('organization-switcher')).toBeVisible()
+
+    const channel = (id: string, name: string, parent: string) => ({
+      id,
+      type: 0,
+      name,
+      parent_id: parent,
+    })
+    discordServer.setGuildChannels(guildId, [
+      { id: 'cat-week', type: 4, name: week, parent_id: null },
+      channel('w-general', 'general-chat', 'cat-week'),
+      channel('w-office', 'office-hours', 'cat-week'),
+      {
+        ...channel('w-private', 'ada-lovelace', 'cat-week'),
+        permission_overwrites: [
+          { id: 'member-1', type: 1, allow: '1024', deny: '0' },
+        ],
+      },
+      { id: 'cat-extras', type: 4, name: extras, parent_id: null },
+      channel('e-reading', 'reading', 'cat-extras'),
+    ])
+    const guildNames = () =>
+      (discordServer.guildChannelsFor(guildId) as { name: string }[]).map(
+        (entry) => entry.name
+      )
+
+    await navigateTo(page, 'Projects')
+    await page.getByRole('button', { name: 'New project' }).click()
+    const newProject = page.getByRole('dialog', { name: 'New project' })
+    await newProject.getByLabel('Project name').fill(`Fall ${suffix}`)
+    await newProject.getByRole('button', { name: 'Create' }).click()
+    await page
+      .getByRole('button', { name: `Fall ${suffix}`, exact: true })
+      .click()
+
+    await page.getByRole('button', { name: 'New course' }).click()
+    await page.getByLabel('Title').fill(`Syncing ${suffix}`)
+    await chooseDiscordServer(page)
+    const declare = async (name: string, channels: string[]) => {
+      await page.getByRole('button', { name: 'Add category' }).click()
+      await page.getByLabel('Category name').last().fill(name)
+      for (const channelName of channels) {
+        await page.getByRole('button', { name: 'Add channel' }).last().click()
+        await page.getByLabel('Channel name').last().fill(channelName)
+      }
+    }
+    await declare(week, ['General Chat'])
+    await declare(labs, ['bench'])
+    await page.getByRole('button', { name: 'Save course' }).click()
+    await page.getByRole('tab', { name: 'Discord' }).click()
+
+    const save = page.getByRole('button', { name: 'Save course' })
+    const syncButton = page.getByRole('button', { name: 'Sync with Discord' })
+    const channelNames = () =>
+      page
+        .getByLabel('Channel name')
+        .evaluateAll((inputs) =>
+          inputs.map((input) => (input as unknown as { value: string }).value)
+        )
+
+    // At the right of the heading, on a phone as on a desktop.
+    const viewport = page.viewportSize()!
+    const group = page.getByRole('group', { name: 'Categories', exact: true })
+    for (const width of [viewport.width, 360]) {
+      await page.setViewportSize({ width, height: 700 })
+      const heading = (await group
+        .getByRole('heading', { name: 'Categories' })
+        .boundingBox())!
+      const button = (await syncButton.boundingBox())!
+      const box = (await group.boundingBox())!
+      expect(button.x).toBeGreaterThan(heading.x + heading.width)
+      expect(box.x + box.width - (button.x + button.width)).toBeLessThan(24)
+      expect(
+        Math.abs(
+          button.y + button.height / 2 - (heading.y + heading.height / 2)
+        )
+      ).toBeLessThan(8)
+    }
+    await page.setViewportSize(viewport)
+
+    await syncButton.click()
+    await runSyncJob(email, discordServer)
+    await expect(
+      page.getByText(
+        'Created 1 category and 1 channel on Discord. Added 1 category and 2 channels from Discord. Review them, then save.'
+      )
+    ).toBeVisible({ timeout: 10_000 })
+    // To Discord: the category it lacked, with its channel.
+    expect(guildNames()).toContain(labs)
+    expect(guildNames()).toContain('bench')
+    // From Discord: unsaved rows, without the private channel.
+    await expect
+      .poll(channelNames)
+      .toEqual(['General Chat', 'office-hours', 'bench', 'reading'])
+    await expect(save).toBeEnabled()
+
+    await save.click()
+    await expect(save).toBeDisabled()
+    await page.reload()
+    await expect(page.getByLabel('Category name')).toHaveCount(3)
+    await expect.poll(channelNames).toContain('office-hours')
+
+    const before = guildNames()
+    await syncButton.click()
+    await runSyncJob(email, discordServer)
+    await expect(
+      page.getByText(
+        'Already in sync: there was nothing to add here or on Discord.'
+      )
+    ).toBeVisible({ timeout: 10_000 })
+    expect(guildNames()).toEqual(before)
+    await expect(save).toBeDisabled()
+  } finally {
+    await discordServer.stop()
+  }
+})

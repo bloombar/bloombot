@@ -14855,3 +14855,24 @@ Save sent `null`. A slow network could do the same to a real owner.
 - **Migration 0042** rebuilds `course_approval_events` to widen its `CHECK` to `'deny'` (SQLite cannot alter one) and
   adds the nullable column. Every row, key and index is carried over; no table references the rebuilt one.
 - **Limit.** After a rollback the previous panel shows a `'deny'` history entry as "Auto-approved".
+
+## D-156 — SRV-14: syncing a course with Discord adds on both sides, and stores nothing from Discord
+
+- **Pulled-in rows are not saved by the job.** A listed category is one the bot answers in as this course, so a
+  person reviews and saves them. The job returns them in its result; the panel merges them into the form.
+- **To Discord is the scaffold**, one shared function (`runDiscordScaffold`). The sync passes on counts only:
+  the scaffold's `undeclaredChannels` can name a student's channel.
+- **A private channel** is one recorded in `roster_channel_assignments` or whose permissions (its own, else its
+  category's) name a member other than the bot. This also leaves out a channel an instructor was added to by
+  name; the cost of guessing the other way is a student's name in a job record.
+- **Another course's categories are skipped only when this course does not list them.** A listed one, shared
+  with a disabled copy of last term, still gets its new channels.
+- **`temp` is never imported**, not only for a bare category: it stays in Discord after the category gains
+  channels, and importing the leftover would list it.
+- **Two Discord categories of one name:** only the first is read, as scaffolding only ever matches the first.
+- **Merging is against the form as it is when the job ends**, held back while a save or deletion is in flight.
+  The list as it was when asked tells a removed category (left out) from a new one.
+- **No Discord deletion is offered while a sync runs**, which could re-create or re-list its target.
+- **The "Categories" fieldset is named by a heading** (`aria-labelledby`), not a `<legend>`, so the button can
+  share its row.
+- **Not on MCP:** an assistant cannot read a job's result, and has no review step.

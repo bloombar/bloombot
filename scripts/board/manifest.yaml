@@ -5288,7 +5288,7 @@
   section: §21 Server Scaffolding on the Platform
   family: SRV
   phase: 54
-  status: Backlog
+  status: In review
   review: false
 - id: WEB-85
   title: Deleting a course asks whether to delete it from Discord too
@@ -5305,5 +5305,5 @@
   section: §51 Courses Without Discord
   family: WEB
   phase: 54
-  status: Backlog
+  status: In review
   review: false

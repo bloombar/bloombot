@@ -206,7 +206,7 @@ test('syncing creates what Discord lacks, pulls in what the course lacks to be s
     await runSyncJob(email, discordServer)
     await expect(
       page.getByText(
-        'Already in sync: there was nothing to add here or on Discord.'
+        'Nothing to add here or on Discord. A sync leaves out channels private to one person and other courses’ categories.'
       )
     ).toBeVisible({ timeout: 10_000 })
     expect(guildNames()).toEqual(before)

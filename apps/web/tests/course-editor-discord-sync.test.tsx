@@ -213,7 +213,7 @@ describe('CourseEditor: Sync with Discord (WEB-84)', () => {
 
     expect(
       await screen.findByText(
-        'Already in sync: there was nothing to add here or on Discord.'
+        'Nothing to add here or on Discord. A sync leaves out channels private to one person and other courses’ categories.'
       )
     ).toBeInTheDocument()
     expect(saveButton()).toBeDisabled()
@@ -229,7 +229,7 @@ describe('CourseEditor: Sync with Discord (WEB-84)', () => {
     expect(
       await screen.findByText('Some private channels in Discord were left out.')
     ).toBeInTheDocument()
-    expect(screen.queryByText(/Already in sync/)).not.toBeInTheDocument()
+    expect(screen.queryByText(/Nothing to add/)).not.toBeInTheDocument()
   })
 
   it('does not sync over unsaved changes unless they are saved first', async () => {
@@ -492,7 +492,7 @@ describe('CourseEditor: Sync with Discord (WEB-84)', () => {
     expect(
       await screen.findByText(/Some of what Discord has was not added/)
     ).toBeInTheDocument()
-    expect(screen.queryByText(/Already in sync/)).not.toBeInTheDocument()
+    expect(screen.queryByText(/Nothing to add/)).not.toBeInTheDocument()
   })
 
   it('adds nothing from a server the course no longer has selected', async () => {

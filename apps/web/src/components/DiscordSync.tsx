@@ -51,6 +51,10 @@ function counted(categories: number, channels: number): string {
     .join(' and ')
 }
 
+/**
+ * With nothing to report, it says what a sync always leaves out rather than
+ * that both sides agree: the job does not count everything it skips.
+ */
 function outcomeSentence({
   addedCategories,
   addedChannels,
@@ -84,7 +88,7 @@ function outcomeSentence({
   }
   return sentences.length > 0
     ? sentences.join(' ')
-    : 'Already in sync: there was nothing to add here or on Discord.'
+    : 'Nothing to add here or on Discord. A sync leaves out channels private to one person and other courses’ categories.'
 }
 
 export function DiscordSyncStatus({

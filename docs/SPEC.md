@@ -3863,8 +3863,9 @@ saved first; the screen says so and offers to save and then sync.
 What Discord has and the course lacks is added to the form as unsaved rows, and the screen says how many and
 asks for them to be reviewed and saved, since a listed category is one the bot answers in as this course
 (BOT-13). Edits made while the sync ran are kept, nothing is listed twice, and a category removed meanwhile is
-not brought back. If something found is left out for that reason, the screen says so; only when nothing was
-lacking on either side does it say they already agree. If the course's selected or saved server is no longer
+not brought back. If something found is left out for that reason, the screen says so. When there was
+nothing to add on either side it says that, and that a sync leaves out channels private to one person
+and other courses' categories, since not everything skipped is counted. If the course's selected or saved server is no longer
 the one read, nothing is added and the screen says why. If private channels were left out of a listed
-category, the screen says so rather than that both sides agree. A failure is shown and the form is left as it was. While a sync runs, removing a row does not offer to delete it from Discord.
+category that names a person, the screen says so. A failure is shown and the form is left as it was. While a sync runs, removing a row does not offer to delete it from Discord.
 

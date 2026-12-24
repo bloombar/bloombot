@@ -14889,7 +14889,8 @@ Save sent `null`. A slow network could do the same to a real owner.
   left out (roster import's unresolved-student channel reads as admins-only, with or without a students role),
   and counted. With no students role, a channel inheriting an `@everyone` denial reads as admins-only too and
   is left out with them.
-- **Not covered,** all needing a custom base name (ROST-15, which nothing stores) and no ownership rows left:
+- **Not covered,** all needing a custom base name (ROST-15, which nothing stores), or a category renamed in
+  Discord so its number is no longer last, and no ownership rows left:
   an unlisted such category with no member overwrites can still return names; so can a listed one in which no
   channel names a member, as when every student's handle was unresolved.
 - **A sync during a deletion fails; it does not wait.** One worker runs one job at a time, so waiting inside the
@@ -14900,3 +14901,5 @@ Save sent `null`. A slow network could do the same to a real owner.
 - **Known and accepted:** a channel made private through a per-student *role* is returned by name; after a retry,
   `created` counts only the last attempt; a channel removed and saved before a queued job reads the course comes
   back as an unsaved row.
+- **The panel never says "in sync".** Only channels withheld from a listed category that names a person are
+  counted, so with nothing to report it says what is always left out instead.

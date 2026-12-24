@@ -800,8 +800,12 @@ export function CourseEditor({
    * every render.
    */
   const resetForCourseIdRef = useRef(courseId)
+  // Counts the courses shown, so leaving a course and coming back to it is
+  // told apart from having stayed.
+  const visitRef = useRef(0)
   if (resetForCourseIdRef.current !== courseId) {
     resetForCourseIdRef.current = courseId
+    visitRef.current += 1
     const initialTab = tab ?? 'general'
     activeTabRef.current = initialTab
     setActiveTab(initialTab)
@@ -819,12 +823,37 @@ export function CourseEditor({
     setTouchedCategoryKeys(new Set())
     setCategorySaveAttempted(false)
     setCategoryConflict(undefined)
+    // Likewise a previous course's save or deletion, in flight or refused.
+    setSaving(false)
+    setSwitchSaving(false)
+    setHalfSaved(false)
+    setError(undefined)
+    setDeleting(false)
+    setDeleteError(undefined)
     // SRV-13 — likewise, a previous course's deletions.
     setDiscordDeletions([])
     setDiscordDeleteError(undefined)
     setUnconfirmedDeletion(undefined)
     unconfirmedDeletionRef.current = false
   }
+
+  const mountedRef = useRef(true)
+  useEffect(() => {
+    mountedRef.current = true
+    return () => {
+      mountedRef.current = false
+    }
+  }, [])
+  /**
+   * Whether the course this render is for is still the one on screen. Asked
+   * after every `await`: a slow answer about one course must not change the
+   * form of the next, or take the person back to the one they left.
+   */
+  const visit = visitRef.current
+  const isCurrentVisit = () => mountedRef.current && visitRef.current === visit
+
+  // Saves still in flight, by course, for the read below to wait on.
+  const pendingSavesRef = useRef(new Map<string, Promise<unknown>>())
 
   /**
    * Shows `Saved` beside the button, then clears it after `savedClearAfterMs`
@@ -1012,7 +1041,13 @@ export function CourseEditor({
     }
     setLoading(true)
     setLoadError(undefined)
-    getCourse(organizationId, courseId).then(
+    // Back at a course whose save has not finished: read it afterwards, or the
+    // form would show, and could later save, what that save replaced.
+    const pendingSave = pendingSavesRef.current.get(courseId)
+    const reading = pendingSave
+      ? pendingSave.then(() => getCourse(organizationId, courseId))
+      : getCourse(organizationId, courseId)
+    reading.then(
       (course) => {
         if (stale) return
         const loaded = formFromCourse(course)
@@ -1059,8 +1094,10 @@ export function CourseEditor({
    * landed and `undefined` when it was refused (client-side or by the server) — the
    * refusal is rendered inline either way, but a caller that saves on the
    * way somewhere else (`goToTabGuarded`, below) needs to know not to go.
+   * Also `undefined`, with nothing shown, once another course is on screen.
    */
   const handleSave = async (): Promise<FormState | undefined> => {
+    if (!isCurrentVisit()) return undefined
     // SRV-13 — a save now could write back the row being deleted.
     if (deletingFromDiscordRef.current || unconfirmedDeletionRef.current) {
       return undefined
@@ -1176,7 +1213,20 @@ export function CourseEditor({
           : {}),
         categories,
       }
-      const saved = await saveCourse(organizationId, input)
+      const request = saveCourse(organizationId, input)
+      if (courseId !== undefined) {
+        const pendingSaves = pendingSavesRef.current
+        const settled: Promise<unknown> = request
+          .catch(() => undefined)
+          .then(() => {
+            if (pendingSaves.get(courseId) === settled) {
+              pendingSaves.delete(courseId)
+            }
+          })
+        pendingSaves.set(courseId, settled)
+      }
+      const saved = await request
+      if (!isCurrentVisit()) return undefined
       const savedForm = formFromCourse(saved)
       setForm(savedForm)
       // WEB-16: a successful save clears the dirty state — the form now
@@ -1204,6 +1254,7 @@ export function CourseEditor({
       return savedForm
     } catch (caught) {
       if (caught instanceof ApiError) {
+        if (!isCurrentVisit()) return undefined
         setError(caught)
         // WEB-35/WEB-16: switches to the first *mapped* issue's own tab,
         // not merely the first issue (rework round 1, must-fix 5) — a
@@ -1260,7 +1311,7 @@ export function CourseEditor({
       } else throw caught
       return undefined
     } finally {
-      setSaving(false)
+      if (isCurrentVisit()) setSaving(false)
     }
   }
 
@@ -1290,6 +1341,7 @@ export function CourseEditor({
     }
     if (formDirty) {
       const savedForm = await handleSave()
+      if (!isCurrentVisit()) return false
       // The two halves are two requests, not one transaction (review
       // note): the instructions are already stored and no later "Discard"
       // can take them back, so a refusal of the *form* half says so
@@ -1370,7 +1422,7 @@ export function CourseEditor({
       altLabel: 'Discard changes',
       cancelLabel: 'Cancel',
     })
-    if (choice === 'cancel') return
+    if (choice === 'cancel' || !isCurrentVisit()) return
     if (choice === 'confirm') {
       // `switchSaving` covers the whole of `saveDirtyWork`, including the
       // stretch where it is awaiting the *instructions* save and the
@@ -1381,9 +1433,9 @@ export function CourseEditor({
       try {
         saved = await saveDirtyWork()
       } finally {
-        setSwitchSaving(false)
+        if (isCurrentVisit()) setSwitchSaving(false)
       }
-      if (!saved) return
+      if (!saved || !isCurrentVisit()) return
     } else {
       discardDirtyWork()
     }
@@ -1594,7 +1646,7 @@ export function CourseEditor({
       sync.clearOutcome()
     } catch (caught) {
       if (!(caught instanceof ApiError)) throw caught
-      setDiscordDeleteError(caught)
+      if (isCurrentVisit()) setDiscordDeleteError(caught)
     }
   }
 
@@ -1785,12 +1837,12 @@ export function CourseEditor({
       // `handleCancel` above already reaches through `onCancel`, which
       // `pages/ProjectsPanel.tsx` wires to this project's own course list
       // (that file's own module comment).
-      onCancel()
+      if (isCurrentVisit()) onCancel()
     } catch (caught) {
-      if (caught instanceof ApiError) setDeleteError(caught)
-      else throw caught
+      if (!(caught instanceof ApiError)) throw caught
+      if (isCurrentVisit()) setDeleteError(caught)
     } finally {
-      setDeleting(false)
+      if (isCurrentVisit()) setDeleting(false)
     }
   }
 

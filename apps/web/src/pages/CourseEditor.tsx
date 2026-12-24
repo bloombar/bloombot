@@ -1447,7 +1447,9 @@ export function CourseEditor({
    * this course's channels, and nothing was saved.
    */
   const deleteFromDiscord = async (
-    request: () => Promise<{ jobId: string }>,
+    // `undefined`: a success whose body was cut off (`dispatchAction` reads
+    // `result` off whatever it could parse).
+    request: () => Promise<{ jobId: string } | undefined>,
     deletion: { target: 'category' | 'channel'; label: string },
     without: (state: FormState) => FormState
   ) => {
@@ -1460,7 +1462,7 @@ export function CourseEditor({
     deletingFromDiscordRef.current = true
     setDeletingFromDiscord(true)
     try {
-      const { jobId } = await request()
+      const jobId = (await request())?.jobId
       // The screen may have moved to another course meanwhile.
       if (resetForCourseIdRef.current !== courseId) return
       // A success whose body could not be read carries no job to follow.

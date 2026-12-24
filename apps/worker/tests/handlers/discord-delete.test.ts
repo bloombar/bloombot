@@ -63,6 +63,7 @@ afterEach(async () => {
 function handler(
   options: {
     rateLimitBudgetMs?: number
+    rateLimitMinWaitMs?: number
     afterDelete?: (channelId: string) => void
   } = {}
 ) {
@@ -73,6 +74,7 @@ function handler(
     oauthBase: discordServer.baseUrl,
   })
   return createDiscordDeleteHandler({
+    rateLimitMinWaitMs: options.rateLimitMinWaitMs ?? 10,
     ...(options.rateLimitBudgetMs !== undefined
       ? { rateLimitBudgetMs: options.rateLimitBudgetMs }
       : {}),
@@ -376,6 +378,20 @@ describe('discordServers.delete through the queue', () => {
 
     expect(stored(job.id)).toMatchObject({ status: 'pending', attempts: 1 })
     expect(deletedPaths()).toHaveLength(2)
+  })
+
+  it('does not hammer Discord when it asks for no wait at all', async () => {
+    const job = enqueue()
+    discordServer.failChannelDelete(429, { retry_after: 0 })
+    for (let i = 0; i < 20; i += 1) {
+      discordServer.failChannelDelete(429, { retry_after: 0 })
+    }
+
+    await runQueued({ rateLimitBudgetMs: 60, rateLimitMinWaitMs: 20 })
+
+    // Three waits of 20 ms spend the budget; the fourth refusal ends it.
+    expect(stored(job.id)).toMatchObject({ status: 'pending', attempts: 1 })
+    expect(deletedPaths()).toHaveLength(4)
   })
 
   it('finishes on retry after failing part way through', async () => {

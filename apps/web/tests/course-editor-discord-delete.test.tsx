@@ -455,9 +455,8 @@ describe('CourseEditor: deletion edge cases (WEB-83)', () => {
   })
 
   it('treats a success with no readable job as unanswered', async () => {
-    mocks.deleteDiscordChannel.mockResolvedValue({
-      error: 'unreadable_response',
-    })
+    // What the real client resolves when a 200's body is cut off: no `result`.
+    mocks.deleteDiscordChannel.mockResolvedValue(undefined)
     await openDiscordTab()
 
     await deleteGeneral()

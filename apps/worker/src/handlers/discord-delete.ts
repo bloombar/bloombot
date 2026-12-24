@@ -46,12 +46,16 @@ export const DISCORD_DELETE_JOB_KIND = 'discordServers.delete'
 
 /** The most one attempt spends waiting out rate limits — far inside the handler timeout. */
 const DEFAULT_RATE_LIMIT_BUDGET_MS = 30_000
+/** The least one wait takes and costs, so a `retry_after` of 0 cannot loop without pause or end. */
+const DEFAULT_RATE_LIMIT_MIN_WAIT_MS = 1_000
 
 export interface DiscordDeleteHandlerDependencies {
   discordRestClient: DiscordRestClient
   botToken: string
   /** `JobContext` carries no deadline, so the process wiring bounds the waiting here. */
   rateLimitBudgetMs?: number
+  /** Test-only override. */
+  rateLimitMinWaitMs?: number
 }
 
 /** What a succeeded job hands back. */
@@ -208,6 +212,7 @@ export function createDiscordDeleteHandler(
     }
 
     let waitBudgetMs = deps.rateLimitBudgetMs ?? DEFAULT_RATE_LIMIT_BUDGET_MS
+    const minWaitMs = deps.rateLimitMinWaitMs ?? DEFAULT_RATE_LIMIT_MIN_WAIT_MS
     for (const target of targets) {
       for (;;) {
         // As late as it can be, and again after any wait.
@@ -221,7 +226,9 @@ export function createDiscordDeleteHandler(
         } catch (error) {
           const waitMs =
             error instanceof DiscordRequestError && error.status === 429
-              ? error.retryAfterMs
+              ? error.retryAfterMs === undefined
+                ? undefined
+                : Math.max(error.retryAfterMs, minWaitMs)
               : undefined
           if (waitMs !== undefined && waitMs <= waitBudgetMs) {
             waitBudgetMs -= waitMs

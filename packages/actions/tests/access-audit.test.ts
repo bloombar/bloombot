@@ -119,6 +119,8 @@ const EXPECTED_DESCRIPTORS: Record<string, AccessDescriptor> = {
   // `courseChannels.remove*` do — the access editing the course needs.
   'discordServers.deleteCategory': { resource: 'course', access: 'write' },
   'discordServers.deleteChannel': { resource: 'course', access: 'write' },
+  // SRV-14: the same access as the scaffold it runs.
+  'discordServers.sync': { resource: 'course', access: 'write' },
   // Resolves the job itself, read — a job id belonging to another
   // organization resolves to nothing (TEN-5), the same as every other
   // scoped read in this table.

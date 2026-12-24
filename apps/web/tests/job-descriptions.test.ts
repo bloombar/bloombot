@@ -15,6 +15,7 @@ import { describeJob } from '../src/pages/job-descriptions.js'
 const REGISTERED_KINDS = [
   'discordServers.scaffold',
   'discordServers.delete',
+  'discordServers.sync',
   'roster.import',
   'courseAttachments.attach',
   'courseAttachments.detach',

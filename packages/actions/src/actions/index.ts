@@ -59,6 +59,7 @@ import {
   listDiscordServersAction,
   removeDiscordServerAction,
   scaffoldDiscordServerAction,
+  syncDiscordServerAction,
 } from './discord-servers.js'
 import {
   deleteDiscordCategoryAction,
@@ -169,6 +170,7 @@ export {
   listDiscordServersAction,
   removeDiscordServerAction,
   scaffoldDiscordServerAction,
+  syncDiscordServerAction,
 } from './discord-servers.js'
 export {
   deleteDiscordCategoryAction,
@@ -321,6 +323,7 @@ export function createPlatformRegistry(options?: {
   registry.register(removeDiscordServerAction)
   registry.register(listDiscordServersAction)
   registry.register(scaffoldDiscordServerAction)
+  registry.register(syncDiscordServerAction)
   registry.register(deleteDiscordCategoryAction)
   registry.register(deleteDiscordChannelAction)
   registry.register(getJobAction)

@@ -495,6 +495,19 @@ export interface ChatCourse {
   title: string
 }
 
+/** SRV-14: a `discordServers.sync` job's result (`apps/worker`'s `discord-sync.ts`). */
+export interface DiscordSyncResult {
+  courseId: string
+  guildId: string
+  created: { categories: number; channels: number }
+  categories: {
+    name: string
+    channels: { name: string; adminsOnly: boolean }[]
+  }[]
+  /** Private channels left out; a count only. */
+  withheld: number
+}
+
 /**
  * SRV-6/JOB-1..5 — a job's status and outcome, as `jobs.get` (dispatched
  * through the ordinary action route) hands it back, and as each entry in

@@ -104,6 +104,10 @@
  * `courseChannels.removeCategory`/`.removeChannel`, which only edit the
  * declaration, remain the tools an assistant has.
  *
+ * `discordServers.sync` (SRV-14) is excluded too: what it finds in Discord is
+ * reviewed and saved by a person in the panel, and an assistant has no such
+ * step — `jobs.get` withholds a job's `result` from it.
+ *
  * `jobs.get` is on the surface, but its output is reduced to an allowlist
  * (`sanitizeOutput`, below: `allowlistJobFields`) — never a denylist of one
  * field at a time. A job's own `payload` can carry whatever the action that

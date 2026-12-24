@@ -274,7 +274,7 @@ function dedupeOverwritesById(
   })
 }
 
-function parsePayload(raw: unknown): { courseId: string } {
+export function parsePayload(raw: unknown): { courseId: string } {
   if (
     typeof raw !== 'object' ||
     raw === null ||
@@ -355,7 +355,7 @@ function everyoneIsDenied(
  * itself applies, one level deep, which is as deep as this platform's own
  * category/channel nesting ever goes.
  */
-function channelIsAdminsOnly(
+export function channelIsAdminsOnly(
   channelOverwrites: DiscordPermissionOverwrite[],
   categoryOverwrites: DiscordPermissionOverwrite[],
   studentsRoleId: string | undefined,
@@ -402,433 +402,454 @@ export function createDiscordScaffoldHandler(
   return async (
     rawPayload: unknown,
     context: JobContext
-  ): Promise<ScaffoldReport> => {
-    const payload = parsePayload(rawPayload)
+  ): Promise<ScaffoldReport> =>
+    (await runDiscordScaffold(deps, parsePayload(rawPayload), context)).report
+}
 
-    const course: CourseWithCategories | undefined = courses.getCourse(
-      context.organizationId,
-      payload.courseId,
-      context.db
+/** What a scaffold run learned about the guild, beyond its report — `discord-sync.ts` (SRV-14) reads the guild again with these. */
+export interface ScaffoldRun {
+  report: ScaffoldReport
+  course: CourseWithCategories
+  guildId: string
+  botUserId: string
+  studentsRoleId: string | undefined
+}
+
+/**
+ * The scaffold itself, shared by this job and `discordServers.sync` (SRV-14)
+ * so there is one implementation of "create what the course declares".
+ */
+export async function runDiscordScaffold(
+  deps: DiscordScaffoldHandlerDependencies,
+  payload: { courseId: string },
+  context: JobContext
+): Promise<ScaffoldRun> {
+  const course: CourseWithCategories | undefined = courses.getCourse(
+    context.organizationId,
+    payload.courseId,
+    context.db
+  )
+  if (!course) {
+    throw new Error(
+      `discordServers.scaffold: course "${payload.courseId}" was not found in this organization`
     )
-    if (!course) {
-      throw new Error(
-        `discordServers.scaffold: course "${payload.courseId}" was not found in this organization`
-      )
-    }
+  }
 
-    // TEN-11 — a course with no Discord has no guild to scaffold into. The
-    // web panel disables the button, but a queued or MCP-issued job still
-    // gets here, so it is refused with a reason rather than falling through
-    // to "the organization's one binding".
-    if (!course.discordEnabled) {
-      throw new Error(
-        `discordServers.scaffold: course "${course.id}" uses no Discord — choose a Discord server for it before scaffolding`
-      )
-    }
-
-    // TEN-9 — the guild this course scaffolds into is resolved through the
-    // course's *own* server, not "the organization's one binding": an
-    // organization holding two or more active bindings is an ordinary case
-    // now, not the edge case this handler used to refuse identically to
-    // "none bound" (`getActiveDiscordServerBindingForOrganization`'s own
-    // module comment, before this slice). `resolveCourseDiscordServer`'s
-    // three outcomes each get their own message so an instructor reading
-    // the job's failure can tell them apart.
-    const serverResolution = discordServers.resolveCourseDiscordServer(
-      context.organizationId,
-      course.discordServerId,
-      context.db
+  // TEN-11 — a course with no Discord has no guild to scaffold into. The
+  // web panel disables the button, but a queued or MCP-issued job still
+  // gets here, so it is refused with a reason rather than falling through
+  // to "the organization's one binding".
+  if (!course.discordEnabled) {
+    throw new Error(
+      `discordServers.scaffold: course "${course.id}" uses no Discord — choose a Discord server for it before scaffolding`
     )
-    if (!serverResolution.ok) {
-      throw new Error(
-        serverResolution.reason === 'ambiguous'
-          ? `discordServers.scaffold: organization "${context.organizationId}" has more than one active Discord server, and course "${course.id}" does not say which one it routes in`
-          : `discordServers.scaffold: course "${course.id}" is bound to a Discord server that is no longer active`
-      )
-    }
-    if (!serverResolution.binding) {
-      throw new Error(
-        `discordServers.scaffold: organization "${context.organizationId}" has no active Discord server bound`
-      )
-    }
-    const guildId = serverResolution.binding.serverId
+  }
 
-    const [existingChannels, roles, botUserId] = await Promise.all([
-      deps.discordRestClient.listGuildChannels(deps.botToken, guildId),
-      deps.discordRestClient.listGuildRoles(deps.botToken, guildId),
-      deps.discordRestClient.getBotUserId(deps.botToken),
+  // TEN-9 — the guild this course scaffolds into is resolved through the
+  // course's *own* server, not "the organization's one binding": an
+  // organization holding two or more active bindings is an ordinary case
+  // now, not the edge case this handler used to refuse identically to
+  // "none bound" (`getActiveDiscordServerBindingForOrganization`'s own
+  // module comment, before this slice). `resolveCourseDiscordServer`'s
+  // three outcomes each get their own message so an instructor reading
+  // the job's failure can tell them apart.
+  const serverResolution = discordServers.resolveCourseDiscordServer(
+    context.organizationId,
+    course.discordServerId,
+    context.db
+  )
+  if (!serverResolution.ok) {
+    throw new Error(
+      serverResolution.reason === 'ambiguous'
+        ? `discordServers.scaffold: organization "${context.organizationId}" has more than one active Discord server, and course "${course.id}" does not say which one it routes in`
+        : `discordServers.scaffold: course "${course.id}" is bound to a Discord server that is no longer active`
+    )
+  }
+  if (!serverResolution.binding) {
+    throw new Error(
+      `discordServers.scaffold: organization "${context.organizationId}" has no active Discord server bound`
+    )
+  }
+  const guildId = serverResolution.binding.serverId
+
+  const [existingChannels, roles, botUserId] = await Promise.all([
+    deps.discordRestClient.listGuildChannels(deps.botToken, guildId),
+    deps.discordRestClient.listGuildRoles(deps.botToken, guildId),
+    deps.discordRestClient.getBotUserId(deps.botToken),
+  ])
+
+  // SRV-10: a role named in the config but absent from the guild is
+  // created, not skipped (requirement 1: with an empty permission
+  // bitfield of its own — this role exists to be named in a channel
+  // overwrite, never to carry a server-wide power). A name that already
+  // resolves is used exactly as it is (requirement 2) — `resolveRoleId`
+  // is tried first, and `createGuildRole` is reached only when it finds
+  // nothing.
+  //
+  // Two rework fixes on top of the original slice:
+  //
+  // - The created role is pushed into `roles` itself (mutated in place),
+  //   not merely returned. `courses.ts`'s own admins/students uniqueness
+  //   check now normalizes the same way `resolveRoleId` does (SRV-10
+  //   round 3's own fix at the root — see `docs/DECISIONS.md`), so a
+  //   *new* course can no longer be saved with `adminsRole: "Staff"` and
+  //   `studentsRole: "staff"`; a course saved before that fix landed
+  //   already exists with exactly that shape, though, and without this
+  //   push the second call below would not see the role the first call
+  //   just created, creating a second, colliding "staff" role and (on
+  //   the next run) resolving both names onto whichever one
+  //   `listGuildRoles` happens to return first — the students role then
+  //   admin-granted on every admins-only channel. This file's own
+  //   `adminsRoleId === studentsRoleId` refusal, below, is the other half
+  //   of defending a course already stored that way.
+  // - A creation failure is caught only when Discord's own response says
+  //   it is permanent (`DiscordRequestError.permanent` — a `403` for a
+  //   bot missing Manage Roles, requirement 6). A transient failure (a
+  //   `429`, a `5xx`, a raw transport error with no `.permanent` to
+  //   consult at all) is rethrown — this file's own module comment states
+  //   the contract for every other Discord call here ("simply throws out
+  //   of this function — JOB-2's ordinary retry/backoff takes it from
+  //   there"), and a role creation absorbed here unconditionally used to
+  //   turn a one-off rate limit into a course whose channels are created
+  //   moments later missing the admins/students overwrite, reported
+  //   `succeeded`, and never repairable afterward (SRV-8 forbids editing
+  //   an `already_present` channel's overwrites, so a retry finds
+  //   everything already there and fixes nothing).
+  const unresolvedRoles: UnresolvedRoleEntry[] = []
+  const rolesCreated: string[] = []
+  async function resolveOrCreateRole(
+    roleName: string | null
+  ): Promise<string | undefined> {
+    // PROJ-7: a course naming no role here has nothing to resolve or
+    // create — `undefined` is exactly what every caller below already
+    // treats as "no overwrite for this role," the same as a name that
+    // failed to resolve.
+    if (roleName === null) return undefined
+    const existingId = resolveRoleId(roles, roleName)
+    if (existingId) return existingId
+    try {
+      const created = await deps.discordRestClient.createGuildRole(
+        deps.botToken,
+        guildId,
+        { name: roleName }
+      )
+      roles.push(created)
+      rolesCreated.push(roleName)
+      return created.id
+    } catch (error) {
+      if (error instanceof DiscordRequestError && error.permanent) {
+        unresolvedRoles.push({
+          role: roleName,
+          reason: describeDiscordError(error),
+        })
+        return undefined
+      }
+      throw error
+    }
+  }
+  const adminsRoleId = await resolveOrCreateRole(course.adminsRole)
+  const studentsRoleId = await resolveOrCreateRole(course.studentsRole)
+
+  // Defense in depth, not the primary fix: `packages/db/src/repos/courses.ts`'s
+  // own `findSelfConflict` now refuses to *save* a course whose admins and
+  // students role names normalize to the same thing (SRV-10's own
+  // rework — see `docs/DECISIONS.md`), so a course saved after that fix
+  // landed can never reach this point with `adminsRoleId === studentsRoleId`.
+  // A course saved *before* that fix already exists in the database with
+  // exactly that shape, though, and this run has no way to tell "the two
+  // names genuinely alias in this guild" apart from "coincidence" — either
+  // way, proceeding would silently grant the students role every
+  // admins-only channel's own overwrite, unrepairable once created (SRV-8).
+  // Refused outright, the same "state it and stop" every other
+  // configuration problem in this handler gets (the ambiguous-server-binding
+  // check, above), rather than guessed at or silently half-honoured.
+  if (
+    adminsRoleId !== undefined &&
+    studentsRoleId !== undefined &&
+    adminsRoleId === studentsRoleId
+  ) {
+    throw new Error(
+      `discordServers.scaffold: course "${course.id}" resolves its admins role ("${course.adminsRole}") and students role ("${course.studentsRole}") to the same Discord role in guild "${guildId}" — refusing to scaffold, since every admins-only channel would then grant the students role too. Rename one of the two roles in the guild (or the course's own role names) so they resolve to two different roles, then retry.`
+    )
+  }
+
+  // SRV-10 round 3, must-fix 3: Discord's own `@everyone` role's id
+  // *equals the guild's own id* (`channel-overwrites.ts`'s own doc
+  // comment) — a course naming its admins or students role "@everyone"
+  // (or a course category role legitimately named that in the guild)
+  // resolves straight onto `guildId` the same way any other role name
+  // would, colliding with `denyEveryoneOverwrite(guildId)`'s own entry
+  // below. `dedupeOverwritesById` (its own comment, below) would then
+  // keep the `@everyone` deny and silently drop the admin grant, since
+  // both share `id: guildId` — an admins-only channel created that way
+  // denies everyone and grants nobody, reported `succeeded`, and
+  // unrepairable once created (SRV-8). Refused the same way the aliasing
+  // above is, before either overwrite array is even built.
+  if (adminsRoleId === guildId || studentsRoleId === guildId) {
+    const offending =
+      adminsRoleId === guildId
+        ? { which: 'admins', name: course.adminsRole }
+        : { which: 'students', name: course.studentsRole }
+    throw new Error(
+      `discordServers.scaffold: course "${course.id}" resolves its ${offending.which} role ("${offending.name}") to guild "${guildId}"'s own "@everyone" role — refusing to scaffold, since an overwrite naming "@everyone" would collide with the mandatory @everyone-deny overwrite every category and admins-only channel gets. Point the course's role at a real Discord role, not "@everyone", then retry.`
+    )
+  }
+
+  // Discord's own `@everyone` role shares its guild's id (`channel-overwrites.ts`'s
+  // own doc comment) — nothing to resolve for it.
+  const everyoneOverwrite = denyEveryoneOverwrite(guildId)
+  // The bot grants itself access to every category it closes to
+  // `@everyone`. Without this the run locks itself out: Discord applies the
+  // `@everyone` view denial to the bot too (unless it is an Administrator),
+  // so the category is created and then every `createGuildChannel` inside
+  // it comes back `403` — observed in the field, and the reason
+  // `allowBotOverwrite` exists.
+  const botOverwrite = allowBotOverwrite(botUserId)
+  // `dedupeOverwritesById`, below — narrow protection, not the primary
+  // fix; the two refusals above are what actually keep a duplicate id out
+  // of these arrays today.
+  const categoryOverwrites: DiscordPermissionOverwrite[] = dedupeOverwritesById(
+    [
+      everyoneOverwrite,
+      botOverwrite,
+      ...(adminsRoleId ? [allowRoleOverwrite(adminsRoleId)] : []),
+      ...(studentsRoleId ? [allowRoleOverwrite(studentsRoleId)] : []),
+    ]
+  )
+  const adminsOnlyOverwrites: DiscordPermissionOverwrite[] =
+    dedupeOverwritesById([
+      everyoneOverwrite,
+      botOverwrite,
+      ...(adminsRoleId ? [allowRoleOverwrite(adminsRoleId)] : []),
     ])
 
-    // SRV-10: a role named in the config but absent from the guild is
-    // created, not skipped (requirement 1: with an empty permission
-    // bitfield of its own — this role exists to be named in a channel
-    // overwrite, never to carry a server-wide power). A name that already
-    // resolves is used exactly as it is (requirement 2) — `resolveRoleId`
-    // is tried first, and `createGuildRole` is reached only when it finds
-    // nothing.
-    //
-    // Two rework fixes on top of the original slice:
-    //
-    // - The created role is pushed into `roles` itself (mutated in place),
-    //   not merely returned. `courses.ts`'s own admins/students uniqueness
-    //   check now normalizes the same way `resolveRoleId` does (SRV-10
-    //   round 3's own fix at the root — see `docs/DECISIONS.md`), so a
-    //   *new* course can no longer be saved with `adminsRole: "Staff"` and
-    //   `studentsRole: "staff"`; a course saved before that fix landed
-    //   already exists with exactly that shape, though, and without this
-    //   push the second call below would not see the role the first call
-    //   just created, creating a second, colliding "staff" role and (on
-    //   the next run) resolving both names onto whichever one
-    //   `listGuildRoles` happens to return first — the students role then
-    //   admin-granted on every admins-only channel. This file's own
-    //   `adminsRoleId === studentsRoleId` refusal, below, is the other half
-    //   of defending a course already stored that way.
-    // - A creation failure is caught only when Discord's own response says
-    //   it is permanent (`DiscordRequestError.permanent` — a `403` for a
-    //   bot missing Manage Roles, requirement 6). A transient failure (a
-    //   `429`, a `5xx`, a raw transport error with no `.permanent` to
-    //   consult at all) is rethrown — this file's own module comment states
-    //   the contract for every other Discord call here ("simply throws out
-    //   of this function — JOB-2's ordinary retry/backoff takes it from
-    //   there"), and a role creation absorbed here unconditionally used to
-    //   turn a one-off rate limit into a course whose channels are created
-    //   moments later missing the admins/students overwrite, reported
-    //   `succeeded`, and never repairable afterward (SRV-8 forbids editing
-    //   an `already_present` channel's overwrites, so a retry finds
-    //   everything already there and fixes nothing).
-    const unresolvedRoles: UnresolvedRoleEntry[] = []
-    const rolesCreated: string[] = []
-    async function resolveOrCreateRole(
-      roleName: string | null
-    ): Promise<string | undefined> {
-      // PROJ-7: a course naming no role here has nothing to resolve or
-      // create — `undefined` is exactly what every caller below already
-      // treats as "no overwrite for this role," the same as a name that
-      // failed to resolve.
-      if (roleName === null) return undefined
-      const existingId = resolveRoleId(roles, roleName)
-      if (existingId) return existingId
-      try {
-        const created = await deps.discordRestClient.createGuildRole(
+  // Mutated locally as this run creates categories/channels, so a course
+  // declaring the same name twice (or a bare category's own placeholder
+  // colliding with a later real channel of the same name) still matches
+  // against what this very run has already created, not only what the
+  // guild held when the run started.
+  let guildCategories = existingChannels.filter(
+    (channel) => channel.type === CHANNEL_TYPE_GUILD_CATEGORY
+  )
+  let guildChannels = existingChannels.filter(
+    (channel) => channel.type !== CHANNEL_TYPE_GUILD_CATEGORY
+  )
+
+  const categoryReports: ScaffoldCategoryReport[] = []
+
+  for (const category of course.categories) {
+    const existingCategory = guildCategories.find(
+      (channel) =>
+        normalizeCategoryName(channel.name) ===
+        normalizeCategoryName(category.name)
+    )
+
+    let categoryId: string
+    let categoryStatus: 'created' | 'already_present'
+    // What this run knows the category's overwrites actually are, used
+    // both for the report below and as the channel loop's own fallback
+    // for a channel with no overwrites of its own (finding 4 of the
+    // rework). For `created`, this is `categoryOverwrites` itself — what
+    // this run just requested, known accurate regardless of how faithfully
+    // Discord's create response happens to echo it back. For
+    // `already_present`, this run wrote nothing, so it is read from the
+    // existing row instead.
+    let categoryOverwritesObserved: DiscordPermissionOverwrite[]
+    if (existingCategory) {
+      categoryId = existingCategory.id
+      categoryStatus = 'already_present'
+      categoryOverwritesObserved = existingCategory.permissionOverwrites ?? []
+
+      // Repair the one overwrite this run cannot work without.
+      //
+      // A category created before the bot granted itself access — every
+      // category any earlier version of this handler made — denies
+      // `@everyone` and names the bot nowhere, so Discord refuses the very
+      // next `createGuildChannel` inside it with a `403`. Adopting such a
+      // category unchanged fails identically on every future run, which is
+      // exactly what happened in the field.
+      //
+      // This is not a general "make the guild match the config" rewrite,
+      // which SRV-8 and this file's observe-rather-than-assume discipline
+      // both rule out: `PUT /channels/{id}/permissions/{id}` replaces one
+      // target's entry and leaves every other alone, so the course's own
+      // admins and students grants, its `@everyone` denial, and anything an
+      // instructor added by hand all survive untouched. The only thing that
+      // changes is whether the bot can act inside a category it owns.
+      const botAlreadyGranted = categoryOverwritesObserved.some(
+        (entry) => entry.id === botUserId
+      )
+      if (!botAlreadyGranted) {
+        await deps.discordRestClient.grantBotChannelAccess(
+          deps.botToken,
+          categoryId,
+          botUserId
+        )
+        categoryOverwritesObserved = [
+          ...categoryOverwritesObserved,
+          botOverwrite,
+        ]
+      }
+    } else {
+      const created: DiscordChannel =
+        await deps.discordRestClient.createGuildCategory(
           deps.botToken,
           guildId,
-          { name: roleName }
+          { name: category.name, permissionOverwrites: categoryOverwrites }
         )
-        roles.push(created)
-        rolesCreated.push(roleName)
-        return created.id
-      } catch (error) {
-        if (error instanceof DiscordRequestError && error.permanent) {
-          unresolvedRoles.push({
-            role: roleName,
-            reason: describeDiscordError(error),
-          })
-          return undefined
-        }
-        throw error
-      }
-    }
-    const adminsRoleId = await resolveOrCreateRole(course.adminsRole)
-    const studentsRoleId = await resolveOrCreateRole(course.studentsRole)
-
-    // Defense in depth, not the primary fix: `packages/db/src/repos/courses.ts`'s
-    // own `findSelfConflict` now refuses to *save* a course whose admins and
-    // students role names normalize to the same thing (SRV-10's own
-    // rework — see `docs/DECISIONS.md`), so a course saved after that fix
-    // landed can never reach this point with `adminsRoleId === studentsRoleId`.
-    // A course saved *before* that fix already exists in the database with
-    // exactly that shape, though, and this run has no way to tell "the two
-    // names genuinely alias in this guild" apart from "coincidence" — either
-    // way, proceeding would silently grant the students role every
-    // admins-only channel's own overwrite, unrepairable once created (SRV-8).
-    // Refused outright, the same "state it and stop" every other
-    // configuration problem in this handler gets (the ambiguous-server-binding
-    // check, above), rather than guessed at or silently half-honoured.
-    if (
-      adminsRoleId !== undefined &&
-      studentsRoleId !== undefined &&
-      adminsRoleId === studentsRoleId
-    ) {
-      throw new Error(
-        `discordServers.scaffold: course "${course.id}" resolves its admins role ("${course.adminsRole}") and students role ("${course.studentsRole}") to the same Discord role in guild "${guildId}" — refusing to scaffold, since every admins-only channel would then grant the students role too. Rename one of the two roles in the guild (or the course's own role names) so they resolve to two different roles, then retry.`
-      )
+      categoryId = created.id
+      categoryStatus = 'created'
+      categoryOverwritesObserved = categoryOverwrites
+      guildCategories = [...guildCategories, created]
     }
 
-    // SRV-10 round 3, must-fix 3: Discord's own `@everyone` role's id
-    // *equals the guild's own id* (`channel-overwrites.ts`'s own doc
-    // comment) — a course naming its admins or students role "@everyone"
-    // (or a course category role legitimately named that in the guild)
-    // resolves straight onto `guildId` the same way any other role name
-    // would, colliding with `denyEveryoneOverwrite(guildId)`'s own entry
-    // below. `dedupeOverwritesById` (its own comment, below) would then
-    // keep the `@everyone` deny and silently drop the admin grant, since
-    // both share `id: guildId` — an admins-only channel created that way
-    // denies everyone and grants nobody, reported `succeeded`, and
-    // unrepairable once created (SRV-8). Refused the same way the aliasing
-    // above is, before either overwrite array is even built.
-    if (adminsRoleId === guildId || studentsRoleId === guildId) {
-      const offending =
-        adminsRoleId === guildId
-          ? { which: 'admins', name: course.adminsRole }
-          : { which: 'students', name: course.studentsRole }
-      throw new Error(
-        `discordServers.scaffold: course "${course.id}" resolves its ${offending.which} role ("${offending.name}") to guild "${guildId}"'s own "@everyone" role — refusing to scaffold, since an overwrite naming "@everyone" would collide with the mandatory @everyone-deny overwrite every category and admins-only channel gets. Point the course's role at a real Discord role, not "@everyone", then retry.`
+    const channelReports: ScaffoldChannelReport[] = []
+    for (const channel of declaredChannels(category)) {
+      const existingChannel = guildChannels.find(
+        (candidate) =>
+          candidate.parentId === categoryId &&
+          normalizeChannelName(candidate.name) ===
+            normalizeChannelName(channel.name)
       )
-    }
-
-    // Discord's own `@everyone` role shares its guild's id (`channel-overwrites.ts`'s
-    // own doc comment) — nothing to resolve for it.
-    const everyoneOverwrite = denyEveryoneOverwrite(guildId)
-    // The bot grants itself access to every category it closes to
-    // `@everyone`. Without this the run locks itself out: Discord applies the
-    // `@everyone` view denial to the bot too (unless it is an Administrator),
-    // so the category is created and then every `createGuildChannel` inside
-    // it comes back `403` — observed in the field, and the reason
-    // `allowBotOverwrite` exists.
-    const botOverwrite = allowBotOverwrite(botUserId)
-    // `dedupeOverwritesById`, below — narrow protection, not the primary
-    // fix; the two refusals above are what actually keep a duplicate id out
-    // of these arrays today.
-    const categoryOverwrites: DiscordPermissionOverwrite[] =
-      dedupeOverwritesById([
-        everyoneOverwrite,
-        botOverwrite,
-        ...(adminsRoleId ? [allowRoleOverwrite(adminsRoleId)] : []),
-        ...(studentsRoleId ? [allowRoleOverwrite(studentsRoleId)] : []),
-      ])
-    const adminsOnlyOverwrites: DiscordPermissionOverwrite[] =
-      dedupeOverwritesById([
-        everyoneOverwrite,
-        botOverwrite,
-        ...(adminsRoleId ? [allowRoleOverwrite(adminsRoleId)] : []),
-      ])
-
-    // Mutated locally as this run creates categories/channels, so a course
-    // declaring the same name twice (or a bare category's own placeholder
-    // colliding with a later real channel of the same name) still matches
-    // against what this very run has already created, not only what the
-    // guild held when the run started.
-    let guildCategories = existingChannels.filter(
-      (channel) => channel.type === CHANNEL_TYPE_GUILD_CATEGORY
-    )
-    let guildChannels = existingChannels.filter(
-      (channel) => channel.type !== CHANNEL_TYPE_GUILD_CATEGORY
-    )
-
-    const categoryReports: ScaffoldCategoryReport[] = []
-
-    for (const category of course.categories) {
-      const existingCategory = guildCategories.find(
-        (channel) =>
-          normalizeCategoryName(channel.name) ===
-          normalizeCategoryName(category.name)
-      )
-
-      let categoryId: string
-      let categoryStatus: 'created' | 'already_present'
-      // What this run knows the category's overwrites actually are, used
-      // both for the report below and as the channel loop's own fallback
-      // for a channel with no overwrites of its own (finding 4 of the
-      // rework). For `created`, this is `categoryOverwrites` itself — what
-      // this run just requested, known accurate regardless of how faithfully
-      // Discord's create response happens to echo it back. For
-      // `already_present`, this run wrote nothing, so it is read from the
-      // existing row instead.
-      let categoryOverwritesObserved: DiscordPermissionOverwrite[]
-      if (existingCategory) {
-        categoryId = existingCategory.id
-        categoryStatus = 'already_present'
-        categoryOverwritesObserved = existingCategory.permissionOverwrites ?? []
-
-        // Repair the one overwrite this run cannot work without.
-        //
-        // A category created before the bot granted itself access — every
-        // category any earlier version of this handler made — denies
-        // `@everyone` and names the bot nowhere, so Discord refuses the very
-        // next `createGuildChannel` inside it with a `403`. Adopting such a
-        // category unchanged fails identically on every future run, which is
-        // exactly what happened in the field.
-        //
-        // This is not a general "make the guild match the config" rewrite,
-        // which SRV-8 and this file's observe-rather-than-assume discipline
-        // both rule out: `PUT /channels/{id}/permissions/{id}` replaces one
-        // target's entry and leaves every other alone, so the course's own
-        // admins and students grants, its `@everyone` denial, and anything an
-        // instructor added by hand all survive untouched. The only thing that
-        // changes is whether the bot can act inside a category it owns.
-        const botAlreadyGranted = categoryOverwritesObserved.some(
+      if (existingChannel) {
+        // SRV-9's channel half. Discord copies a category's own overwrites
+        // into a channel at creation time, but stops syncing them the
+        // moment the channel gets any of its own — so an instructor who
+        // hand-made a channel before its category was repaired (or a
+        // channel this handler itself made admins-only, before
+        // `allowBotOverwrite` existed) holds a snapshot that never picks
+        // up the category's own repair. `channelOverwritesObserved.length
+        // === 0` is exactly "this channel has none of its own", the same
+        // fallback `channelIsAdminsOnly` already reasons about below —
+        // that channel inherits the category's overwrites (including,
+        // now, the bot's) through Discord's own cascade, so writing here
+        // would be redundant *and* would desync it from its category in
+        // Discord's UI, a real cost to an instructor managing permissions
+        // at the category level. Only a channel with its own overwrites
+        // that omit the bot gets the single repair `PUT`.
+        const channelOverwritesObserved =
+          existingChannel.permissionOverwrites ?? []
+        const botAlreadyGrantedOnChannel = channelOverwritesObserved.some(
           (entry) => entry.id === botUserId
         )
-        if (!botAlreadyGranted) {
+        const accessRepaired =
+          channelOverwritesObserved.length > 0 && !botAlreadyGrantedOnChannel
+        if (accessRepaired) {
+          // The same single-target `PUT` the category repair above uses —
+          // it replaces only the bot's own entry, so every role grant, any
+          // per-member permission an instructor added by hand, and the
+          // `@everyone` denial that makes an admins-only channel
+          // admins-only all survive untouched.
           await deps.discordRestClient.grantBotChannelAccess(
             deps.botToken,
-            categoryId,
+            existingChannel.id,
             botUserId
           )
-          categoryOverwritesObserved = [
-            ...categoryOverwritesObserved,
-            botOverwrite,
-          ]
         }
-      } else {
-        const created: DiscordChannel =
-          await deps.discordRestClient.createGuildCategory(
-            deps.botToken,
-            guildId,
-            { name: category.name, permissionOverwrites: categoryOverwrites }
-          )
-        categoryId = created.id
-        categoryStatus = 'created'
-        categoryOverwritesObserved = categoryOverwrites
-        guildCategories = [...guildCategories, created]
-      }
-
-      const channelReports: ScaffoldChannelReport[] = []
-      for (const channel of declaredChannels(category)) {
-        const existingChannel = guildChannels.find(
-          (candidate) =>
-            candidate.parentId === categoryId &&
-            normalizeChannelName(candidate.name) ===
-              normalizeChannelName(channel.name)
-        )
-        if (existingChannel) {
-          // SRV-9's channel half. Discord copies a category's own overwrites
-          // into a channel at creation time, but stops syncing them the
-          // moment the channel gets any of its own — so an instructor who
-          // hand-made a channel before its category was repaired (or a
-          // channel this handler itself made admins-only, before
-          // `allowBotOverwrite` existed) holds a snapshot that never picks
-          // up the category's own repair. `channelOverwritesObserved.length
-          // === 0` is exactly "this channel has none of its own", the same
-          // fallback `channelIsAdminsOnly` already reasons about below —
-          // that channel inherits the category's overwrites (including,
-          // now, the bot's) through Discord's own cascade, so writing here
-          // would be redundant *and* would desync it from its category in
-          // Discord's UI, a real cost to an instructor managing permissions
-          // at the category level. Only a channel with its own overwrites
-          // that omit the bot gets the single repair `PUT`.
-          const channelOverwritesObserved =
-            existingChannel.permissionOverwrites ?? []
-          const botAlreadyGrantedOnChannel = channelOverwritesObserved.some(
-            (entry) => entry.id === botUserId
-          )
-          const accessRepaired =
-            channelOverwritesObserved.length > 0 && !botAlreadyGrantedOnChannel
-          if (accessRepaired) {
-            // The same single-target `PUT` the category repair above uses —
-            // it replaces only the bot's own entry, so every role grant, any
-            // per-member permission an instructor added by hand, and the
-            // `@everyone` denial that makes an admins-only channel
-            // admins-only all survive untouched.
-            await deps.discordRestClient.grantBotChannelAccess(
-              deps.botToken,
-              existingChannel.id,
-              botUserId
-            )
-          }
-          channelReports.push({
-            name: channel.name,
-            status: 'already_present',
-            // Finding 4 of the rework: read, not copied from the
-            // declaration — this run wrote nothing to an existing channel's
-            // *other* permissions (SRV-8). Computed from what this run now
-            // knows the channel's overwrites actually are, so the repair
-            // above (if it happened) is reflected here too.
-            adminsOnly: channelIsAdminsOnly(
-              accessRepaired
-                ? [...channelOverwritesObserved, botOverwrite]
-                : channelOverwritesObserved,
-              categoryOverwritesObserved,
-              studentsRoleId,
-              guildId
-            ),
-            establishedByThisRun: false,
-            accessRepaired,
-          })
-          continue
-        }
-
-        const created = await deps.discordRestClient.createGuildChannel(
-          deps.botToken,
-          guildId,
-          {
-            name: channel.name,
-            parentId: categoryId,
-            // SRV-3: an admins-only channel gets its own overwrite; every
-            // other channel is created with none at all, so it inherits its
-            // category's through Discord's own permission cascade
-            // (`createGuildChannel`'s own doc comment in `client.ts`).
-            ...(channel.adminsOnly
-              ? { permissionOverwrites: adminsOnlyOverwrites }
-              : {}),
-          }
-        )
-        guildChannels = [...guildChannels, created]
         channelReports.push({
           name: channel.name,
-          status: 'created',
-          adminsOnly: channel.adminsOnly,
-          establishedByThisRun: true,
-          // Not a repair — this run created the channel with the bot's own
-          // overwrite already baked in where it needs one (an admins-only
-          // channel's own `adminsOnlyOverwrites`) or inheriting the
-          // category's (every other channel), never adopting one missing it.
-          accessRepaired: false,
+          status: 'already_present',
+          // Finding 4 of the rework: read, not copied from the
+          // declaration — this run wrote nothing to an existing channel's
+          // *other* permissions (SRV-8). Computed from what this run now
+          // knows the channel's overwrites actually are, so the repair
+          // above (if it happened) is reflected here too.
+          adminsOnly: channelIsAdminsOnly(
+            accessRepaired
+              ? [...channelOverwritesObserved, botOverwrite]
+              : channelOverwritesObserved,
+            categoryOverwritesObserved,
+            studentsRoleId,
+            guildId
+          ),
+          establishedByThisRun: false,
+          accessRepaired,
         })
+        continue
       }
 
-      categoryReports.push({
-        name: category.name,
-        status: categoryStatus,
-        everyoneDenied:
-          categoryStatus === 'created'
-            ? true // SRV-2 always denies it at creation — a fact, not an observation.
-            : everyoneIsDenied(categoryOverwritesObserved, guildId),
-        establishedByThisRun: categoryStatus === 'created',
-        channels: channelReports,
+      const created = await deps.discordRestClient.createGuildChannel(
+        deps.botToken,
+        guildId,
+        {
+          name: channel.name,
+          parentId: categoryId,
+          // SRV-3: an admins-only channel gets its own overwrite; every
+          // other channel is created with none at all, so it inherits its
+          // category's through Discord's own permission cascade
+          // (`createGuildChannel`'s own doc comment in `client.ts`).
+          ...(channel.adminsOnly
+            ? { permissionOverwrites: adminsOnlyOverwrites }
+            : {}),
+        }
+      )
+      guildChannels = [...guildChannels, created]
+      channelReports.push({
+        name: channel.name,
+        status: 'created',
+        adminsOnly: channel.adminsOnly,
+        establishedByThisRun: true,
+        // Not a repair — this run created the channel with the bot's own
+        // overwrite already baked in where it needs one (an admins-only
+        // channel's own `adminsOnlyOverwrites`) or inheriting the
+        // category's (every other channel), never adopting one missing it.
+        accessRepaired: false,
       })
     }
 
-    // SRV-8, finding 2/3 of the rework: named, never removed, diffed against
-    // every course this organization declares — not only the one being
-    // scaffolded. See this file's own module comment and
-    // `loadOrganizationDeclaredNames` for why.
-    const declaredNames = loadOrganizationDeclaredNames(
-      context.organizationId,
-      context.db
+    categoryReports.push({
+      name: category.name,
+      status: categoryStatus,
+      everyoneDenied:
+        categoryStatus === 'created'
+          ? true // SRV-2 always denies it at creation — a fact, not an observation.
+          : everyoneIsDenied(categoryOverwritesObserved, guildId),
+      establishedByThisRun: categoryStatus === 'created',
+      channels: channelReports,
+    })
+  }
+
+  // SRV-8, finding 2/3 of the rework: named, never removed, diffed against
+  // every course this organization declares — not only the one being
+  // scaffolded. See this file's own module comment and
+  // `loadOrganizationDeclaredNames` for why.
+  const declaredNames = loadOrganizationDeclaredNames(
+    context.organizationId,
+    context.db
+  )
+  const undeclaredCategories = guildCategories
+    .filter(
+      (channel) =>
+        !declaredNames.categoryNames.has(normalizeCategoryName(channel.name))
     )
-    const undeclaredCategories = guildCategories
-      .filter(
-        (channel) =>
-          !declaredNames.categoryNames.has(normalizeCategoryName(channel.name))
-      )
-      .map((channel) => channel.name)
+    .map((channel) => channel.name)
 
-    // Finding 3 of the rework: a channel inside a category the organization
-    // *does* declare, whose own name no course lists any more. Scoped to
-    // declared categories only — an undeclared category's own channels are
-    // already covered by naming the category itself, above; naming them too
-    // would just be noise on top of a category a human is already looking
-    // at.
-    const undeclaredChannels = guildCategories
-      .filter((category) =>
-        declaredNames.categoryNames.has(normalizeCategoryName(category.name))
-      )
-      .flatMap((category) => {
-        const declaredChannelNames =
-          declaredNames.channelNamesByCategory.get(
-            normalizeCategoryName(category.name)
-          ) ?? new Set<string>()
-        return guildChannels
-          .filter((channel) => channel.parentId === category.id)
-          .filter(
-            (channel) =>
-              !declaredChannelNames.has(normalizeChannelName(channel.name))
-          )
-          .map((channel) => channel.name)
-      })
+  // Finding 3 of the rework: a channel inside a category the organization
+  // *does* declare, whose own name no course lists any more. Scoped to
+  // declared categories only — an undeclared category's own channels are
+  // already covered by naming the category itself, above; naming them too
+  // would just be noise on top of a category a human is already looking
+  // at.
+  const undeclaredChannels = guildCategories
+    .filter((category) =>
+      declaredNames.categoryNames.has(normalizeCategoryName(category.name))
+    )
+    .flatMap((category) => {
+      const declaredChannelNames =
+        declaredNames.channelNamesByCategory.get(
+          normalizeCategoryName(category.name)
+        ) ?? new Set<string>()
+      return guildChannels
+        .filter((channel) => channel.parentId === category.id)
+        .filter(
+          (channel) =>
+            !declaredChannelNames.has(normalizeChannelName(channel.name))
+        )
+        .map((channel) => channel.name)
+    })
 
-    return {
+  return {
+    report: {
       courseId: course.id,
       guildId,
       categories: categoryReports,
@@ -836,6 +857,10 @@ export function createDiscordScaffoldHandler(
       undeclaredChannels,
       unresolvedRoles,
       rolesCreated,
-    }
+    },
+    course,
+    guildId,
+    botUserId,
+    studentsRoleId,
   }
 }

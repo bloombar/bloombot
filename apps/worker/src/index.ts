@@ -61,6 +61,10 @@ import {
   DISCORD_SCAFFOLD_JOB_KIND,
 } from './handlers/discord-scaffold.js'
 import {
+  createDiscordSyncHandler,
+  DISCORD_SYNC_JOB_KIND,
+} from './handlers/discord-sync.js'
+import {
   createRetentionSweepHandler,
   ensureRetentionSweepScheduled,
   RETENTION_SWEEP_JOB_KIND,
@@ -213,6 +217,17 @@ async function main(): Promise<void> {
   handlers.register(
     DISCORD_SCAFFOLD_JOB_KIND,
     createDiscordScaffoldHandler({
+      discordRestClient: createDiscordRestClient({
+        clientId: discordClientId,
+        clientSecret: discordClientSecret,
+      }),
+      botToken: discordBotToken,
+    })
+  )
+  // SRV-14 — the scaffold, then what Discord has that the course lacks.
+  handlers.register(
+    DISCORD_SYNC_JOB_KIND,
+    createDiscordSyncHandler({
       discordRestClient: createDiscordRestClient({
         clientId: discordClientId,
         clientSecret: discordClientSecret,

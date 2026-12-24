@@ -22,11 +22,18 @@
  * call at all, proven in `tests/discord-servers.test.ts`.
  */
 
-import { courses, discordServers, jobs, organizations } from '@bloombot/db'
+import {
+  courses,
+  discordDeclarations,
+  discordServers,
+  jobs,
+  organizations,
+} from '@bloombot/db'
 import { z } from 'zod'
 
 import { ActionConflictError, ActionRefusedError } from '../errors.js'
 import type { Action } from '../types.js'
+import { DISCORD_DELETE_JOB_KIND } from './discord-deletions.js'
 
 type Organization = ReturnType<typeof organizations.getOrganizationById>
 type DiscordServerBinding = NonNullable<
@@ -40,6 +47,9 @@ type Course = NonNullable<ReturnType<typeof courses.getCourse>>
 // gives: an app does not import from another app, and this package does
 // not depend on `apps/worker`.
 const DISCORD_SCAFFOLD_JOB_KIND = 'discordServers.scaffold'
+
+// SRV-14's job kind, matched by `apps/worker`'s `handlers/discord-sync.ts`.
+const DISCORD_SYNC_JOB_KIND = 'discordServers.sync'
 
 // JOB-2's bound on attempts for a scaffold job — a plain constant here
 // rather than a shared default (`docs/DECISIONS.md` D-29's rework finding
@@ -174,6 +184,69 @@ export const scaffoldDiscordServerAction: Action<
       organizationId,
       {
         kind: DISCORD_SCAFFOLD_JOB_KIND,
+        payload: { courseId: entity.id },
+        maxAttempts: SCAFFOLD_MAX_ATTEMPTS,
+      },
+      db
+    )
+    return { jobId: job.id }
+  },
+}
+
+/**
+ * SRV-14: request that a course and its Discord server be brought into
+ * agreement by adding only. The job creates what the course declares and the
+ * server lacks, and returns what the server has and the course lacks — it
+ * stores none of that; the person saves it from the panel.
+ */
+export const syncDiscordServerAction: Action<
+  'discordServers.sync',
+  ScaffoldInput,
+  Course,
+  { jobId: string }
+> = {
+  name: 'discordServers.sync',
+  description:
+    "Create a course's declared categories and channels that its Discord server lacks, and report those the server has and the course does not list (SRV-14), as a background job. Nothing on either side is deleted, renamed or stored in the course.",
+  inputSchema: scaffoldInputSchema,
+  policy: {
+    descriptor: { resource: 'course', access: 'write' },
+    resolve: (input, context) =>
+      courses.getCourse(context.organizationId, input.courseId, context.db),
+  },
+  execute: ({ organizationId, entity, db }) => {
+    // TEN-11 — the same refusal the scaffold gives.
+    if (!entity.discordEnabled) {
+      throw new ActionConflictError({
+        message: `Course "${entity.title}" uses no Discord. Choose a Discord server for it before syncing.`,
+      })
+    }
+    // A sync now would read what is about to be deleted and offer it back.
+    const resolution = discordServers.resolveCourseDiscordServer(
+      organizationId,
+      entity.discordServerId,
+      db
+    )
+    if (
+      discordDeclarations.hasUnfinishedDiscordDeletion(
+        organizationId,
+        DISCORD_DELETE_JOB_KIND,
+        {
+          courseId: entity.id,
+          guildId: resolution.ok ? resolution.binding?.serverId : undefined,
+        },
+        db
+      )
+    ) {
+      throw new ActionConflictError({
+        message:
+          'A deletion from Discord is still in progress. Sync again once it has finished.',
+      })
+    }
+    const job = jobs.enqueueJob(
+      organizationId,
+      {
+        kind: DISCORD_SYNC_JOB_KIND,
         payload: { courseId: entity.id },
         maxAttempts: SCAFFOLD_MAX_ATTEMPTS,
       },

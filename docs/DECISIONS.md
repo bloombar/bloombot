@@ -14855,3 +14855,51 @@ Save sent `null`. A slow network could do the same to a real owner.
 - **Migration 0042** rebuilds `course_approval_events` to widen its `CHECK` to `'deny'` (SQLite cannot alter one) and
   adds the nullable column. Every row, key and index is carried over; no table references the rebuilt one.
 - **Limit.** After a rollback the previous panel shows a `'deny'` history entry as "Auto-approved".
+
+## D-156 — SRV-14: syncing a course with Discord adds on both sides, and stores nothing from Discord
+
+- **Pulled-in rows are not saved by the job.** A listed category is one the bot answers in as this course, so a
+  person reviews and saves them. The job returns them in its result; the panel merges them into the form.
+- **To Discord is the scaffold**, one shared function (`runDiscordScaffold`). The sync passes on counts only:
+  the scaffold's `undeclaredChannels` can name a student's channel.
+- **A private channel** is one recorded in `roster_channel_assignments` or whose permissions (its own, else its
+  category's) name a member other than the bot. This also leaves out a channel an instructor was added to by
+  name; the cost of guessing the other way is a student's name in a job record.
+- **Another course's categories are skipped only when this course does not list them.** A listed one, shared
+  with a disabled copy of last term, still gets its new channels.
+- **`temp` is never imported**, not only for a bare category: it stays in Discord after the category gains
+  channels, and importing the leftover would list it.
+- **Two Discord categories of one name:** only the first is read, as scaffolding only ever matches the first.
+- **Merging is against the form as it is when the job ends**, held back while a save or deletion is in flight.
+  The list as it was when asked tells a removed category (left out) from a new one.
+- **No Discord deletion is offered while a sync runs**, which could re-create or re-list its target.
+- **The "Categories" fieldset is named by a heading** (`aria-labelledby`), not a `<legend>`, so the button can
+  share its row.
+- **Not on MCP:** an assistant cannot read a job's result, and has no review step.
+
+### D-156 rework round 1
+
+- **A record of ownership is not enough.** Deleting a course or person permanently removes
+  `roster_channel_assignments` rows but not the channels, and an unresolved handle's channel never had a member
+  overwrite. So a category named by roster import's `… STUDENTS NN` rule (now in one module,
+  `student-categories.ts`), or holding a channel on record, offers nothing, listed or not. An unlisted category
+  holding any channel that names a member offers nothing either.
+- **A listed category is narrowed, not dropped,** when a channel in it merely names a member: an instructor
+  added by name would otherwise stop the whole category syncing. That channel and every admins-only one are
+  left out (roster import's unresolved-student channel reads as admins-only, with or without a students role),
+  and counted. With no students role, a channel inheriting an `@everyone` denial reads as admins-only too and
+  is left out with them.
+- **Not covered,** all needing a custom base name (ROST-15, which nothing stores), or a category renamed in
+  Discord so its number is no longer last, and no ownership rows left:
+  an unlisted such category with no member overwrites can still return names; so can a listed one in which no
+  channel names a member, as when every student's handle was unresolved.
+- **A sync during a deletion fails; it does not wait.** One worker runs one job at a time, so waiting inside the
+  handler would block the deletion it waits for, and retries with backoff could run out or meet it again. The
+  failure is permanent and the person syncs again. The action refuses first, which covers a reload or a second
+  tab. "Unfinished" means this course's deletions or any aimed at its server: another course's deletion would
+  otherwise be offered back to this one.
+- **Known and accepted:** a channel made private through a per-student *role* is returned by name; after a retry,
+  `created` counts only the last attempt; a channel removed and saved before a queued job reads the course comes
+  back as an unsaved row.
+- **The panel never says "in sync".** Only channels withheld from a listed category that names a person are
+  counted, so with nothing to report it says what is always left out instead.

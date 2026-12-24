@@ -40,6 +40,8 @@ export {
 
 export { normalizeCategoryName } from './category-name.js'
 
+export { normalizeChannelName } from './channel-name.js'
+
 export {
   courseExportFileSchema,
   exportedCourseSchema,

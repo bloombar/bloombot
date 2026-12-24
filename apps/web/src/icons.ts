@@ -49,6 +49,7 @@ import {
   Pencil,
   Plus,
   Power,
+  RefreshCw,
   Send,
   Trash2,
   Upload,
@@ -85,6 +86,8 @@ export const ArchiveIcon = Archive
 export const RestoreIcon = ArchiveRestore
 /** Run the scaffold job for a course's Discord categories and channels (SRV-6). */
 export const ScaffoldIcon = Hammer
+/** Sync a course's categories and channels with Discord (SRV-14). */
+export const SyncIcon = RefreshCw
 /** Attach a file to a course's knowledge base (FILE-1). */
 export const AttachIcon = Upload
 /** Import a roster CSV into a course (WEB-21). Same Lucide glyph as `AttachIcon` — a distinct intent name, since the two are unrelated uploads a reader should be able to tell apart in this file even though they render identically today. */

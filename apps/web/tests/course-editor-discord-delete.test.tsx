@@ -467,24 +467,44 @@ describe('CourseEditor: deletion edge cases (WEB-83)', () => {
     expect(channelNames()).toEqual(['general', 'labs'])
   })
 
+  const editor = (courseId: string) => (
+    <CourseEditor
+      navigate={vi.fn()}
+      organizationId="org-1"
+      project={PROJECT}
+      courseId={courseId}
+      tab="discord"
+      onSaved={vi.fn()}
+      onOpenChat={vi.fn()}
+      onCancel={vi.fn()}
+    />
+  )
+  const openCourse1 = async () => {
+    const view = renderWithModal(editor('course-1'))
+    await waitFor(() =>
+      expect(
+        screen.getByRole('button', { name: 'Remove channel general' })
+      ).toBeEnabled()
+    )
+    return view
+  }
+  /** A channel deletion left unanswered until the returned function is called. */
+  const holdDeletion = () => {
+    let finish: (value: { jobId: string }) => void = () => {}
+    mocks.deleteDiscordChannel.mockReturnValueOnce(
+      new Promise((resolve) => {
+        finish = resolve
+      })
+    )
+    return (jobId: string) => act(async () => finish({ jobId }))
+  }
+
   it('does not put a finished deletion on the course switched to meanwhile', async () => {
     let finish: (value: { jobId: string }) => void = () => {}
     mocks.deleteDiscordChannel.mockReturnValue(
       new Promise((resolve) => {
         finish = resolve
       })
-    )
-    const editor = (courseId: string) => (
-      <CourseEditor
-        navigate={vi.fn()}
-        organizationId="org-1"
-        project={PROJECT}
-        courseId={courseId}
-        tab="discord"
-        onSaved={vi.fn()}
-        onOpenChat={vi.fn()}
-        onCancel={vi.fn()}
-      />
     )
     const view = renderWithModal(editor('course-1'))
     await waitFor(() =>
@@ -493,6 +513,7 @@ describe('CourseEditor: deletion edge cases (WEB-83)', () => {
       ).toBeEnabled()
     )
     await deleteGeneral()
+    await waitFor(() => expect(mocks.deleteDiscordChannel).toHaveBeenCalled())
 
     mocks.getCourse.mockResolvedValue({
       ...COURSE,
@@ -501,6 +522,10 @@ describe('CourseEditor: deletion edge cases (WEB-83)', () => {
     })
     view.rerender(withModal(editor('course-2')))
     await screen.findByLabelText('Category name')
+    // The next course is not held up by the last one's request.
+    expect(
+      screen.getByRole('button', { name: 'Remove channel general' })
+    ).toBeEnabled()
     finish({ jobId: 'job-2' })
     await settle()
 
@@ -509,6 +534,100 @@ describe('CourseEditor: deletion edge cases (WEB-83)', () => {
     ).not.toBeInTheDocument()
     expect(channelNames()).toEqual(['general', 'labs'])
   })
+
+  it('does not let a reload asked for on an earlier visit replace later edits', async () => {
+    mocks.deleteDiscordChannel.mockResolvedValue(undefined)
+    mocks.getCourse.mockResolvedValue(COURSE)
+    const view = renderWithModal(editor('course-1'))
+    await waitFor(() =>
+      expect(
+        screen.getByRole('button', { name: 'Remove channel general' })
+      ).toBeEnabled()
+    )
+    await deleteGeneral()
+    await screen.findByText(/it is not known whether/)
+
+    let finishReload: (course: Course) => void = () => {}
+    mocks.getCourse.mockReturnValueOnce(
+      new Promise<Course>((resolve) => {
+        finishReload = resolve
+      })
+    )
+    click('Reload course')
+    await settle()
+
+    view.rerender(withModal(editor('course-2')))
+    await screen.findByLabelText('Category name')
+    view.rerender(withModal(editor('course-1')))
+    fireEvent.change(await screen.findByLabelText('Category name'), {
+      target: { value: 'Week One' },
+    })
+    await act(async () => finishReload(COURSE))
+
+    expect(screen.getByLabelText('Category name')).toHaveValue('Week One')
+  })
+
+  it('reads the course only after its deletion is answered, on coming back to it', async () => {
+    const finish = holdDeletion()
+    const view = await openCourse1()
+    await deleteGeneral()
+    await waitFor(() => expect(mocks.deleteDiscordChannel).toHaveBeenCalled())
+    view.rerender(withModal(editor('course-2')))
+    await screen.findByLabelText('Category name')
+
+    mocks.getCourse.mockClear()
+    view.rerender(withModal(editor('course-1')))
+    await settle()
+    expect(mocks.getCourse).not.toHaveBeenCalled()
+
+    await finish('job-2')
+    await waitFor(() => expect(mocks.getCourse).toHaveBeenCalledTimes(1))
+  })
+
+  it("does not end the next course's deletion when the last one's is answered", async () => {
+    const finishFirst = holdDeletion()
+    const view = await openCourse1()
+    await deleteGeneral()
+    await waitFor(() =>
+      expect(mocks.deleteDiscordChannel).toHaveBeenCalledTimes(1)
+    )
+    view.rerender(withModal(editor('course-2')))
+    await screen.findByLabelText('Category name')
+
+    const finishSecond = holdDeletion()
+    await deleteGeneral()
+    await waitFor(() =>
+      expect(mocks.deleteDiscordChannel).toHaveBeenCalledTimes(2)
+    )
+    const removeLabs = () =>
+      screen.getByRole('button', { name: 'Remove channel labs' })
+    expect(removeLabs()).toBeDisabled()
+
+    await finishFirst('job-1')
+    expect(removeLabs()).toBeDisabled()
+    await finishSecond('job-2')
+    expect(removeLabs()).toBeEnabled()
+  })
+
+  it.each([
+    ['channel', 'Remove channel general', 'Remove general?', 'general'],
+    ['category', 'Remove category Week 1', 'Remove Week 1?', 'Week 1'],
+  ])(
+    'deletes no %s when the confirmation is answered over another course',
+    async (_kind, button, title, name) => {
+      const view = await openCourse1()
+      click(button)
+      await answer(title, 'Also delete from Discord')
+      await dialog(`Delete “${name}” from Discord?`)
+
+      view.rerender(withModal(editor('course-2')))
+      await screen.findByLabelText('Category name')
+      await answer(`Delete “${name}” from Discord?`, 'Delete from Discord')
+      await settle()
+
+      noDeletion()
+    }
+  )
 
   // The `Save course` button is disabled meanwhile; this is the other way to
   // `handleSave`, a tab prompt already waiting when the deletion starts.

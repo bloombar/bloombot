@@ -5200,7 +5200,7 @@
   section: §21 Server Scaffolding on the Platform
   family: SRV
   phase: 51
-  status: Backlog
+  status: In review
   review: false
 - id: WEB-83
   title: Removing a category or channel asks whether to delete it from Discord too
@@ -5217,5 +5217,5 @@
   section: §51 Courses Without Discord
   family: WEB
   phase: 51
-  status: Backlog
+  status: In review
   review: false

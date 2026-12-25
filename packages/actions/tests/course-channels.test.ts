@@ -56,11 +56,11 @@ function seedCourseWithTwoCategories(db: TestDatabase['db']) {
     { name: 'announcements', adminsOnly: true },
     db
   )
-  if (!channel) throw new Error('setup failed')
+  if (!channel?.ok) throw new Error('setup failed')
   return {
     organizationId: seeded.organizationId,
     ownerId: seeded.ownerId,
-    categoryA: { ...first.category, channels: [channel] },
+    categoryA: { ...first.category, channels: [channel.channel] },
     categoryB: second.category,
   }
 }

@@ -14974,12 +14974,19 @@ holding a recorded one.
 - **One sentence for every count**, "may be private to a student": a student category can hold an ordinary
   channel, so calling each one a private student channel would not always be true.
 - **Counts, per listed category, never names.** They live in the job result only.
-- **The flag only ever goes on through a save.** `courses.save` carries no channel ids, so `updateCourse` decides
-  by name over the whole course (SRV-16's three rules), and where in doubt marks private. Position is not used:
-  moving, renumbering and reordering all defeated it. An explicit `false` does not clear a stored flag, since a
-  client filling in defaults must not; it does mean a new or renamed row is taken at its word. The editor always
-  sends the flag. Every row of one name in a category shares it, on save and through `updateChannel`, or
-  scaffolding would create the ordinary namesake.
+- **A save compares a channel only with itself.** `courses.save` carries no channel ids, so the one channel known
+  to be the same is the one stored under the same category name and channel name, which are the names it is
+  stored under afterwards and the names scaffolding finds it by in Discord. There, private stays private. Anywhere
+  else a stated flag is believed, including `false` for a private channel that was moved or renamed. An omitted
+  one is refused when the channel could be a private one (its name is private somewhere, or some private channel
+  is no longer where it was). Nothing is inferred from position or from names elsewhere: two attempts at that
+  each lost the flag or set it wrongly. SRV-16 has the rule.
+- **The cost is a refusal** for an older tab or an assistant that omits the flag, even for a plain removal and
+  addition in one save. It says to state the flag or reload. The editor states it for every row.
+- **Every row of one name in a category shares the flag**, private winning, or scaffolding would create the
+  ordinary namesake.
+- **The legacy importer states nothing**, so a re-run that would move or drop a private channel while adding one
+  is reported as that course's conflict.
 - **Private channels travel in their own result field** (`privateChannels`). A panel loaded before the deploy
   copies what it reads in `categories` and saves it without the flag.
 - **The scaffold report does not name what may be private.** One classification (`channel-privacy.ts`) serves it
@@ -14994,16 +15001,8 @@ holding a recorded one.
   before the field (its schema is strict).
 - **The private reading of `adminsOnly` is kept** as Discord reports it, though nothing shows or applies it.
 
-**Not covered.** From a client that omits the flag (an older tab, an assistant), in one save:
-
-- a private channel renamed to a name the course already holds as ordinary;
-- a private channel renamed and moved to another category at once, with no category removed or renamed;
-- two categories swapping names, where both hold a channel of the same name, one private.
-
-The reverse cost, accepted: such a client that removes a private channel and adds another in its place gets the
-new one marked private.
-
-And otherwise:
+**Not covered.**
 
 - A channel already listed before this as ordinary stays ordinary.
 - A team category not named `… TEAMS NN` gets no channels that name people.
+- Roster import's own job result still names student channels. This predates SRV-16 and is unchanged.

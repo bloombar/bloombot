@@ -24,6 +24,30 @@ afterEach(() => {
 })
 
 describe('importConfig (MIG-2)', () => {
+  // SRV-16 — a YAML says nothing about private channels; a re-run over a
+  // course that has since gained one must still save.
+  it('re-runs over a course holding a private channel the YAML does not list', () => {
+    testDb = createTestPlatformDatabase()
+    const config = twoCourseConfig('Knowledge Kitchen')
+    const first = importConfig(config, testDb.db)
+    const [course] = courses.listCourses(first.organizationId, testDb.db)
+    const category = courses.getCourse(
+      first.organizationId,
+      course!.id,
+      testDb.db
+    )!.categories[0]!
+    courses.addCourseChannel(
+      first.organizationId,
+      category.id,
+      { name: 'team-a', adminsOnly: false, private: true },
+      testDb.db
+    )
+
+    const second = importConfig(config, testDb.db)
+
+    expect(second.courses.every((outcome) => outcome.ok)).toBe(true)
+  })
+
   it('creates one organization, one project and two courses with their roles, categories and channels', () => {
     testDb = createTestPlatformDatabase()
     const config = twoCourseConfig('Knowledge Kitchen')

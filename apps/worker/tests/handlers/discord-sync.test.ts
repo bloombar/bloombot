@@ -500,6 +500,17 @@ describe('the scaffold report never names a possibly private channel (SRV-16)', 
       category('cat-5', 'Leftover'),
     ])
     recordStudentChannel(seeded, 'c-rec')
+    // Undeclared categories holding a person's channel, by record or by name.
+    discordServer.setGuildChannels(seeded.guildId, [
+      ...discordServer.guildChannelsFor(seeded.guildId),
+      category('cat-6', 'hedy-lamarr'),
+      channel('c-hedy', 'notes', 'cat-6'),
+      category('cat-7', 'joan-clarke'),
+      channel('c-joan', 'desk', 'cat-7', {
+        permission_overwrites: [member('u-j')],
+      }),
+    ])
+    recordStudentChannel(seeded, 'c-hedy')
 
     const job = jobs.enqueueJob(
       seeded.organizationId,
@@ -534,7 +545,7 @@ describe('the scaffold report never names a possibly private channel (SRV-16)', 
     const report = JSON.parse(stored.result!) as ScaffoldReport
     expect(report.undeclaredChannels).toEqual(['lounge', 'old-stuff'])
     expect(report.undeclaredCategories).toEqual(['Leftover'])
-    expect(report.undeclaredPrivate).toBe(7)
+    expect(report.undeclaredPrivate).toBe(9)
     const everything = JSON.stringify(stored) + JSON.stringify(logger)
     for (const name of [
       'ada-lovelace',
@@ -544,9 +555,46 @@ describe('the scaffold report never names a possibly private channel (SRV-16)', 
       'edsger-dijkstra',
       'mary-jackson',
       'annie-easley',
+      'hedy-lamarr',
+      'joan-clarke',
     ]) {
       expect(everything).not.toContain(name)
     }
+  })
+})
+
+describe("the scaffold report's `temp` exemption (SRV-4, SRV-16)", () => {
+  // In a student category every other undeclared channel is only counted.
+  it('still names an undeclared `temp` where its siblings are not named', async () => {
+    const seeded = seedOrganizationWithBoundCourse(testDb.db, [
+      {
+        name: 'Web - STUDENTS 01',
+        channels: [{ name: 'start-here', adminsOnly: false }],
+      },
+    ])
+    discordServer.setGuildChannels(seeded.guildId, [
+      category('cat-1', 'Web - STUDENTS 01'),
+      channel('c-start', 'start-here', 'cat-1'),
+      channel('c-temp', 'temp', 'cat-1'),
+      channel('c-ada', 'ada-lovelace', 'cat-1'),
+    ])
+
+    const report = (await createDiscordScaffoldHandler({
+      discordRestClient: client(),
+      botToken: 'bot-token',
+    })(
+      { courseId: seeded.courseId },
+      {
+        organizationId: seeded.organizationId,
+        jobId: randomUUID(),
+        attempts: 1,
+        db: testDb.db,
+        logger: createFakeLogger(),
+      }
+    )) as ScaffoldReport
+
+    expect(report.undeclaredChannels).toEqual(['temp'])
+    expect(report.undeclaredPrivate).toBe(1)
   })
 })
 

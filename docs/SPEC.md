@@ -1524,18 +1524,26 @@ of them. A scaffold's list of channels and categories no course declares (SRV-8)
 rules above would not return as ordinary, and any undeclared category whose permissions name a person, and
 reports only how many.
 
-The flag is stored with the channel. A row saved as private is private, and so is every row of the same name in
-its category. A save that does not mark a row private is judged by name, over the whole course:
+The flag is stored with the channel. A whole-course save (`courses.save`) carries no channel ids, so only a
+channel saved under the category name and channel name it is already stored under is taken to be the same one.
+For each channel saved:
 
-1. A name already stored in that category keeps the flag it had there. A row that omits the flag altogether
-   becomes private if a private channel of that name is no longer in its own category.
-2. Otherwise, a name stored as private anywhere in the course is private.
-3. Otherwise, a row omitting the flag, with a name new to the course, is private if a private channel's name has
-   gone from the course: from that category, or from anywhere when a category has been removed or renamed.
+1. Already stored under that category and name: private stays private, whatever the save says; ordinary becomes
+   private only if the save says so.
+2. Otherwise, if the save states the flag, it is taken at its word. A client that says `false` for a private
+   channel it moved or renamed is believed.
+3. Otherwise, if the course stores a private channel of that name anywhere, or any stored private channel is
+   missing from the save under its own category and name, the whole save is refused before anything is written.
+   The refusal names the channel sent and its category, and asks for the flag or a reload.
+4. Otherwise the channel is ordinary.
 
-These cannot follow every change from a client that omits the flag: D-159 lists what they miss. Renaming through
-`courseChannels.updateChannel` keeps the flag. To drop it, remove the channel, save, and add it again.
-Duplicating a course or project (PROJ-4) and exporting a course (PORT-1) leave private channels out.
+Within one category, channels of one name always share the flag, private winning. Adding one channel
+(`courseChannels.addChannel`) without stating the flag is refused when another category has a private channel
+of its name and this one does not. Renaming one (`courseChannels.updateChannel`) keeps its flag. The editor
+states the flag for every channel. To drop it, remove the channel, save, and add it again. Duplicating a course
+or project (PROJ-4) and exporting a course (PORT-1) leave private channels out.
+
+### 22. Roster Import on the Platform
 
 #### ROST-9 A roster is imported as a file, into a job
 

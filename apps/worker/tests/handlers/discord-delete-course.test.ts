@@ -312,12 +312,13 @@ describe('another course’s student channels (SRV-13, SRV-15)', () => {
       listed.id,
       { name: 'grace', adminsOnly: false },
       testDb.db
-    )!
+    )
+    if (!added?.ok) throw new Error('setup failed')
 
     await dispatch(
       deleteDiscordChannelAction,
       {
-        channelId: added.id,
+        channelId: added.channel.id,
         channelName: 'grace',
         categoryName: STUDENTS,
         serverId: guildId,

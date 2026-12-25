@@ -865,18 +865,6 @@ export async function runDiscordScaffold(
     const declared = declaredNames.categoryNames.has(
       normalizeCategoryName(category.name)
     )
-    if (!declared) {
-      // A category that names a person may be named after them.
-      if (namesAPerson(category.permissionOverwrites ?? [], botUserId)) {
-        undeclaredPrivate += 1
-      } else {
-        undeclaredCategories.push(category.name)
-      }
-      continue
-    }
-    // Finding 3 of the rework: a channel inside a category the organization
-    // *does* declare, whose own name no course lists any more. An undeclared
-    // category's channels are covered by naming the category.
     const declaredChannelNames =
       declaredNames.channelNamesByCategory.get(
         normalizeCategoryName(category.name)
@@ -892,6 +880,23 @@ export async function runDiscordScaffold(
       guildId,
       botUserId,
     })
+    if (!declared) {
+      // A category naming a person, or holding one's channel, may be named
+      // after them.
+      if (
+        reading.recorded ||
+        reading.holdsNamed ||
+        namesAPerson(category.permissionOverwrites ?? [], botUserId)
+      ) {
+        undeclaredPrivate += 1
+      } else {
+        undeclaredCategories.push(category.name)
+      }
+      continue
+    }
+    // Finding 3 of the rework: a channel inside a category the organization
+    // *does* declare, whose own name no course lists any more. An undeclared
+    // category's channels are covered by naming the category.
     for (const channel of children) {
       const name = normalizeChannelName(channel.name)
       if (declaredChannelNames.has(name)) continue

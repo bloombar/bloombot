@@ -291,7 +291,7 @@ export const listCoursesAction: Action<
 const channelInputSchema = z.object({
   name: z.string().min(1),
   adminsOnly: z.boolean(),
-  /** SRV-16 — never created on Discord. Omitting it keeps a stored private channel private (`repos/courses.ts`'s `keepPrivateChannels`). */
+  /** SRV-16 — never created on Discord. A channel already private under this category and name stays so. Omitted for one that may have been moved or renamed, the save is refused (`repos/courses.ts`'s `resolvePrivacy`). */
   private: z.boolean().optional(),
 })
 const categoryInputSchema = z.object({
@@ -386,7 +386,7 @@ export const saveCourseAction: Action<
 > = {
   name: 'courses.save',
   description:
-    "Create or update a course in the caller's organization, replacing its categories and channels. Changing only a setting (title, roles, model, etc.) on an existing course? Use courses.updateSettings instead — this always replaces the whole category/channel list, even when the caller never touched it.",
+    "Create or update a course in the caller's organization, replacing its categories and channels. Changing only a setting (title, roles, model, etc.) on an existing course? Use courses.updateSettings instead — this always replaces the whole category/channel list, even when the caller never touched it. State each channel's `private` flag as courses.get reports it: a private channel is never created on Discord, one already private under the same category and name stays private, and a save that leaves the flag out for a channel that may be a moved or renamed private one is refused.",
   inputSchema: saveInputSchema,
   policy: {
     descriptor: { resource: 'project', access: 'write' },

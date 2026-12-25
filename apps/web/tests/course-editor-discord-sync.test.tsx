@@ -213,7 +213,7 @@ describe('CourseEditor: Sync with Discord (WEB-84)', () => {
 
     expect(
       await screen.findByText(
-        'Nothing to add here or on Discord. A sync leaves out channels private to one person and other courses’ categories.'
+        'Nothing to add here or on Discord. A sync leaves out channels private to one person, other courses’ categories and channels Bloombot can’t see.'
       )
     ).toBeInTheDocument()
     expect(saveButton()).toBeDisabled()
@@ -674,6 +674,8 @@ describe('CourseEditor: a changed role (WEB-87)', () => {
     newRoleMissing: [],
     stopped: false,
     pending: false,
+    checked: false,
+    unreachableChannels: 0,
     ...overrides,
   })
 
@@ -773,6 +775,43 @@ describe('CourseEditor: a changed role (WEB-87)', () => {
     expect(line).toBe(
       'The old students role is not in Discord, so it had no access to move.'
     )
+  })
+
+  const UNSEEN =
+    'Channels Bloombot can’t see in Discord were not changed, and the old role may still have access there.'
+
+  it.each([
+    ['moved something', { moved: { categories: 1, channels: 0 } }],
+    ['found nothing holding the old role', {}],
+  ])('warns of unseen channels after a sync that %s', async (_case, more) => {
+    await open()
+
+    const line = await syncedStatus(transfer({ checked: true, ...more }))
+
+    expect(line).toContain(UNSEEN)
+  })
+
+  it('gives no such warning when no channel was looked at', async () => {
+    await open()
+
+    const line = await syncedStatus(
+      transfer({ checked: false, oldRoleMissing: ['students'] })
+    )
+
+    expect(line).not.toContain(UNSEEN)
+  })
+
+  it.each([
+    [1, '1 channel recorded as a student’s could not be found in Discord'],
+    [3, '3 channels recorded as a student’s could not be found in Discord'],
+  ])('reports %i recorded channels not found', async (count, sentence) => {
+    await open()
+
+    const line = await syncedStatus(
+      transfer({ checked: true, unreachableChannels: count })
+    )
+
+    expect(line).toContain(`${sentence}: deleted, or hidden from Bloombot.`)
   })
 
   it('offers nobody a new role where there is none', async () => {

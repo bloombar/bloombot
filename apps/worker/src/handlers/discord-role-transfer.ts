@@ -82,6 +82,13 @@ export interface RoleTransferReport {
   stopped: boolean
   /** A role change is still waiting for a sync. */
   pending: boolean
+  /**
+   * Whether the server's channels were searched for an old role. Only those the
+   * bot can see are listed, so any others were neither changed nor counted.
+   */
+  checked: boolean
+  /** Recorded student channels not listed: deleted, or hidden from the bot. */
+  unreachableChannels: number
 }
 
 interface RoleChange {
@@ -192,6 +199,8 @@ export async function transferRoleAccess(
     newRoleMissing: [],
     stopped: false,
     pending: true,
+    checked: false,
+    unreachableChannels: 0,
   }
   /** Changes with nothing left to do once every write below has succeeded. */
   const settled: RoleChange[] = []
@@ -386,6 +395,12 @@ export async function transferRoleAccess(
         db
       )
     )
+    report.checked = true
+    // Not held pending: a deleted channel would then never let it finish.
+    const listedIds = new Set(guild.map((channel) => channel.id))
+    report.unreachableChannels = [...recorded].filter(
+      (id) => !listedIds.has(id)
+    ).length
     const channels = guild.filter((channel) => {
       if (channel.type === CHANNEL_TYPE_GUILD_CATEGORY) return false
       if (recorded.has(channel.id)) return true

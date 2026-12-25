@@ -99,6 +99,8 @@ export class FakeDiscordGuildServer {
 
   private overwriteDeleteFailureQueue: { status: number; body: unknown }[] = []
 
+  private hiddenChannelIds = new Set<string>()
+
   private constructor(server: Server) {
     this.server = server
   }
@@ -133,6 +135,33 @@ export class FakeDiscordGuildServer {
   /** Seed `guildId`'s existing channels/categories (Discord's own raw shape — `parent_id`, not `parentId`). */
   setGuildChannels(guildId: string, channels: unknown[]): void {
     this.guildChannels.set(guildId, [...channels])
+  }
+
+  /**
+   * Opt-in: channels the bot cannot view. As Discord does, the channel listing
+   * then omits them, without any error; a category stays listed while any
+   * channel in it is visible.
+   */
+  hideFromBot(...channelIds: string[]): void {
+    for (const id of channelIds) this.hiddenChannelIds.add(id)
+  }
+
+  private visibleChannels(guildId: string): unknown[] {
+    const all = (this.guildChannels.get(guildId) ?? []) as {
+      id?: string
+      type?: number
+      parent_id?: string | null
+    }[]
+    const hidden = (id: string | undefined) =>
+      id !== undefined && this.hiddenChannelIds.has(id)
+    return all.filter(
+      (channel) =>
+        !hidden(channel.id) ||
+        (channel.type === 4 &&
+          all.some(
+            (child) => child.parent_id === channel.id && !hidden(child.id)
+          ))
+    )
   }
 
   /** Seed `guildId`'s roles (Discord's own raw shape — `{ id, name, ... }`). */
@@ -220,7 +249,7 @@ export class FakeDiscordGuildServer {
     if (channelsMatch) {
       const guildId = channelsMatch[1] ?? ''
       if (req.method === 'GET') {
-        this.respondJson(res, 200, this.guildChannels.get(guildId) ?? [])
+        this.respondJson(res, 200, this.visibleChannels(guildId))
         return
       }
       if (req.method === 'POST') {

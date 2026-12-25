@@ -1461,7 +1461,8 @@ Discord server to be brought into agreement, as a job (JOB-1). The request is re
 scaffolding, and also while a deletion (SRV-13) asked for by the course, or aimed at its server, is
 unfinished. The job checks that again before it creates anything and before it reports, and then fails without
 retrying. Nothing is deleted, renamed or reordered on either side, and a listed category or channel with no
-counterpart in Discord is kept without comment. A sync only adds, with one exception: when the course's admins or
+counterpart in Discord is kept without comment. A channel the bot cannot view is not listed by Discord, so it
+is not returned. A sync only adds, with one exception: when the course's admins or
 students role has changed, it also moves that role's channel permissions (SRV-17).
 
 What the course lists and the server lacks is created, exactly as scaffolding does (SRV-1..10). What the server
@@ -1584,7 +1585,10 @@ admins-only by a scaffold or a sync. A skipped category's old role is forgotten 
 longer count it. If no old role is in the server there is nothing to move, and the change is
 forgotten. If there is no new role, or it cannot be created, nothing is removed and the change stays
 remembered. A place where Discord refuses the change for good is counted and the others are still done; the
-change stays remembered. A rate limit is waited out within a bound, and any other failure is left to the job's
+change stays remembered. Discord does not list a channel the bot cannot view, so such a channel is neither
+changed nor counted, and does not keep the change remembered. The course's recorded student channels are known,
+so those missing from the listing (deleted or hidden, which look the same) are reported by number only, and do
+not keep it remembered either. A rate limit is waited out within a bound, and any other failure is left to the job's
 retry, which carries on where it stopped. A role or server saved while the job runs stops it. The result and
 errors carry counts and category names, never a channel's.
 
@@ -3985,8 +3989,8 @@ What Discord has and the course lacks is added to the form as unsaved rows, and 
 asks for them to be reviewed and saved, since a listed category is one the bot answers in as this course
 (BOT-13). Edits made while the sync ran are kept, nothing is listed twice, and a category removed meanwhile is
 not brought back. If something found is left out for that reason, the screen says so. When there was
-nothing to add on either side, and no role change to apply (WEB-87), it says that, and that a sync leaves out channels private to one person
-and other courses' categories, since not everything skipped is counted. If the course's selected or saved server is no longer
+nothing to add on either side, and no role change to apply (WEB-87), it says that, and that a sync leaves out channels private to one person,
+other courses' categories and channels Bloombot cannot see, since not everything skipped is counted. If the course's selected or saved server is no longer
 the one read, nothing is added and the screen says why. For each listed category with channels left out, the
 screen gives the category and their number (WEB-86). A failure is shown and the form is left as it was. While a sync runs, removing a row does not offer to delete it from Discord.
 
@@ -4026,5 +4030,8 @@ it says instead that the old role keeps its access in Discord until a new role i
 hand. After a sync that had one to
 apply, the status line says how many categories and channels moved to the new role, which categories were left
 and why, how many places Discord refused, which role had nothing to move or nowhere to move it, and that people
-who have only the old role need the new one in Discord to keep access, never said of a role with no new one. It
-does not say there was nothing to add.
+who have only the old role need the new one in Discord to keep access, never said of a role with no new one.
+Whenever channels were searched for an old role, it says that channels Bloombot cannot see were not changed and
+the old role may still have access there, and how many recorded student channels were not found. It does not say
+there was nothing to add. A sync with nothing to report says what a sync leaves out, channels Bloombot cannot
+see among them.

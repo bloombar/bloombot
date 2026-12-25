@@ -423,6 +423,8 @@ describe('discordServers.sync: a changed role (SRV-17)', () => {
       newRoleMissing: [],
       stopped: false,
       pending: false,
+      checked: true,
+      unreachableChannels: 0,
     })
     expect(pending(seeded)).toEqual([null, null])
   })
@@ -1460,5 +1462,76 @@ describe('discordServers.sync: which names are remembered (SRV-17)', () => {
     const report = await scaffold(seeded)
 
     expect(report.categories[0]!.channels[0]!.adminsOnly).toBe(false)
+  })
+})
+
+// Discord leaves a channel the bot cannot view out of the listing, so there is
+// no refusal to count.
+describe('discordServers.sync: channels the bot cannot see (SRV-17)', () => {
+  it('leaves them as they are, and says it could look only at the others', async () => {
+    const seeded = seed()
+    simpleGuild(seeded)
+    discordServer.hideFromBot('c-2')
+    rename(seeded, { studentsRole: 'cohort' })
+
+    const report = await sync(seeded)
+
+    expect(idsOf(seeded, 'c-2')).toEqual([OLD_STUDENTS])
+    expect(report.roleTransfer).toMatchObject({
+      checked: true,
+      unreachableChannels: 0,
+      refused: { categories: 0, channels: 0 },
+      pending: false,
+    })
+  })
+
+  it("counts the course's recorded student channels missing from the listing, without naming them or staying pending", async () => {
+    const seeded = seed()
+    simpleGuild(seeded)
+    recordBoth(seeded)
+    // And one deleted since it was recorded, which looks the same.
+    recordStudentChannel(seeded, seeded.courseId, 'c-deleted')
+    const other = addCourse(seeded, 'Other', ['Somewhere'])
+    recordStudentChannel(seeded, other.id, 'c-theirs')
+    discordServer.hideFromBot('c-2')
+    rename(seeded, { studentsRole: 'cohort' })
+
+    const report = await sync(seeded)
+
+    expect(report.roleTransfer).toMatchObject({
+      unreachableChannels: 2,
+      pending: false,
+    })
+    expect(JSON.stringify(report)).not.toMatch(
+      /grace-hopper|c-2|c-deleted|c-theirs/
+    )
+    expect(pending(seeded)).toEqual([null, null])
+  })
+
+  it('says it looked when nothing visible held the old role', async () => {
+    const seeded = seed()
+    simpleGuild(seeded)
+    discordServer.hideFromBot('cat', 'c-1', 'c-2')
+    rename(seeded, { studentsRole: 'cohort' })
+
+    const report = await sync(seeded)
+
+    expect(report.roleTransfer).toMatchObject({
+      checked: true,
+      moved: { categories: 0, channels: 0 },
+    })
+  })
+
+  it('does not say it looked when there was no old role to move', async () => {
+    const seeded = seed()
+    discordServer.setGuildRoles(seeded.guildId, [])
+    rename(seeded, { studentsRole: 'cohort' })
+
+    const report = await sync(seeded)
+
+    expect(report.roleTransfer).toMatchObject({
+      checked: false,
+      unreachableChannels: 0,
+    })
   })
 })

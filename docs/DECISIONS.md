@@ -15060,8 +15060,12 @@ channels kept the old role's permissions.
   old name, sync, save the new one, sync.
 - **A role still holding access in a skipped shared category keeps it**, so giving that role's name to the
   students role later would open those channels to them.
-- **A place the bot cannot see** (an unlisted private channel, say) is refused on every sync, so the change stays
-  pending until somebody gives the bot access there.
+- **A channel the bot cannot view keeps the old role's access, unreported.** Discord's channel listing omits it
+  (a category is listed while any channel in it is viewable), so nothing is refused and the change is forgotten.
+  The outcome therefore always says so after looking. Give the bot access, then change back, sync, change again
+  and sync. Detecting such channels through the gateway was left out of this slice.
+- **Recorded student channels missing from the listing are counted, not waited for**: a deleted one looks the
+  same, and would keep the change pending for good. The count can include one in a server the course has left.
 - **A new role's existing permissions are not widened**: where it already has its own (from roster import, say),
   whatever more the old role had there is dropped with it.
 - **A failure while scaffolding stops the sync before any access moves**, a permanent one (a full category)

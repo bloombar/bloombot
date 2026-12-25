@@ -83,6 +83,9 @@ export function recordCoursePermissions(
           deny: [...new Set([...old.deny, ...deny])],
         }
       }
+      // The admins role was looked for, so its entry is as just seen: what it
+      // is allowed stays, or a later copy would leave it unable to post.
+      if (seen.admins && !unseen.includes('admins')) next.admins = seen.admins
       return next
     }
     const byName = new Map(

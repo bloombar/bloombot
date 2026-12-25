@@ -44,6 +44,46 @@ export interface SubjectIds {
   guildId: string
   adminsRoleId: string | undefined
   studentsRoleId: string | undefined
+  /** SRV-17 — each role's earlier ids, where a change is still to be applied. */
+  former?: { admins: string[]; students: string[] }
+}
+
+/** SRV-17 — the ids of the earlier names a role change is still waiting on. */
+function formerRoles(
+  course: ScaffoldRun['course'],
+  roles: DiscordRole[],
+  current: (string | undefined)[]
+): { admins: string[]; students: string[] } {
+  const ids = (names: string[] | null | undefined) =>
+    (names ?? [])
+      .flatMap((name) => resolveRoleId(roles, name) ?? [])
+      .filter((id) => !current.includes(id))
+  return {
+    admins: ids(course.pendingAdminsRoles),
+    students: ids(course.pendingStudentsRoles),
+  }
+}
+
+/**
+ * `overwrites` as SRV-17's pending move will leave them for the new roles: each
+ * without an entry of its own is given its earliest old role's.
+ */
+function afterMove(
+  overwrites: DiscordPermissionOverwrite[],
+  ids: SubjectIds
+): DiscordPermissionOverwrite[] {
+  let moved = overwrites
+  for (const [id, former] of [
+    [ids.adminsRoleId, ids.former?.admins],
+    [ids.studentsRoleId, ids.former?.students],
+  ] as const) {
+    if (!id || moved.some((entry) => entry.id === id)) continue
+    const [held] = (former ?? []).flatMap(
+      (old) => moved.find((entry) => entry.type === 0 && entry.id === old) ?? []
+    )
+    if (held) moved = [...moved, { ...held, id }]
+  }
+  return moved
 }
 
 /** The overwrites that are not the bot's own, as one comparable string. */
@@ -228,14 +268,12 @@ export function observePermissions({
 export function permissionReading(run: ScaffoldRun) {
   const { course, guildId, botUserId, adminsRoleId, studentsRoleId } = run
   // SRV-17 — the roles' old ids, where a change is still to be applied.
-  const formerRoleIds = [
-    ...(course.pendingAdminsRoles ?? []),
-    ...(course.pendingStudentsRoles ?? []),
-  ]
-    .flatMap((name) => resolveRoleId(run.roles, name) ?? [])
-    .filter(
-      (id) => id !== guildId && id !== adminsRoleId && id !== studentsRoleId
-    )
+  const former = formerRoles(course, run.roles, [
+    guildId,
+    adminsRoleId,
+    studentsRoleId,
+  ])
+  const formerRoleIds = [...former.admins, ...former.students]
   const observed: courses.ObservedCategory[] = []
 
   const observe = (
@@ -306,15 +344,16 @@ function moreOpenThanRecorded(
   existing: DiscordPermissionOverwrite[],
   recorded: schema.StoredPermissions | null,
   ids: SubjectIds,
-  roles: DiscordRole[],
-  adminsOnly: boolean
+  roles: DiscordRole[]
 ): boolean {
-  const wanted = recordedOverwrites(recorded, ids, { adminsOnly }).overwrites
+  const wanted = recordedOverwrites(recorded, ids).overwrites
   if (wanted.length === 0) return false
+  // What the roles will have once a waiting change has moved their access.
+  const there = afterMove(existing, ids)
   return [ids.guildId, ids.adminsRoleId, ids.studentsRoleId].some((id) => {
     if (!id) return false
     const then = allowedTo(id, ids.guildId, roles, wanted)
-    return [...allowedTo(id, ids.guildId, roles, existing)].some(
+    return [...allowedTo(id, ids.guildId, roles, there)].some(
       (name) => !then.has(name)
     )
   })
@@ -324,7 +363,8 @@ function moreOpenThanRecorded(
  * SRV-18 — the record a channel about to be created is given: its own, or its
  * category's when it has none of its own (recorded as synced, which a course
  * file writes as no permissions at all) and the category it is created in,
- * already there, is more open than that record.
+ * already there, is more open than that record. Never for an admins-only
+ * channel, which with no record is closed by SRV-3's own overwrites.
  */
 export function channelRecord(
   channel: {
@@ -339,8 +379,9 @@ export function channelRecord(
 ): { permissions: schema.StoredPermissions | null; fromCategory: boolean } {
   const fromCategory =
     existing !== undefined &&
+    !channel.adminsOnly &&
     !hasPermissions(channel.permissions) &&
-    moreOpenThanRecorded(existing, category, ids, roles, channel.adminsOnly)
+    moreOpenThanRecorded(existing, category, ids, roles)
   return {
     permissions: fromCategory ? category : (channel.permissions ?? null),
     fromCategory,
@@ -417,7 +458,8 @@ function idsOrStandIns(
   course: ScaffoldRun['course'],
   guildId: string,
   adminsRoleId: string | undefined,
-  studentsRoleId: string | undefined
+  studentsRoleId: string | undefined,
+  roles: DiscordRole[]
 ): SubjectIds {
   return {
     guildId,
@@ -425,6 +467,7 @@ function idsOrStandIns(
       course.adminsRole === null ? undefined : (adminsRoleId ?? 'admins'),
     studentsRoleId:
       course.studentsRole === null ? undefined : (studentsRoleId ?? 'students'),
+    former: formerRoles(course, roles, [guildId, adminsRoleId, studentsRoleId]),
   }
 }
 
@@ -451,7 +494,7 @@ export function requireRecordedRoles({
   const places = placesToCreate(
     course,
     existing,
-    idsOrStandIns(course, guildId, adminsRoleId, studentsRoleId),
+    idsOrStandIns(course, guildId, adminsRoleId, studentsRoleId, roles),
     roles
   )
   const missing = (
@@ -476,7 +519,7 @@ export function requireRecordedRoles({
     .join(' and its ')
   throw Object.assign(
     new Error(
-      `Nothing was created. The course’s recorded permissions include its ${named}, not in the Discord server and not able to be created. Create it in Discord, or let the bot manage roles, then sync again.`
+      `No category or channel was created. The course’s recorded permissions include its ${named}, not in the Discord server and not able to be created. Create it in Discord, or let the bot manage roles, then sync again.`
     ),
     { permanent: true }
   )
@@ -514,7 +557,8 @@ export async function checkRecordedPermissions({
       : resolveRoleId(roles, course.adminsRole),
     course.studentsRole === null
       ? undefined
-      : resolveRoleId(roles, course.studentsRole)
+      : resolveRoleId(roles, course.studentsRole),
+    roles
   )
   const applied = placesToCreate(course, existing, ids, roles).flatMap(
     ({ permissions, adminsOnly }) =>
@@ -640,9 +684,14 @@ export function recordedOverwrites(
       allow: everyone.allow,
       deny: [...new Set([...everyone.deny, 'view_channel'])],
     }
-    permissions.admins ??= {
+    // The admins role can always view it, whatever its own entry says.
+    const admins = permissions.admins ?? {
       allow: ['view_channel', 'send_messages'],
       deny: [],
+    }
+    permissions.admins = {
+      allow: [...new Set([...admins.allow, 'view_channel'])],
+      deny: admins.deny.filter((name) => name !== 'view_channel'),
     }
   }
   const subjects = {
@@ -653,7 +702,7 @@ export function recordedOverwrites(
   // A subject with no id here is a role the course does not name
   // (`requireRecordedRoles` has refused the other case). Its denies fall on
   // everyone, the closed side, and whoever had one of them through `@everyone`
-  // is allowed it back.
+  // is allowed it back: what was viewable by an allow, and posting by default.
   const folded = new Set<string>(
     (['admins', 'students'] as const)
       .filter((subject) => !subjects[subject])
@@ -668,6 +717,9 @@ export function recordedOverwrites(
       const back = everyone.allow.filter(
         (name) => folded.has(name) && !own.deny.includes(name)
       )
+      if (folded.has('send_messages') && !own.deny.includes('send_messages')) {
+        back.push('send_messages')
+      }
       if (back.length === 0) continue
       permissions[subject] = {
         allow: [...new Set([...own.allow, ...back])],

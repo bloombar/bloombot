@@ -119,7 +119,7 @@ function permissionsNotCarried(
  * apply is private; a channel with nothing takes its category's.
  */
 function countOpenToEveryone(
-  categories: ReturnType<typeof importedCategories>['categories'],
+  categories: courses.CourseWithCategories['categories'],
   named: { admins: boolean; students: boolean }
 ): number {
   let open = 0
@@ -487,7 +487,7 @@ export const importCourseAction: Action<
 
       const openToEveryone =
         (exported.discordEnabled ?? true)
-          ? countOpenToEveryone(imported.categories, {
+          ? countOpenToEveryone(course.categories, {
               admins: exported.adminsRole !== null,
               students: exported.studentsRole !== null,
             })

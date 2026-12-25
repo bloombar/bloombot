@@ -352,6 +352,66 @@ describe('courses.import (PORT-9)', () => {
     expect(result.openToEveryone).toBeUndefined()
   })
 
+  it('fills a record with no @everyone entry from its closed category', async () => {
+    const { projectId, context } = setup()
+    const access = { allow: ['view_channel', 'send_messages'], deny: [] }
+    const hidden = { allow: [], deny: ['view_channel'] }
+    const category = { everyone: hidden, admins: access, students: access }
+    const channels = [
+      {
+        name: 'news',
+        adminsOnly: false,
+        permissions: { students: { allow: [], deny: ['send_messages'] } },
+      },
+      {
+        name: 'quiet',
+        adminsOnly: false,
+        permissions: { students: { allow: [], deny: ['view_channel'] } },
+      },
+    ]
+    const filled = [
+      {
+        everyone: hidden,
+        admins: access,
+        students: { allow: ['view_channel'], deny: ['send_messages'] },
+      },
+      {
+        everyone: hidden,
+        admins: access,
+        students: { allow: [], deny: ['view_channel'] },
+      },
+    ]
+
+    const imported = await dispatch(
+      importCourseAction,
+      {
+        projectId,
+        content: file([{ name: 'Web', permissions: category, channels }]),
+      },
+      context
+    )
+    expect(
+      imported.course.categories[0]?.channels.map((c) => c.permissions)
+    ).toEqual(filled)
+    expect(imported.openToEveryone).toBeUndefined()
+
+    const saved = await dispatch(
+      saveCourseAction,
+      {
+        projectId,
+        title: 'Another',
+        enabled: false,
+        categories: [{ name: 'Other', permissions: category, channels }],
+      },
+      context
+    )
+    expect(saved).toMatchObject({
+      categories: [
+        { channels: filled.map((permissions) => ({ permissions })) },
+      ],
+    })
+  })
+
   it('imports a file from before permissions, recording none', async () => {
     const { projectId, context } = setup()
     const result = await dispatch(

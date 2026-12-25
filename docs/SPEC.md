@@ -1631,8 +1631,10 @@ With nothing recorded, creation is as before. A role the course names that canno
 to be created records something for it, fails the job before any category or channel is created, naming it. For a
 role the course does not name, its recorded denies are applied to `@everyone` instead, the other role and the bot
 keeping their access, and the places are counted. A channel with nothing of its own recorded, created in a
-category already in Discord that is more open than the category's record, is given that record as its own; this
-is counted too. An unknown name, and an allow of
+category already in Discord that is more open than the category's record (as the roles will stand once a waiting
+role change is applied), is given that record as its own; this is counted too. That never applies to an admins-only
+channel or the `temp` placeholder, and the admins role can always view an admins-only channel. A channel's record
+that says nothing of `@everyone` is completed from its category's when imported or saved. An unknown name, and an allow of
 a management power (such as managing channels, roles, webhooks, messages, threads or events, or mentioning
 everyone) for `@everyone` or students, is never recorded or applied; denies are always kept. An admins-only
 channel is never created visible to students or `@everyone`, and changing its admins-only flag clears its record.

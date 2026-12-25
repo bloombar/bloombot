@@ -65,3 +65,44 @@ export function resolvePermissions(
     }
   })
 }
+
+/**
+ * SRV-18 — a channel's record that says nothing of `@everyone` (hand-written,
+ * or saved over the API), completed from its category's: the whole entry for
+ * each subject it lacks, and the category's view for each it has unless that
+ * denies view. So a channel in a closed category stays closed to others and
+ * open to the class. A sync's record always speaks of `@everyone` and passes
+ * unchanged, as does one whose category does not. An admins-only channel is
+ * closed when it is created, whatever it records.
+ */
+export function inheritingCategory(
+  channel: {
+    adminsOnly: boolean
+    permissions?: StoredPermissions | null | undefined
+  },
+  category: StoredPermissions | null | undefined
+): StoredPermissions | null {
+  const own = channel.permissions ?? null
+  const says = own && (own.everyone ?? own.admins ?? own.students)
+  if (!says || own.everyone || channel.adminsOnly || !category?.everyone) {
+    return own
+  }
+  const filled: StoredPermissions = { ...own }
+  for (const subject of ['everyone', 'admins', 'students'] as const) {
+    const theirs = category[subject]
+    const mine = own[subject]
+    if (!theirs) continue
+    if (!mine) {
+      filled[subject] = theirs
+    } else if (
+      theirs.allow.includes('view_channel') &&
+      !mine.deny.includes('view_channel')
+    ) {
+      filled[subject] = {
+        allow: [...new Set(['view_channel', ...mine.allow])],
+        deny: mine.deny,
+      }
+    }
+  }
+  return filled
+}

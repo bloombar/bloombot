@@ -1290,7 +1290,7 @@ describe('a role the permissions name but Discord lacks (SRV-18)', () => {
     expect(stored.status).toBe('failed')
     expect(stored.attempts).toBe(1)
     expect(stored.lastError).toMatch(
-      /Nothing was created.*students role “course-students”.*Create it in Discord, or let the bot manage roles, then sync again/
+      /No category or channel was created.*students role “course-students”.*Create it in Discord, or let the bot manage roles, then sync again/
     )
     expect(guildChannels(seeded.guildId)).toEqual([])
   })
@@ -1709,6 +1709,267 @@ describe('with a change of role waiting (SRV-17, SRV-18)', () => {
   })
 })
 
+/** Gives the course's role an earlier name it used, so a move is waiting. */
+function waitingMove(seeded: Seeded, role: 'admins' | 'students', old: string) {
+  const key = role === 'admins' ? 'adminsRole' : 'studentsRole'
+  const current = storedCourse(seeded)[key]!
+  const rename = (name: string) =>
+    courses.updateCourse(
+      seeded.organizationId,
+      seeded.courseId,
+      { ...storedCourse(seeded), [key]: name },
+      testDb.db
+    )
+  rename(old)
+  courses.markRoleUsed(
+    seeded.organizationId,
+    seeded.courseId,
+    role,
+    { name: old, discordServerId: storedCourse(seeded).discordServerId },
+    testDb.db
+  )
+  rename(current)
+}
+
+const usual = {
+  everyone: entry([], ['view_channel']),
+  admins: entry(VIEW_SEND),
+  students: entry(VIEW_SEND),
+}
+
+/** A course whose category, recording `category`, is already in Discord. */
+function inExisting(
+  channels: courses.NewCourseChannel[],
+  category: courses.NewCourseCategory['permissions'],
+  overwrites: Overwrite[]
+) {
+  const seeded = seedOrganizationWithBoundCourse(testDb.db, [
+    { name: CATEGORY, permissions: category, channels },
+  ])
+  const g = seeded.guildId
+  discordServer.setGuildRoles(g, [
+    { id: 'ra', name: 'course-admins' },
+    { id: 'rs', name: 'course-students' },
+    { id: 'old', name: 'old-role' },
+  ])
+  grantBot(g)
+  discordServer.setGuildChannels(g, [
+    {
+      id: 'cat',
+      type: 4,
+      name: CATEGORY,
+      parent_id: null,
+      permission_overwrites: overwrites.map((item) =>
+        item.id === 'G' ? { ...item, id: g } : item
+      ),
+    },
+  ])
+  return seeded
+}
+
+describe('admins-only channels and a category already there (SRV-18)', () => {
+  it.each(['recorded', 'never recorded'])(
+    'are created exactly as before in an ordinary course, %s',
+    async (kind) => {
+      const seeded = seedOrganizationWithBoundCourse(testDb.db, [
+        { name: CATEGORY, channels: [open('chat')] },
+      ])
+      grantBot(seeded.guildId)
+      await sync(seeded)
+      const course = storedCourse(seeded)
+      courses.updateCourse(
+        seeded.organizationId,
+        seeded.courseId,
+        {
+          ...course,
+          categories: [
+            {
+              name: CATEGORY,
+              channels: [
+                open('chat'),
+                { name: 'staff', adminsOnly: true },
+                open('labs'),
+              ],
+            },
+          ],
+        },
+        testDb.db
+      )
+      // With nothing recorded at all there is nothing for SRV-18 to apply.
+      if (kind === 'never recorded') {
+        testDb.db.$client
+          .prepare('update course_categories set permissions = null')
+          .run()
+        testDb.db.$client
+          .prepare('update course_channels set permissions = null')
+          .run()
+      }
+
+      const report = await sync(seeded)
+
+      expect(
+        overwritesOf(seeded.guildId, 'staff', {
+          admins: 'course-admins',
+          students: 'course-students',
+        })
+      ).toEqual(
+        [
+          `bot ${bot().allow}/0`,
+          `everyone 0/${permissionBits(['view_channel'])}`,
+          `admins ${permissionBits(VIEW_SEND)}/0`,
+        ].sort()
+      )
+      expect(sentOverwrites('labs')).toBeUndefined()
+      expect(report).toEqual({
+        courseId: seeded.courseId,
+        guildId: seeded.guildId,
+        created: { categories: 0, channels: 2 },
+        categories: [],
+        privateChannels: [],
+        notListed: [],
+      })
+    }
+  )
+
+  it('never take the category’s record, however open the category is', async () => {
+    const seeded = inExisting(
+      [{ name: 'staff', adminsOnly: true }],
+      { ...usual, admins: entry(['manage_messages']) },
+      [bot()]
+    )
+
+    expect((await sync(seeded)).closedInCategory).toBeUndefined()
+    expect(sentOverwrites('staff')).toHaveLength(3)
+  })
+
+  it('always let the admins role view one with a record', async () => {
+    const seeded = seedRecorded({
+      name: 'staff',
+      adminsOnly: true,
+      permissions: { admins: entry(['manage_messages'], ['view_channel']) },
+    })
+
+    await scaffold(seeded)
+
+    const made = guildChannels(seeded.guildId).find((e) => e.name === 'staff')!
+    const role = rolesIn(seeded.guildId).find(
+      (item) => item.name === 'course-admins'
+    )!.id
+    expect(access(seeded.guildId, role, made.permission_overwrites).view).toBe(
+      true
+    )
+  })
+})
+
+describe('the existing-category rule (SRV-18)', () => {
+  it.each(['admins', 'students'] as const)(
+    'counts a category open to the %s role’s old name as more open',
+    async (role) => {
+      const seeded = inExisting(
+        [open('chat')],
+        { everyone: entry([], ['view_channel']) },
+        [bot(), over('G', [], ['view_channel']), over('old', VIEW_SEND)]
+      )
+      waitingMove(seeded, role, 'old-role')
+
+      const report = await sync(seeded)
+
+      expect(report.closedInCategory).toBe(1)
+      const made = guildChannels(seeded.guildId).find((e) => e.name === 'chat')!
+      const id = rolesIn(seeded.guildId).find(
+        (item) => item.name === `course-${role}`
+      )!.id
+      expect(access(seeded.guildId, id, made.permission_overwrites).view).toBe(
+        false
+      )
+    }
+  )
+
+  it('compares what the admins role may do', async () => {
+    const seeded = inExisting(
+      [open('chat')],
+      {
+        everyone: entry([], ['view_channel']),
+        admins: entry(['view_channel'], ['send_messages']),
+      },
+      [bot(), over('G', [], ['view_channel']), over('ra', VIEW_SEND)]
+    )
+
+    expect((await sync(seeded)).closedInCategory).toBe(1)
+  })
+
+  it('is part of the check made before anything is created', async () => {
+    const seeded = inExisting(
+      [open('chat')],
+      { everyone: entry([], ['view_channel', 'add_reactions']) },
+      [bot()]
+    )
+    grantBot(
+      seeded.guildId,
+      PERMISSION_NAMES.filter(
+        (name) => name !== 'administrator' && name !== 'add_reactions'
+      )
+    )
+    discordServer.setGuildRoles(seeded.guildId, [
+      ...rolesIn(seeded.guildId),
+      {
+        id: seeded.guildId,
+        name: '@everyone',
+        permissions: permissionBits(VIEW_SEND),
+      } as { id: string; name: string },
+    ])
+
+    await expect(sync(seeded)).rejects.toThrow(/Nothing was created/)
+  })
+
+  it('gives the placeholder no recorded permissions', async () => {
+    const seeded = inExisting([], usual, [bot()])
+
+    await sync(seeded)
+
+    expect(sentOverwrites('temp')).toBeUndefined()
+  })
+})
+
+describe('admins after an unnamed role’s deny moves to everyone (SRV-18)', () => {
+  it.each([
+    ['open', entry(VIEW_SEND), undefined],
+    ['closed', entry([], ['view_channel']), entry(['view_channel'])],
+  ])(
+    'can still post in a recreated %s channel, a generation on',
+    async (_, everyone, admins) => {
+      const seeded = seedRecorded({
+        name: 'news',
+        adminsOnly: false,
+        permissions: {
+          everyone,
+          ...(admins ? { admins } : {}),
+          students: entry(['view_channel'], ['send_messages']),
+        },
+      })
+      courses.updateCourse(
+        seeded.organizationId,
+        seeded.courseId,
+        { ...storedCourse(seeded), studentsRole: null },
+        testDb.db
+      )
+      await sync(seeded)
+      const target = await importElsewhere(seeded, 1)
+      await sync(target)
+
+      for (const { guildId } of [seeded, target]) {
+        const made = guildChannels(guildId).find((e) => e.name === 'news')!
+        const role = rolesIn(guildId).find(
+          (item) => item.name === 'course-admins'
+        )!.id
+        expect(access(guildId, role, made.permission_overwrites).send).toBe(
+          true
+        )
+      }
+    }
+  )
+})
+
 /** A small seeded generator, so a failure can be run again. */
 function seededRandom(seed: number) {
   return () => {
@@ -1791,6 +2052,7 @@ describe('a recreated place is never more open (SRV-18, random round trips)', ()
       refused: 0,
       unnamed: 0,
       hidden: 0,
+      moved: 0,
     }
 
     for (let round = 0; round < 250 && problems.length === 0; round++) {
@@ -1959,6 +2221,26 @@ describe('a recreated place is never more open (SRV-18, random round trips)', ()
                 : [bot(), over(guild, [], ['view_channel'])],
             },
           ])
+        }
+        // A change of role waiting there, the category open to the old one.
+        const movable = (['admins', 'students'] as const).filter(
+          (role) => named[role]
+        )
+        if (existing && movable.length > 0 && chance(0.6)) {
+          const role = movable[Math.floor(random() * movable.length)]!
+          seen.moved += 1
+          const old = `old-${guild}`
+          discordServer.setGuildRoles(guild, [
+            ...(rolesIn(guild) as { id: string; name: string }[]),
+            { id: old, name: 'old-role' },
+          ])
+          waitingMove(target, role, 'old-role')
+          const [category] = guildChannels(guild)
+          category!.permission_overwrites = [
+            bot(),
+            over(guild, [], ['view_channel']),
+            over(old, VIEW_SEND),
+          ]
         }
         // A destination role that cannot be made the first time.
         const refuse = chance(0.15)

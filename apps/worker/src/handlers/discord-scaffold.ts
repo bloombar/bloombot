@@ -698,7 +698,18 @@ export async function runDiscordScaffold(
   )
 
   // SRV-18 — what recorded permissions are applied to, by subject.
-  const subjectIds = { guildId, adminsRoleId, studentsRoleId }
+  const subjectIds = {
+    guildId,
+    adminsRoleId,
+    studentsRoleId,
+    // SRV-17 — what these old ids hold is about to move to the new roles.
+    former: {
+      admins: (course.pendingAdminsRoles ?? []).flatMap(
+        (name) => resolveRoleId(roles, name) ?? []
+      ),
+      students: formerStudentsRoleIds,
+    },
+  }
 
   const categoryReports: ScaffoldCategoryReport[] = []
 
@@ -895,15 +906,19 @@ export async function runDiscordScaffold(
       // admins-only channel stays one whatever was recorded.
       // A channel recorded as synced, in a category already there and more
       // open than recorded, takes the category's record as its own.
-      const given = channelRecord(
-        channel,
-        category.permissions,
-        categoryStatus === 'already_present'
-          ? categoryOverwritesObserved
-          : undefined,
-        subjectIds,
-        roles
-      )
+      // SRV-4's placeholder is no channel of the course: nothing is recorded
+      // for it.
+      const given = (category.channels as unknown[]).includes(channel)
+        ? channelRecord(
+            channel,
+            category.permissions,
+            categoryStatus === 'already_present'
+              ? categoryOverwritesObserved
+              : undefined,
+            subjectIds,
+            roles
+          )
+        : { permissions: null, fromCategory: false }
       const recorded = recordedOverwrites(given.permissions, subjectIds, {
         adminsOnly: channel.adminsOnly,
         held,

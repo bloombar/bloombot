@@ -49,7 +49,10 @@ import {
   type ConversationScope,
   type StoredPermissions,
 } from '../schema.js'
-import { resolvePermissions } from '../course-permissions.js'
+import {
+  resolvePermissions,
+  inheritingCategory,
+} from '../course-permissions.js'
 
 export {
   recordCoursePermissions,
@@ -902,7 +905,9 @@ function insertCourseCategories(
         adminsOnly: channel.adminsOnly,
         private: channel.private ?? false,
         // SRV-18 — a private channel records nothing.
-        permissions: channel.private ? null : (channel.permissions ?? null),
+        permissions: channel.private
+          ? null
+          : inheritingCategory(channel, category.permissions),
         ordering: channelIndex,
         createdAt: now,
       }

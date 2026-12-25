@@ -15145,6 +15145,14 @@ could read but not post in came back writable.
   Once the change is forgotten, a later sync records what the new role has and counts the old one as another role.
 - **Administrator passes an overwrite's deny**, which is still recorded as written, so the place is recreated more
   closed for that role.
+- **The existing-category rule leaves two things alone:** an admins-only channel, which with no record gets the
+  usual admins-only overwrites (with one, the admins role can always view it), and SRV-4's `temp` placeholder. It
+  compares what the roles will hold once a waiting role change has moved their access.
+- **A record silent on `@everyone` is completed when stored** (import or save), from its category's: the entries it
+  lacks, and the category's view for those it has unless they deny view. A sync's record always speaks of
+  `@everyone`, so passes unchanged. Where neither does, it stays as written and is counted as open.
+- **A frozen row takes the admins' entry as just seen**, allows included, so that denies moved to `@everyone` for
+  an unnamed students role do not leave a later copy read-only for the admins.
 - **Management ALLOWs** are dropped for `everyone` and `students` (the list is in `permission-names.ts`),
   including `priority_speaker`, `create_events`, `pin_messages` and `bypass_slowmode`. `create_instant_invite`
   is not treated as one. Denies are kept. The same function runs when a sync records, when a save or an import

@@ -144,6 +144,18 @@ describe('opensToEveryone', () => {
     ).toBe(true)
   })
 
+  it.each(['admins', 'students'] as const)(
+    'does not count as open what an unnamed %s role’s view deny closes',
+    (role) => {
+      expect(
+        opensToEveryone(
+          { [role]: deny },
+          { admins: true, students: true, [role]: false }
+        )
+      ).toBe(false)
+    }
+  )
+
   it('leaves it to what is inherited when nothing would be applied', () => {
     expect(opensToEveryone({}, both)).toBeUndefined()
     expect(

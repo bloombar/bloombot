@@ -225,5 +225,9 @@ export function opensToEveryone(
         permissions[subject].deny.length > 0)
   )
   if (!applied) return undefined
-  return !permissions.everyone?.deny.includes('view_channel')
+  return !PERMISSION_SUBJECTS.some(
+    (subject) =>
+      (subject === 'everyone' || !named[subject]) &&
+      permissions[subject]?.deny.includes('view_channel')
+  )
 }

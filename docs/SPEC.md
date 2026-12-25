@@ -1521,8 +1521,8 @@ appear nowhere in the result or the logs.
 
 A sync's result lists private channels apart from the others, so a panel loaded before this shows and saves none
 of them. A scaffold's list of channels and categories no course declares (SRV-8) leaves out by name whatever the
-rules above would not return as ordinary, and any undeclared category whose permissions name a person, and
-reports only how many.
+rules above would not return as ordinary, and any undeclared category that holds a recorded channel, or whose
+permissions or channels name a person, and reports only how many.
 
 The flag is stored with the channel. A whole-course save (`courses.save`) carries no channel ids, so only a
 channel saved under the category name and channel name it is already stored under is taken to be the same one.

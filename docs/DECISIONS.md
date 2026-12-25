@@ -14990,8 +14990,8 @@ holding a recorded one.
 - **Private channels travel in their own result field** (`privateChannels`). A panel loaded before the deploy
   copies what it reads in `categories` and saves it without the flag.
 - **The scaffold report does not name what may be private.** One classification (`channel-privacy.ts`) serves it
-  and the sync; the report counts the rest (`undeclaredPrivate`), including undeclared categories that name a
-  person. SRV-4's `temp` is still named.
+  and the sync; the report counts the rest (`undeclaredPrivate`), including undeclared categories that hold a
+  recorded channel or name a person, in their own permissions or a channel's. SRV-4's `temp` is still named.
 - **Restoring a deleted course keeps the flag:** soft delete and restore never rewrite channel rows.
 - **A category listing only private channels declares `temp`**, as a bare one does: with none of them on Discord
   it would otherwise be empty and hidden. Scaffold reports the skipped names in `privateNotCreated`.
@@ -15004,5 +15004,7 @@ holding a recorded one.
 **Not covered.**
 
 - A channel already listed before this as ordinary stays ordinary.
+- A save that omits the flag and leaves only an ordinary channel under a name is believed, even if a private one
+  of that name was removed or its category renamed: the ordinary one was already stored there.
 - A team category not named `… TEAMS NN` gets no channels that name people.
 - Roster import's own job result still names student channels. This predates SRV-16 and is unchanged.

@@ -5326,7 +5326,7 @@
   section: §21 Server Scaffolding on the Platform
   family: SRV
   phase: 55
-  status: Backlog
+  status: In review
   review: false
 - id: WEB-86
   title: The course editor shows which channels are private, and how many a sync
@@ -5342,5 +5342,5 @@
   section: §51 Courses Without Discord
   family: WEB
   phase: 55
-  status: Backlog
+  status: In review
   review: false

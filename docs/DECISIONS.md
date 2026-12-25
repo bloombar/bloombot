@@ -15066,6 +15066,9 @@ channels kept the old role's permissions.
   one, syncing after each save.
 - **A skipped category is not retried** once the change is forgotten. After the other course is deleted: save the
   old name, sync, save the new one, sync.
+- **A student category roster import made, which the course does not list, keeps the old admins role on the category
+  itself.** Its students' channels are moved, having permissions of their own. A channel added there by hand later
+  would copy the category's, so list the category on the course before syncing.
 - **A role still holding access in a skipped shared category keeps it**, so giving that role's name to the
   students role later would open those channels to them.
 - **A channel the bot cannot view keeps the old role's access, unreported.** Discord's channel listing omits it

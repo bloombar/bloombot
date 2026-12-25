@@ -279,6 +279,21 @@ describe('discordServers.sync: team and student channels (SRV-16)', () => {
     ])
   })
 
+  it.each(['Project rooms', 'Web - TEAMS 09'])(
+    'offers nothing from the unlisted category "%s" holding a recorded channel',
+    async (name) => {
+      const seeded = seedOrganizationWithBoundCourse(testDb.db, [])
+      discordServer.setGuildChannels(seeded.guildId, [
+        category('cat-1', name),
+        channel('c-rec', 'ada-lovelace', 'cat-1'),
+        channel('c-other', 'alan-turing', 'cat-1'),
+      ])
+      recordStudentChannel(seeded, 'c-rec')
+
+      expect((await sync(seeded)).categories).toEqual([])
+    }
+  )
+
   it('counts a student category per category, naming nothing anywhere', async () => {
     const seeded = seedOrganizationWithBoundCourse(testDb.db, [
       { name: 'Web - STUDENTS 01', channels: [] },

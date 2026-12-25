@@ -779,3 +779,53 @@ describe('deleteGuildChannel (SRV-13)', () => {
     ).rejects.toMatchObject({ status: 403, permanent: true })
   })
 })
+
+describe('deleteChannelPermissionOverwrite (SRV-17)', () => {
+  const remove = () =>
+    client.deleteChannelPermissionOverwrite('bot-token', 'chan-1', 'role-1')
+
+  it('sends DELETE for exactly the one overwrite, with the bot token', async () => {
+    await remove()
+
+    expect(server.requests).toHaveLength(1)
+    expect(server.requests[0]).toMatchObject({
+      method: 'DELETE',
+      path: '/channels/chan-1/permissions/role-1',
+      headers: expect.objectContaining({
+        authorization: 'Bot bot-token',
+      }) as unknown,
+    })
+  })
+
+  it('treats a 404 as already removed', async () => {
+    server.respondToChannelDelete({ status: 404, body: {} })
+
+    await expect(remove()).resolves.toBeUndefined()
+  })
+
+  it('throws for a 403, and carries how long a 429 asks to wait', async () => {
+    server.respondToChannelDelete({ status: 403, body: {} })
+    await expect(remove()).rejects.toMatchObject({
+      status: 403,
+      permanent: true,
+    })
+
+    server.respondToChannelDelete({ status: 429, body: { retry_after: 1.5 } })
+    await expect(remove()).rejects.toMatchObject({ retryAfterMs: 1500 })
+  })
+
+  it('carries a 429 wait from the overwrite PUT too', async () => {
+    server.respondToChannelPermissionPut({
+      status: 429,
+      body: { retry_after: 0.25 },
+    })
+
+    await expect(
+      client.putChannelPermissionOverwrite(
+        'bot-token',
+        'chan-1',
+        denyEveryoneOverwrite('guild-1')
+      )
+    ).rejects.toMatchObject({ retryAfterMs: 250 })
+  })
+})

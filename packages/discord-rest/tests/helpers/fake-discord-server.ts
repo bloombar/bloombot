@@ -424,6 +424,19 @@ export class FakeDiscordServer {
       return
     }
 
+    // SRV-17 — "Delete Channel Permission". `channelDeleteQueue` answers it
+    // too, for a test of a refusal.
+    if (req.method === 'DELETE' && permissionOverwriteMatch) {
+      const queued = this.channelDeleteQueue.shift()
+      if (queued) {
+        this.respondJson(res, queued.status, queued.body)
+        return
+      }
+      res.writeHead(204)
+      res.end()
+      return
+    }
+
     // SRV-13 — "Delete/Close Channel".
     const channelMatch = /^\/channels\/([^/]+)$/.exec(pathname ?? '')
     if (req.method === 'DELETE' && channelMatch) {

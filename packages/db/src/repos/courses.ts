@@ -30,6 +30,7 @@ import { and, eq, inArray, isNotNull, isNull, lte, or } from 'drizzle-orm'
 
 import { normalizeCategoryName } from '../category-name.js'
 import { normalizeChannelName } from '../channel-name.js'
+import { isSameRoleName, normalizeRoleName } from '../role-name.js'
 import type { Database, TransactingExecutor } from '../client.js'
 import { writeTransaction } from '../client.js'
 import {
@@ -245,7 +246,7 @@ function conflict(
   // Rework round 1: a category's insensitivity is wider than a role's —
   // `normalizeCategoryName` (BOT-13/PROJ-10) removes *every* whitespace
   // character, not only the surrounding kind a role name still tolerates
-  // (`normalizeRoleName`, below, is trim-only) — so the two fields need
+  // (`normalizeRoleName`, `role-name.ts`, is trim-only) — so the two fields need
   // different wording here, not a shared "surrounding whitespace" that
   // would understate what actually made a category name collide.
   const insensitivityDescription =
@@ -330,7 +331,7 @@ function serverResolutionConflict(
  * narrow the race between two concurrent saves).
  *
  * SRV-11: role names are compared to every candidate's own role names
- * normalized (`normalizeRoleName`, below) rather than by exact string — the
+ * normalized (`normalizeRoleName`, `role-name.ts`) rather than by exact string — the
  * same reasoning as `findSelfConflict`'s SRV-10 rework, just applied across
  * courses instead of within one. `checkRoles` (default `true`) mirrors
  * `findSelfConflict`'s own option, for the same reason: `updateCourse` skips
@@ -514,25 +515,116 @@ function findCourseNameConflict(
 }
 
 /**
- * SRV-10's own rework: `discordServers.scaffold`/`roster.import`
- * (`apps/worker`) resolve a course's role names against a Discord guild's
- * own roles case- and whitespace-insensitively (each handler's own
- * `resolveRoleId`) — the same normalization Discord's own UI effectively
- * imposes, since two roles differing only by case read as the same thing to
- * anyone administering the server by hand. `findSelfConflict`, below, has to
- * compare `adminsRole`/`studentsRole` the same way, not by exact string:
- * before this, a course naming `adminsRole: "Staff"` and
- * `studentsRole: "staff"` passed this check as two different names, and
- * `apps/worker`'s own SRV-10 role-creation code then resolved both names
- * onto the *same* Discord role — silently granting the admins-only
- * overwrite to every student. See `docs/DECISIONS.md` for the fuller
- * reasoning behind reaching into this repo from what started as a
- * worker-only slice.
+ * SRV-17 — one role's pending old name after a save changes `previous` to
+ * `next`: the first name a sync has not yet applied is kept, and changing back
+ * to it leaves nothing to do.
  */
-// PROJ-7 — `null` in, `null` out: an absent role never normalizes to a
-// string another candidate's own normalized name could accidentally equal.
-function normalizeRoleName(name: string | null): string | null {
-  return name === null ? null : name.trim().toLowerCase()
+function pendingRole(
+  pending: string | null,
+  previous: string | null,
+  next: string | null
+): string | null {
+  if (isSameRoleName(previous, next)) return pending
+  const old = pending ?? previous
+  return isSameRoleName(old, next) ? null : old
+}
+
+/**
+ * SRV-17 — the pending role columns a save writes. Read inside the save's own
+ * transaction, since a sync may be clearing them from another process. None is
+ * kept across a change of Discord server (turning Discord off or on included):
+ * the old role belongs to the server left behind.
+ */
+function pendingRoleColumns(
+  organizationId: string,
+  courseId: string,
+  next: {
+    adminsRole: string | null
+    studentsRole: string | null
+    discordEnabled: boolean
+    discordServerId: string | null
+  },
+  tx: Executor
+): { pendingAdminsRole: string | null; pendingStudentsRole: string | null } {
+  const none = { pendingAdminsRole: null, pendingStudentsRole: null }
+  const stored = tx
+    .select(courseColumns)
+    .from(courses)
+    .where(
+      and(
+        eq(courses.id, courseId),
+        eq(courses.organizationId, organizationId),
+        isNull(courses.deletedAt)
+      )
+    )
+    .get()
+  if (!stored || !stored.discordEnabled || !next.discordEnabled) return none
+
+  if (stored.discordServerId !== next.discordServerId) {
+    // Naming the server a `null` already resolved to is not a change.
+    const bindings = tx
+      .select()
+      .from(discordServerBindings)
+      .where(
+        and(
+          eq(discordServerBindings.organizationId, organizationId),
+          isNull(discordServerBindings.removedAt)
+        )
+      )
+      .all()
+    const before = pickCourseServerId(stored.discordServerId, bindings)
+    const after = pickCourseServerId(next.discordServerId, bindings)
+    const bothNamed =
+      stored.discordServerId !== null && next.discordServerId !== null
+    if (bothNamed || before !== after) return none
+  }
+
+  return {
+    pendingAdminsRole: pendingRole(
+      stored.pendingAdminsRole,
+      stored.adminsRole,
+      next.adminsRole
+    ),
+    pendingStudentsRole: pendingRole(
+      stored.pendingStudentsRole,
+      stored.studentsRole,
+      next.studentsRole
+    ),
+  }
+}
+
+/**
+ * SRV-17 — a sync has applied one role's change. Cleared only if the pending
+ * and current names are still the ones the job read, so a save made while it
+ * ran is left for the next sync. Returns whether it cleared.
+ */
+export function clearPendingRole(
+  organizationId: string,
+  courseId: string,
+  role: 'admins' | 'students',
+  read: { pending: string; current: string | null },
+  db: Executor
+): boolean {
+  const pending =
+    role === 'admins' ? courses.pendingAdminsRole : courses.pendingStudentsRole
+  const current = role === 'admins' ? courses.adminsRole : courses.studentsRole
+  const result = db
+    .update(courses)
+    .set(
+      role === 'admins'
+        ? { pendingAdminsRole: null }
+        : { pendingStudentsRole: null }
+    )
+    .where(
+      and(
+        eq(courses.id, courseId),
+        eq(courses.organizationId, organizationId),
+        eq(pending, read.pending),
+        read.current === null ? isNull(current) : eq(current, read.current)
+      )
+    )
+    .run()
+  return result.changes > 0
 }
 
 /**
@@ -1341,9 +1433,18 @@ export function updateCourse(
     )
     if (!privacy.ok) return privacy
 
+    // SRV-17 — read before the row below is overwritten.
+    const pendingRoles = pendingRoleColumns(
+      organizationId,
+      courseId,
+      { ...input, ...discord },
+      tx
+    )
+
     const courseRow = tx
       .update(courses)
       .set({
+        ...pendingRoles,
         projectId: input.projectId,
         title: input.title,
         enabled: input.enabled,
@@ -1543,9 +1644,18 @@ export function updateCourseSettings(
       if (conflictFound) return { ok: false, conflict: conflictFound }
     }
 
+    // SRV-17 — read before the row below is overwritten.
+    const pendingRoles = pendingRoleColumns(
+      organizationId,
+      courseId,
+      { ...input, ...discord },
+      tx
+    )
+
     const courseRow = tx
       .update(courses)
       .set({
+        ...pendingRoles,
         title: input.title,
         enabled: input.enabled,
         adminsRole: input.adminsRole,

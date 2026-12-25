@@ -277,6 +277,10 @@ export interface CourseSummary {
   // does not attempt role-based identification for it.
   adminsRole: string | null
   studentsRole: string | null
+  // SRV-17 — a role's former name, while a saved change to it has not been
+  // applied to Discord by a sync. Absent from an API older than this.
+  pendingAdminsRole?: string | null
+  pendingStudentsRole?: string | null
   promptId: string | null
   instructions: string | null
   model: string | null
@@ -512,6 +516,17 @@ export interface DiscordSyncResult {
   privateChannels: DiscordSyncResult['categories']
   /** SRV-16 — channels of listed categories left out; counts, never names. */
   notListed: { category: string; count: number }[]
+  /** SRV-17 — what was done about a changed role; absent when none was pending. */
+  roleTransfer?: {
+    moved: { categories: number; channels: number }
+    refused: { categories: number; channels: number }
+    skippedCategories: string[]
+    skippedChannels: number
+    oldRoleMissing: ('admins' | 'students')[]
+    newRoleMissing: ('admins' | 'students')[]
+    stopped: boolean
+    pending: boolean
+  }
 }
 
 /**

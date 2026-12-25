@@ -2,10 +2,12 @@
  * The `discordServers.sync` job handler (SRV-14): make a saved course's
  * categories and channels and its Discord server agree, by adding only.
  *
- * To Discord it is exactly the scaffold (`runDiscordScaffold`). From Discord it
- * writes nothing: it returns what the server has and the course lacks, and the
- * panel adds that to the form for the person to review and save — a listed
- * category is one the bot answers in as this course.
+ * To Discord it is the scaffold (`runDiscordScaffold`) and then, when a role
+ * was changed since the last sync, the move of that role's channel access
+ * (`discord-role-transfer.ts`, SRV-17 — the one thing a sync takes away).
+ * From Discord it stores nothing: it returns what the server has and the
+ * course lacks, and the panel adds that to the form for the person to review
+ * and save — a listed category is one the bot answers in as this course.
  *
  * Privacy: a student's private channel is often named after the student, so
  * such a channel is never named in the result, not even as "skipped". Nothing
@@ -38,6 +40,11 @@ import type { JobContext, JobHandler } from '@bloombot/jobs'
 
 import { namesAPerson, readCategory } from './channel-privacy.js'
 import { DISCORD_DELETE_JOB_KIND } from './discord-delete.js'
+import {
+  refuseSwappedRoles,
+  transferRoleAccess,
+  type RoleTransferReport,
+} from './discord-role-transfer.js'
 import {
   parsePayload,
   runDiscordScaffold,
@@ -92,6 +99,8 @@ export interface DiscordSyncReport {
   privateChannels: ImportableCategory[]
   /** Channels of listed categories that were left out, counted per category. */
   notListed: NotListed[]
+  /** SRV-17 — what was done about a changed role. Absent when none was pending. */
+  roleTransfer?: RoleTransferReport
 }
 
 function countCreated(report: ScaffoldReport): DiscordSyncReport['created'] {
@@ -105,7 +114,12 @@ function countCreated(report: ScaffoldReport): DiscordSyncReport['created'] {
 }
 
 export function createDiscordSyncHandler(
-  deps: DiscordScaffoldHandlerDependencies
+  deps: DiscordScaffoldHandlerDependencies & {
+    /** SRV-17 — bounds the rate-limit waiting while moving a role's access. */
+    rateLimitBudgetMs?: number
+    /** Test-only override. */
+    rateLimitMinWaitMs?: number
+  }
 ): JobHandler {
   return async (
     rawPayload: unknown,
@@ -137,6 +151,8 @@ export function createDiscordSyncHandler(
     // Before anything is created: the course's own deletions, and those aimed
     // at its server.
     const before = courses.getCourse(organizationId, payload.courseId, db)
+    // SRV-17 — likewise before anything is created.
+    if (before) refuseSwappedRoles(before)
     const resolution =
       before &&
       discordServers.resolveCourseDiscordServer(
@@ -148,8 +164,12 @@ export function createDiscordSyncHandler(
       resolution?.ok ? resolution.binding?.serverId : undefined
     )
 
-    const { report, course, guildId, botUserId, studentsRoleId } =
-      await runDiscordScaffold(deps, payload, context)
+    const run = await runDiscordScaffold(deps, payload, context)
+    const { report, course, guildId, botUserId, studentsRoleId } = run
+
+    // SRV-17 — before the server is read again, so that what is imported
+    // reflects the access as it now is.
+    const transfer = await transferRoleAccess(deps, run, rawPayload, context)
 
     // Read again, so what this run just created is judged as it now is.
     const guild = await deps.discordRestClient.listGuildChannels(
@@ -250,6 +270,9 @@ export function createDiscordSyncHandler(
       categories.push({ name: listed?.name ?? category.name, channels })
     }
 
+    // Last, so that a retry of anything above still knows there was a change.
+    transfer?.finish()
+
     return {
       courseId: course.id,
       guildId,
@@ -257,6 +280,7 @@ export function createDiscordSyncHandler(
       categories,
       privateChannels,
       notListed,
+      ...(transfer ? { roleTransfer: transfer.report } : {}),
     }
   }
 }

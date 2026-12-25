@@ -64,6 +64,67 @@ function notListedSentence({
 }
 
 /**
+ * SRV-17/WEB-87 — what a sync did about a changed role: always at least one
+ * sentence, so that "nothing to add" is never said of such a sync.
+ */
+function roleSentences({
+  moved,
+  refused,
+  skippedCategories,
+  skippedChannels,
+  oldRoleMissing,
+  newRoleMissing,
+  stopped,
+  pending,
+}: NonNullable<DiscordSyncOutcome['roleTransfer']>): string[] {
+  const sentences: string[] = []
+  const anyMoved = moved.categories + moved.channels > 0
+  if (anyMoved) {
+    sentences.push(
+      `Moved access in ${counted(moved.categories, moved.channels)} to the new role.`
+    )
+  }
+  for (const category of skippedCategories) {
+    sentences.push(
+      `Access in “${category}” was left as it was, because another course lists that category too.`
+    )
+  }
+  if (skippedChannels > 0) {
+    sentences.push(
+      `Access was left as it was in ${counted(0, skippedChannels)} belonging to another course’s students.`
+    )
+  }
+  if (refused.categories + refused.channels > 0) {
+    sentences.push(
+      `Discord refused the change in ${counted(refused.categories, refused.channels)}. Check the bot’s permissions there, then sync again.`
+    )
+  }
+  for (const role of newRoleMissing) {
+    sentences.push(
+      `The old ${role} role keeps its access: there is no new ${role} role in Discord to give it to.`
+    )
+  }
+  for (const role of oldRoleMissing) {
+    sentences.push(
+      `The old ${role} role is not in Discord, so it had no access to move.`
+    )
+  }
+  if (stopped) {
+    sentences.push(
+      'The course’s roles or server changed during the sync, so moving access stopped. Sync again.'
+    )
+  }
+  if (anyMoved || pending) {
+    sentences.push(
+      'People who have only the old role need the new one in Discord to keep access.'
+    )
+  }
+  return sentences.length > 0
+    ? sentences
+    : ['No channel needed its access moved to the new role.']
+}
+
+/**
  * With nothing to report, it says what a sync always leaves out rather than
  * that both sides agree: the job does not count everything it skips.
  */
@@ -74,6 +135,7 @@ function outcomeSentence({
   notListed,
   serverChanged,
   created,
+  roleTransfer,
 }: DiscordSyncOutcome): string {
   const sentences: string[] = []
   if (created.categories + created.channels > 0) {
@@ -95,6 +157,7 @@ function outcomeSentence({
       'Some of what Discord has was not added, because its category was removed or renamed here. Sync again to look for it.'
     )
   }
+  if (roleTransfer) sentences.push(...roleSentences(roleTransfer))
   sentences.push(...notListed.map(notListedSentence))
   return sentences.length > 0
     ? sentences.join(' ')

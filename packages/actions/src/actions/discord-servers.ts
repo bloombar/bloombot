@@ -207,7 +207,7 @@ export const syncDiscordServerAction: Action<
 > = {
   name: 'discordServers.sync',
   description:
-    "Create a course's declared categories and channels that its Discord server lacks, and report those the server has and the course does not list (SRV-14), as a background job. Nothing on either side is deleted, renamed or stored in the course.",
+    "Create a course's declared categories and channels that its Discord server lacks, and report those the server has and the course does not list (SRV-14), as a background job. After a change of the admins or students role it also moves that role's channel access to the new role (SRV-17). No category, channel or role is deleted or renamed, and nothing found on the server is stored in the course.",
   inputSchema: scaffoldInputSchema,
   policy: {
     descriptor: { resource: 'course', access: 'write' },

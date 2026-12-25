@@ -248,7 +248,7 @@ function normalizeName(name: string): string {
  * above, not redefined here.
  */
 
-function resolveRoleId(
+export function resolveRoleId(
   roles: { id: string; name: string }[],
   roleName: string
 ): string | undefined {
@@ -403,7 +403,10 @@ export interface ScaffoldRun {
   course: CourseWithCategories
   guildId: string
   botUserId: string
+  adminsRoleId: string | undefined
   studentsRoleId: string | undefined
+  /** The guild's roles, including any this run created. */
+  roles: { id: string; name: string }[]
 }
 
 /**
@@ -926,6 +929,8 @@ export async function runDiscordScaffold(
     course,
     guildId,
     botUserId,
+    adminsRoleId,
     studentsRoleId,
+    roles,
   }
 }

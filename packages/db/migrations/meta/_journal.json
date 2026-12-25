@@ -309,6 +309,13 @@
       "when": 1798217172218,
       "tag": "0043_ancient_thunderbolt",
       "breakpoints": true
+    },
+    {
+      "idx": 44,
+      "version": "6",
+      "when": 1798220408908,
+      "tag": "0044_puzzling_cerise",
+      "breakpoints": true
     }
   ]
 }

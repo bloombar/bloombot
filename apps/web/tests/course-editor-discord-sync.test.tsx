@@ -660,3 +660,118 @@ describe('CourseEditor: Sync with Discord (WEB-84)', () => {
     expect(reviewMessage()).not.toBeInTheDocument()
   })
 })
+
+describe('CourseEditor: a changed role (WEB-87)', () => {
+  const PENDING = { ...COURSE, pendingStudentsRole: 'pupils' }
+  const note = () => screen.queryByText(/has not reached Discord yet/)
+
+  const transfer = (overrides: Record<string, unknown> = {}) => ({
+    moved: { categories: 0, channels: 0 },
+    refused: { categories: 0, channels: 0 },
+    skippedCategories: [],
+    skippedChannels: 0,
+    oldRoleMissing: [],
+    newRoleMissing: [],
+    stopped: false,
+    pending: false,
+    ...overrides,
+  })
+
+  /** Runs a sync that found nothing to add, and returns the status line. */
+  async function syncedStatus(roleTransfer: ReturnType<typeof transfer>) {
+    mocks.getJobStatus.mockResolvedValue(
+      job('succeeded', { ...FOUND, categories: [], roleTransfer })
+    )
+    fireEvent.click(button())
+    const line = await screen.findByText(
+      (_text, element) =>
+        element?.getAttribute('role') === 'status' &&
+        /role/.test(element.textContent ?? '')
+    )
+    return line.textContent
+  }
+
+  it('says a saved change has not reached Discord, only while one waits', async () => {
+    mocks.getCourse.mockResolvedValue(PENDING)
+    await open()
+    expect(note()).toBeInTheDocument()
+  })
+
+  it('says nothing when none waits', async () => {
+    await open()
+    expect(note()).not.toBeInTheDocument()
+  })
+
+  it('says nothing for a course without Discord', async () => {
+    mocks.getCourse.mockResolvedValue({
+      ...PENDING,
+      discordEnabled: false,
+      discordServerId: null,
+    })
+    renderWithModal(editor('course-1'))
+    await screen.findByLabelText('Category name')
+    expect(note()).not.toBeInTheDocument()
+  })
+
+  it('shows it once a save returns a change still waiting', async () => {
+    await open()
+    mocks.saveCourse.mockResolvedValue(PENDING)
+    fireEvent.change(screen.getByLabelText('Students role'), {
+      target: { value: 'cohort' },
+    })
+    fireEvent.click(saveButton())
+
+    await waitFor(() => expect(note()).toBeInTheDocument())
+  })
+
+  it('reports what moved and what people need, and drops the note', async () => {
+    mocks.getCourse.mockResolvedValueOnce(PENDING)
+    await open()
+
+    const line = await syncedStatus(
+      transfer({ moved: { categories: 1, channels: 2 } })
+    )
+
+    expect(line).toBe(
+      'Moved access in 1 category and 2 channels to the new role. People who have only the old role need the new one in Discord to keep access.'
+    )
+    await waitFor(() => expect(note()).not.toBeInTheDocument())
+  })
+
+  it('reports what was skipped and refused, and keeps the note', async () => {
+    mocks.getCourse.mockResolvedValue(PENDING)
+    await open()
+
+    const line = await syncedStatus(
+      transfer({
+        refused: { categories: 0, channels: 1 },
+        skippedCategories: ['Week 1'],
+        skippedChannels: 2,
+        newRoleMissing: ['students'],
+        stopped: true,
+        pending: true,
+      })
+    )
+
+    expect(line).toContain(
+      'Access in “Week 1” was left as it was, because another course lists that category too.'
+    )
+    expect(line).toContain('2 channels belonging to another course’s students.')
+    expect(line).toContain('Discord refused the change in 1 channel.')
+    expect(line).toContain('there is no new students role in Discord')
+    expect(line).toContain('Sync again.')
+    expect(line).toContain('People who have only the old role')
+    expect(line).not.toContain('Nothing to add')
+    expect(note()).toBeInTheDocument()
+  })
+
+  it('never says there was nothing to add when a role was looked at', async () => {
+    await open()
+
+    const line = await syncedStatus(transfer({ oldRoleMissing: ['students'] }))
+
+    expect(line).toBe(
+      'The old students role is not in Discord, so it had no access to move.'
+    )
+  })
+})

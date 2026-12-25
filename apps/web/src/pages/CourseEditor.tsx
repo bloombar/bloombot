@@ -494,6 +494,11 @@ function blankForm() {
   }
 }
 
+/** SRV-17 — whether either role's saved change still waits for a sync. */
+function isRolePending(course: Course): boolean {
+  return Boolean(course.pendingAdminsRole ?? course.pendingStudentsRole)
+}
+
 function formFromCourse(course: Course) {
   return {
     title: course.title,
@@ -960,6 +965,10 @@ export function CourseEditor({
       ? form.discordServerId
       : undefined
 
+  // SRV-17/WEB-87 — a saved role change no sync has applied yet. The server's
+  // to decide, so it is taken only from a course just read or saved.
+  const [roleChangePending, setRoleChangePending] = useState(false)
+
   // SRV-14/WEB-84
   const sync = useDiscordSync<EditableCategory[]>({
     organizationId,
@@ -972,6 +981,17 @@ export function CourseEditor({
       deletingFromDiscord ||
       unconfirmedDeletion !== undefined,
     apply: (result, asked) => {
+      // SRV-17 — read the course again rather than trust the job's answer,
+      // which a save made since may have overtaken.
+      if (result.roleTransfer && courseId !== undefined) {
+        getCourse(organizationId, courseId).then(
+          (course) => {
+            if (isCurrentVisit()) setRoleChangePending(isRolePending(course))
+          },
+          // The note stays as it was; reloading the page reads it again.
+          () => undefined
+        )
+      }
       const merge = (categories: EditableCategory[]) =>
         mergeDiscordStructure(categories, asked, foundInDiscord(result), newKey)
       // Another server's channels must not be listed for this one.
@@ -1050,6 +1070,7 @@ export function CourseEditor({
       setLoadError(undefined)
       setLoading(false)
       setAiApprovedAt(undefined)
+      setRoleChangePending(false)
       return
     }
     setLoading(true)
@@ -1066,6 +1087,7 @@ export function CourseEditor({
         setForm(loaded)
         setBaseline(loaded)
         setAiApprovedAt(course.aiApprovedAt)
+        setRoleChangePending(isRolePending(course))
         setLoading(false)
       },
       (caught: unknown) => {
@@ -1236,6 +1258,7 @@ export function CourseEditor({
       if (!isCurrentVisit()) return undefined
       const savedForm = formFromCourse(saved)
       setForm(savedForm)
+      setRoleChangePending(isRolePending(saved))
       // WEB-16: a successful save clears the dirty state — the form now
       // agrees with the server again, the same reason `setForm` above is
       // set from `saved` rather than left as whatever was typed.
@@ -1653,6 +1676,7 @@ export function CourseEditor({
       const loaded = formFromCourse(course)
       setForm(loaded)
       setBaseline(loaded)
+      setRoleChangePending(isRolePending(course))
       unconfirmedDeletionRef.current = false
       setUnconfirmedDeletion(undefined)
       setDiscordDeleteError(undefined)
@@ -2029,6 +2053,13 @@ export function CourseEditor({
           />
         </FormField>
       </div>
+      {/* WEB-87 */}
+      {roleChangePending && baseline.discordEnabled && (
+        <p className="text-sm text-warning-600">
+          A saved role change has not reached Discord yet. Sync with Discord to
+          apply it.
+        </p>
+      )}
     </>
   )
 

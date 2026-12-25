@@ -92,6 +92,7 @@ export class FakeDiscordGuildServer {
   // so a fake that reuses them is modelling something Discord never does.
   private readonly channelIdPrefix = randomUUID().slice(0, 8)
   private nextChannelId = 1
+  private nextRoleId = 1
   private channelCreateFailureQueue: { status: number; body: unknown }[] = []
   private permissionPutFailureQueue: { status: number; body: unknown }[] = []
 
@@ -99,6 +100,8 @@ export class FakeDiscordGuildServer {
     status: number
     body: unknown
   } | null)[] = []
+
+  private overwriteDeleteFailureQueue: { status: number; body: unknown }[] = []
 
   private constructor(server: Server) {
     this.server = server
@@ -164,6 +167,11 @@ export class FakeDiscordGuildServer {
     this.channelDeleteFailureQueue.push({ status, body })
   }
 
+  /** `guildId`'s roles as they stand now, including any a run created. */
+  guildRolesFor(guildId: string): unknown[] {
+    return this.guildRoles.get(guildId) ?? []
+  }
+
   /** `guildId`'s channels/categories as they stand right now — including anything a create call has appended since `setGuildChannels`, and with a `GUILD_TEXT` channel's name already slugged — the same escape hatch `packages/discord-rest`'s own `FakeDiscordServer#guildChannelsFor` provides, for a test that wants to assert on the guild's actual state rather than only on `requests`/`writeRequests()`. */
   guildChannelsFor(guildId: string): unknown[] {
     return this.guildChannels.get(guildId) ?? []
@@ -172,6 +180,11 @@ export class FakeDiscordGuildServer {
   /** Every `POST`/`PATCH`/`DELETE` this fake has ever received — a test's own structural proof, alongside `DiscordRestClient`'s own missing methods, that SRV-8 held: no delete call of any kind reached even a fake willing to record one. */
   writeRequests(): RecordedRequest[] {
     return this.requests.filter((request) => request.method !== 'GET')
+  }
+
+  /** SRV-17 — queue one failure for a `DELETE /channels/{id}/permissions/{id}`. */
+  failNextOverwriteDelete(status: number, body: unknown): void {
+    this.overwriteDeleteFailureQueue.push({ status, body })
   }
 
   private async handle(
@@ -255,6 +268,21 @@ export class FakeDiscordGuildServer {
       return
     }
 
+    // SRV-10 — a role the guild lacks is created, as the worker's fake does.
+    if (req.method === 'POST' && rolesMatch) {
+      const guildId = rolesMatch[1] ?? ''
+      const created = {
+        id: `role-${this.channelIdPrefix}-${this.nextRoleId++}`,
+        ...parsedBody,
+      }
+      this.guildRoles.set(guildId, [
+        ...(this.guildRoles.get(guildId) ?? []),
+        created,
+      ])
+      this.respondJson(res, 200, created)
+      return
+    }
+
     // ROST-10/ROST-11 — paginated the same way
     // `packages/discord-rest/tests/helpers/fake-discord-server.ts`'s own
     // `/guilds/{id}/members` route is, so a test can prove
@@ -320,6 +348,30 @@ export class FakeDiscordGuildServer {
           permission_overwrites: [...withoutTarget, overwrite],
         }
         this.guildChannels.set(guildId, updatedChannels)
+        break
+      }
+      res.writeHead(204)
+      res.end()
+      return
+    }
+
+    // SRV-17 — "Delete Channel Permission": one target's overwrite, nothing
+    // else.
+    if (req.method === 'DELETE' && permissionOverwriteMatch) {
+      const queuedFailure = this.overwriteDeleteFailureQueue.shift()
+      if (queuedFailure) {
+        this.respondJson(res, queuedFailure.status, queuedFailure.body)
+        return
+      }
+      const [, channelId, targetId] = permissionOverwriteMatch
+      for (const channels of this.guildChannels.values()) {
+        const channel = channels.find(
+          (entry) => (entry as { id?: string }).id === channelId
+        ) as { permission_overwrites?: { id: string }[] } | undefined
+        if (!channel) continue
+        channel.permission_overwrites = (
+          channel.permission_overwrites ?? []
+        ).filter((entry) => entry.id !== targetId)
         break
       }
       res.writeHead(204)

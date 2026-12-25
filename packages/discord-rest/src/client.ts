@@ -23,6 +23,10 @@
  * SRV-8's "never delete or edit": nothing about a member's own
  * roles or nickname is written by this call or any caller of it.
  *
+ * SRV-17 adds `deleteChannelPermissionOverwrite`, which removes one role's
+ * overwrite from a channel once the course's new role holds its access; only
+ * `apps/worker/src/handlers/discord-role-transfer.ts` calls it.
+ *
  * SRV-8 ("scaffolding never deletes") is kept by what each caller may use:
  * nothing here renames or edits a category or channel, and the one method that
  * removes one, `deleteGuildChannel` (SRV-13), exists only for a person's own
@@ -74,6 +78,7 @@ import {
   postForm,
   postJson,
   putJson,
+  type JsonResponse,
   type RequestOptions,
 } from './http.js'
 import type { DiscordGuildSummary } from './permissions.js'
@@ -132,7 +137,7 @@ export class DiscordRequestError extends Error {
    */
   readonly permanent: boolean
 
-  /** How long Discord asked to be left alone before trying again (a `429`), when it said. Set only by `deleteGuildChannel` (SRV-13). */
+  /** How long Discord asked to be left alone before trying again (a `429`), when it said. Set by `deleteGuildChannel` (SRV-13) and the two overwrite writes a role change uses (SRV-17). */
   retryAfterMs?: number
 
   constructor(status: number, body: unknown) {
@@ -399,16 +404,28 @@ export interface DiscordRestClient {
    * about the channel — no `name`, no `parentId`, nothing that could rename,
    * move or delete it.
    *
-   * `roster-import.ts` is this method's only caller today: repairing a
-   * pre-existing student category's `@everyone` denial or admins-role grant
-   * when this run adopts one it did not create itself (ROST-15) — a
-   * category `discordServers.scaffold`'s own SRV-9 repair never sees, since
-   * it is never declared in `course.categories` at all.
+   * Its callers: `roster-import.ts`, repairing a pre-existing student
+   * category's `@everyone` denial or admins-role grant when it adopts one
+   * it did not create (ROST-15), and `discord-role-transfer.ts`, giving a
+   * course's new role the old one's access (SRV-17).
    */
   putChannelPermissionOverwrite(
     botToken: string,
     channelId: string,
     overwrite: DiscordPermissionOverwrite
+  ): Promise<void>
+
+  /**
+   * SRV-17: remove one target's own overwrite from a channel or category —
+   * `DELETE /channels/{channelId}/permissions/{overwriteId}`. It takes that
+   * target's `allow`/`deny` away and nothing else; the role or member itself
+   * is untouched. A `404` resolves as success: there is nothing left to
+   * remove. `discord-role-transfer.ts` is its only caller.
+   */
+  deleteChannelPermissionOverwrite(
+    botToken: string,
+    channelId: string,
+    overwriteId: string
   ): Promise<void>
 
   /**
@@ -665,6 +682,22 @@ function parseGuildMemberList(body: unknown): DiscordGuildMember[] {
   return body
     .map(parseGuildMember)
     .filter((member): member is DiscordGuildMember => member !== undefined)
+}
+
+/** A refused call's error, carrying how long a `429` asked to be left alone. */
+function requestError(response: JsonResponse): DiscordRequestError {
+  const error = new DiscordRequestError(response.status, response.body)
+  if (response.status === 429) {
+    // Discord says how long in the body; the header is the fallback.
+    const inBody = (response.body as { retry_after?: unknown } | null)
+      ?.retry_after
+    const seconds =
+      typeof inBody === 'number' ? inBody : response.retryAfterSeconds
+    if (seconds !== undefined) {
+      error.retryAfterMs = Math.ceil(seconds * 1000)
+    }
+  }
+  return error
 }
 
 /** Build a `DiscordRestClient` backed by the real Discord API (or a loopback fake standing in for it, via `apiBase`/`oauthBase`/`fetchFn`). */
@@ -943,9 +976,21 @@ export function createDiscordRestClient(
         },
         requestOptions
       )
-      if (!response.ok) {
-        throw new DiscordRequestError(response.status, response.body)
-      }
+      if (!response.ok) throw requestError(response)
+    },
+
+    async deleteChannelPermissionOverwrite(
+      botToken,
+      channelId,
+      overwriteId
+    ): Promise<void> {
+      const response = await deleteRequest(
+        `${apiBase}/channels/${channelId}/permissions/${overwriteId}`,
+        `Bot ${botToken}`,
+        requestOptions
+      )
+      if (response.ok || response.status === 404) return
+      throw requestError(response)
     },
 
     async deleteGuildChannel(botToken, channelId): Promise<void> {
@@ -955,18 +1000,7 @@ export function createDiscordRestClient(
         requestOptions
       )
       if (response.ok || response.status === 404) return
-      const error = new DiscordRequestError(response.status, response.body)
-      if (response.status === 429) {
-        // Discord says how long in the body; the header is the fallback.
-        const inBody = (response.body as { retry_after?: unknown } | null)
-          ?.retry_after
-        const seconds =
-          typeof inBody === 'number' ? inBody : response.retryAfterSeconds
-        if (seconds !== undefined) {
-          error.retryAfterMs = Math.ceil(seconds * 1000)
-        }
-      }
-      throw error
+      throw requestError(response)
     },
 
     async createGuildRole(botToken, guildId, input): Promise<DiscordRole> {

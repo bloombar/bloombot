@@ -97,6 +97,8 @@ export class FakeDiscordGuildServer {
     body: unknown
   } | null)[] = []
 
+  private overwriteDeleteFailureQueue: { status: number; body: unknown }[] = []
+
   private constructor(server: Server) {
     this.server = server
   }
@@ -151,6 +153,11 @@ export class FakeDiscordGuildServer {
   /** Queue one failure response for the next `PUT /channels/{id}/permissions/{id}` — rework finding 5: proves a failed access-repair is caught and reported per row, the same as a failed create. */
   failNextPermissionPut(status: number, body: unknown): void {
     this.permissionPutFailureQueue.push({ status, body })
+  }
+
+  /** SRV-17 — queue one failure for a `DELETE /channels/{id}/permissions/{id}`. */
+  failNextOverwriteDelete(status: number, body: unknown): void {
+    this.overwriteDeleteFailureQueue.push({ status, body })
   }
 
   /** Queue one failure response for the next `POST /guilds/{id}/roles` — SRV-10 requirement 6: a bot missing Manage Roles gets a 403 that must be reported and must not abort the rest of the run. */
@@ -369,6 +376,30 @@ export class FakeDiscordGuildServer {
           permission_overwrites: [...withoutTarget, overwrite],
         }
         this.guildChannels.set(guildId, updatedChannels)
+        break
+      }
+      res.writeHead(204)
+      res.end()
+      return
+    }
+
+    // SRV-17 — "Delete Channel Permission": one target's overwrite, nothing
+    // else.
+    if (req.method === 'DELETE' && permissionOverwriteMatch) {
+      const queuedFailure = this.overwriteDeleteFailureQueue.shift()
+      if (queuedFailure) {
+        this.respondJson(res, queuedFailure.status, queuedFailure.body)
+        return
+      }
+      const [, channelId, targetId] = permissionOverwriteMatch
+      for (const channels of this.guildChannels.values()) {
+        const channel = channels.find(
+          (entry) => (entry as { id?: string }).id === channelId
+        ) as { permission_overwrites?: { id: string }[] } | undefined
+        if (!channel) continue
+        channel.permission_overwrites = (
+          channel.permission_overwrites ?? []
+        ).filter((entry) => entry.id !== targetId)
         break
       }
       res.writeHead(204)

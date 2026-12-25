@@ -314,6 +314,12 @@ export const courses = sqliteTable(
     // role-less courses never collide with each other).
     adminsRole: text('admins_role'),
     studentsRole: text('students_role'),
+    // SRV-17 — the name a role had before a saved change that no Discord sync
+    // has applied yet, per role; `null` when there is none. The sync moves
+    // that role's channel access to the current one and clears this
+    // (`repos/courses.ts#pendingRole` is the only other writer).
+    pendingAdminsRole: text('pending_admins_role'),
+    pendingStudentsRole: text('pending_students_role'),
     // CFG-2 / D-3 — answering settings. All nullable, and nullable means "not
     // configured, fall back to the platform default": no default value is
     // invented here, the same reasoning D-10 already applied to the YAML

@@ -15008,3 +15008,43 @@ holding a recorded one.
   of that name was removed or its category renamed: the ordinary one was already stored there.
 - A team category not named `… TEAMS NN` gets no channels that name people.
 - Roster import's own job result still names student channels. This predates SRV-16 and is unchanged.
+
+---
+
+## D-160 — SRV-17: a sync carries a changed admins or students role to Discord
+
+**Problem.** A saved new role was created by the next sync and used for new channels only. Existing categories and
+channels kept the old role's permissions.
+
+**Choice.**
+
+- **The old name is stored** (`courses.pending_admins_role`, `pending_students_role`), by the two repository
+  writers of an existing course, so every route records it. The first unapplied name is kept; changing back, or a
+  change of Discord server (off and on included), forgets it. Naming the only server where none was named is not
+  a change. The columns are read like any other, so `courses.get` returns them.
+- **The sync moves overwrites, not members or roles.** Grant first, remove after. Channels go before their
+  categories, because Discord carries a category's permission change into channels still synced with it.
+- **Every category of a listed name is moved**, as the bot answers in each of them.
+- **Another course's category is left alone**, so a copy of last term's course with new roles does not take over
+  last term's channels. A skipped category does not keep the change pending.
+- **A swapped name is refused**, since moving it would take one group's access or give it to the other. So is a
+  pair of roles that shared one old name (possible only for courses saved before SRV-11).
+- **The change is forgotten last**, by compare-and-set on the old and current names, after everything else in the
+  job has succeeded. The places moved are kept in the job payload, so a retry's counts include them.
+- **A refusal keeps the change pending.** So does a missing new role. `401` is not counted as a refusal: it is
+  the bot token, and the job fails.
+- **Limits.** Rate limits are waited out up to 60 seconds per attempt. About 200 channels is some 400 writes,
+  which is expected to fit the 240-second handler timeout and 300-second lease at ordinary Discord latency; it has
+  not been measured against Discord. The panel polls until the job settles.
+
+**Not covered.**
+
+- **Roles changed before this shipped** have no stored old name. Workaround: save the old name, then save the new
+  one, then sync.
+- **A second change after a sync that only partly finished** keeps the first name, so places already moved to the
+  middle name are not moved again; changing back to the first name forgets the change with places still on the new
+  one. Syncing before changing again, or saving each name in turn and syncing, avoids this.
+- **A skipped category is not retried** once the change is forgotten; the same workaround applies after the other
+  course is deleted.
+- Channel permissions are not recorded or exported, declared admins-only is not applied to existing channels, and
+  no role is renamed.

@@ -255,3 +255,84 @@ test('syncing creates what Discord lacks, pulls in what the course lacks to be s
     await discordServer.stop()
   }
 })
+
+test('a changed students role is moved to the new role by the next sync (SRV-17, WEB-87)', async ({
+  page,
+}) => {
+  const suffix = randomUUID().slice(0, 8)
+  const email = `srv17-${suffix}@example.edu`
+  const week = `Week ${suffix}`
+  const before = `students-${suffix}`
+  const after = `cohort-${suffix}`
+
+  const discordServer = await FakeDiscordGuildServer.start()
+  try {
+    await signIn(page, email)
+    const guildId = await bindDiscordServer(email)
+    await expect(page.getByTestId('organization-switcher')).toBeVisible()
+
+    await navigateTo(page, 'Projects')
+    await page.getByRole('button', { name: 'New project' }).click()
+    const newProject = page.getByRole('dialog', { name: 'New project' })
+    await newProject.getByLabel('Project name').fill(`Fall ${suffix}`)
+    await newProject.getByRole('button', { name: 'Create' }).click()
+    await page
+      .getByRole('button', { name: `Fall ${suffix}`, exact: true })
+      .click()
+
+    await page.getByRole('button', { name: 'New course' }).click()
+    await page.getByLabel('Title').fill(`Roles ${suffix}`)
+    await chooseDiscordServer(page)
+    await page.getByLabel('Students role').fill(before)
+    await page.getByRole('button', { name: 'Add category' }).click()
+    await page.getByLabel('Category name').last().fill(week)
+    await page.getByRole('button', { name: 'Save course' }).click()
+    await page.getByRole('tab', { name: 'Discord' }).click()
+
+    const save = page.getByRole('button', { name: 'Save course' })
+    const syncButton = page.getByRole('button', { name: 'Sync with Discord' })
+    const note = page.getByText('has not reached Discord yet')
+    /** The names of the roles holding an overwrite on the course's category. */
+    const rolesOnCategory = () => {
+      const roles = discordServer.guildRolesFor(guildId) as {
+        id: string
+        name: string
+      }[]
+      const category = (
+        discordServer.guildChannelsFor(guildId) as {
+          name: string
+          permission_overwrites: { id: string }[]
+        }[]
+      ).find((entry) => entry.name === week)!
+      return category.permission_overwrites
+        .flatMap((entry) => roles.find((role) => role.id === entry.id) ?? [])
+        .map((role) => role.name)
+    }
+
+    await syncButton.click()
+    await runSyncJob(email, discordServer)
+    await expect(page.getByText('Created 1 category')).toBeVisible({
+      timeout: 10_000,
+    })
+    expect(rolesOnCategory()).toEqual([before])
+    await expect(note).toHaveCount(0)
+
+    await page.getByLabel('Students role').fill(after)
+    await save.click()
+    await expect(note).toBeVisible()
+    // Saving alone changes nothing on Discord.
+    expect(rolesOnCategory()).toEqual([before])
+
+    await syncButton.click()
+    await runSyncJob(email, discordServer)
+    await expect(
+      page.getByText(
+        'Moved access in 1 category to the new role. People who have only the old role need the new one in Discord to keep access.'
+      )
+    ).toBeVisible({ timeout: 10_000 })
+    expect(rolesOnCategory()).toEqual([after])
+    await expect(note).toHaveCount(0)
+  } finally {
+    await discordServer.stop()
+  }
+})

@@ -625,3 +625,10 @@ it. This phase imports team channels as private, so Bloombot never creates them 
 channels it left unlisted in each category.
 
 **In scope:** SRV-16, WEB-86
+
+## Phase 56 — Syncing role changes
+
+Saving a new admins or students role used it for new channels only; existing categories and channels kept the old
+role's permissions. This phase has the next sync move them to the new role.
+
+**In scope:** SRV-17, WEB-87

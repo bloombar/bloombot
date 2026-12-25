@@ -314,6 +314,25 @@ export const courses = sqliteTable(
     // role-less courses never collide with each other).
     adminsRole: text('admins_role'),
     studentsRole: text('students_role'),
+    // SRV-17 — per role, the earlier names whose channel access a Discord sync
+    // has yet to move to the current one, earliest remembered first; `null`
+    // when there are none. Written by `repos/courses.ts` alone: a save adds
+    // names (`pendingRole`), jobs mark a role used and a sync clears.
+    pendingAdminsRoles: text('pending_admins_roles', { mode: 'json' }).$type<
+      string[]
+    >(),
+    pendingStudentsRoles: text('pending_students_roles', {
+      mode: 'json',
+    }).$type<string[]>(),
+    // Whether the role's current name has been, or is about to be, given access
+    // on Discord for this course. Only such a name is remembered when the role
+    // changes.
+    adminsRoleUsed: integer('admins_role_used', { mode: 'boolean' })
+      .notNull()
+      .default(false),
+    studentsRoleUsed: integer('students_role_used', { mode: 'boolean' })
+      .notNull()
+      .default(false),
     // CFG-2 / D-3 — answering settings. All nullable, and nullable means "not
     // configured, fall back to the platform default": no default value is
     // invented here, the same reasoning D-10 already applied to the YAML

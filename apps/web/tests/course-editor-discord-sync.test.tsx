@@ -213,7 +213,7 @@ describe('CourseEditor: Sync with Discord (WEB-84)', () => {
 
     expect(
       await screen.findByText(
-        'Nothing to add here or on Discord. A sync leaves out channels private to one person and other courses’ categories.'
+        'Nothing to add here or on Discord. A sync leaves out channels private to one person, other courses’ categories and channels Bloombot can’t see.'
       )
     ).toBeInTheDocument()
     expect(saveButton()).toBeDisabled()
@@ -658,5 +658,244 @@ describe('CourseEditor: Sync with Discord (WEB-84)', () => {
 
     await waitFor(() => expect(channelNames()).toEqual(['general']))
     expect(reviewMessage()).not.toBeInTheDocument()
+  })
+})
+
+describe('CourseEditor: a changed role (WEB-87)', () => {
+  const PENDING = { ...COURSE, pendingStudentsRoles: ['pupils'] }
+  const note = () => screen.queryByText(/has not reached Discord yet/)
+
+  const transfer = (overrides: Record<string, unknown> = {}) => ({
+    moved: { categories: 0, channels: 0 },
+    refused: { categories: 0, channels: 0 },
+    skippedCategories: [],
+    skippedChannels: 0,
+    oldRoleMissing: [],
+    newRoleMissing: [],
+    stopped: false,
+    pending: false,
+    checked: false,
+    unreachableChannels: 0,
+    adminsOnlyChannels: 0,
+    adminsOnlyCategories: [],
+    ...overrides,
+  })
+
+  /** Runs a sync that found nothing to add, and returns the status line. */
+  async function syncedStatus(roleTransfer: ReturnType<typeof transfer>) {
+    mocks.getJobStatus.mockResolvedValue(
+      job('succeeded', { ...FOUND, categories: [], roleTransfer })
+    )
+    fireEvent.click(button())
+    const line = await screen.findByText(
+      (_text, element) =>
+        element?.getAttribute('role') === 'status' &&
+        /role/.test(element.textContent ?? '')
+    )
+    return line.textContent
+  }
+
+  it('says a saved change has not reached Discord, only while one waits', async () => {
+    mocks.getCourse.mockResolvedValue(PENDING)
+    await open()
+    expect(note()).toBeInTheDocument()
+  })
+
+  it('says nothing when none waits', async () => {
+    await open()
+    expect(note()).not.toBeInTheDocument()
+  })
+
+  it('says nothing for a course without Discord', async () => {
+    mocks.getCourse.mockResolvedValue({
+      ...PENDING,
+      discordEnabled: false,
+      discordServerId: null,
+    })
+    renderWithModal(editor('course-1'))
+    await screen.findByLabelText('Category name')
+    expect(note()).not.toBeInTheDocument()
+  })
+
+  it('shows it once a save returns a change still waiting', async () => {
+    await open()
+    mocks.saveCourse.mockResolvedValue(PENDING)
+    fireEvent.change(screen.getByLabelText('Students role'), {
+      target: { value: 'cohort' },
+    })
+    fireEvent.click(saveButton())
+
+    await waitFor(() => expect(note()).toBeInTheDocument())
+  })
+
+  it('reports what moved and what people need, and drops the note', async () => {
+    mocks.getCourse.mockResolvedValueOnce(PENDING)
+    await open()
+
+    const line = await syncedStatus(
+      transfer({ moved: { categories: 1, channels: 2 } })
+    )
+
+    expect(line).toBe(
+      'Moved access in 1 category and 2 channels to the new role. People who have only the old role need the new one in Discord to keep access.'
+    )
+    await waitFor(() => expect(note()).not.toBeInTheDocument())
+  })
+
+  it('reports what was skipped and refused, and keeps the note', async () => {
+    mocks.getCourse.mockResolvedValue(PENDING)
+    await open()
+
+    const line = await syncedStatus(
+      transfer({
+        refused: { categories: 0, channels: 1 },
+        skippedCategories: ['Week 1'],
+        skippedChannels: 2,
+        newRoleMissing: ['students'],
+        stopped: true,
+        pending: true,
+      })
+    )
+
+    expect(line).toContain(
+      'Access in “Week 1” was not changed, because another course lists that category too.'
+    )
+    expect(line).toContain('2 channels belonging to another course’s students.')
+    expect(line).toContain('Discord refused the change in 1 channel.')
+    expect(line).toContain('there is no new students role in Discord')
+    expect(line).toContain('Sync again.')
+    expect(line).toContain('People who have only the old admins role')
+    expect(line).not.toContain('Nothing to add')
+    expect(note()).toBeInTheDocument()
+  })
+
+  it('never says there was nothing to add when a role was looked at', async () => {
+    await open()
+
+    const line = await syncedStatus(transfer({ oldRoleMissing: ['students'] }))
+
+    expect(line).toBe(
+      'The old students role is not in Discord, so it had no access to move.'
+    )
+  })
+
+  const UNSEEN =
+    'Channels Bloombot can’t see in Discord were not changed, and the old role may still have access there.'
+
+  it.each([
+    ['moved something', { moved: { categories: 1, channels: 0 } }],
+    ['found nothing holding the old role', {}],
+  ])('warns of unseen channels after a sync that %s', async (_case, more) => {
+    await open()
+
+    const line = await syncedStatus(transfer({ checked: true, ...more }))
+
+    expect(line).toContain(UNSEEN)
+  })
+
+  it('gives no such warning when no channel was looked at', async () => {
+    await open()
+
+    const line = await syncedStatus(
+      transfer({ checked: false, oldRoleMissing: ['students'] })
+    )
+
+    expect(line).not.toContain(UNSEEN)
+  })
+
+  it.each([
+    [1, '1 channel recorded as a student’s could not be found in Discord'],
+    [3, '3 channels recorded as a student’s could not be found in Discord'],
+  ])('reports %i recorded channels not found', async (count, sentence) => {
+    await open()
+
+    const line = await syncedStatus(
+      transfer({ checked: true, unreachableChannels: count })
+    )
+
+    expect(line).toContain(`${sentence}: deleted, or hidden from Bloombot.`)
+  })
+
+  it.each([
+    [1, '1 admins-only channel was'],
+    [2, '2 admins-only channels were'],
+  ])(
+    'says %i admins-only channels were left, and why',
+    async (count, start) => {
+      await open()
+
+      const line = await syncedStatus(transfer({ adminsOnlyChannels: count }))
+
+      expect(line).toContain(
+        `${start} left unchanged for the students role: the old role can view there and may be a staff role. If students should see them, set that in Discord.`
+      )
+    }
+  )
+
+  it('names a category left for the same reason', async () => {
+    await open()
+
+    const line = await syncedStatus(
+      transfer({ adminsOnlyCategories: ['Week 1'] })
+    )
+
+    expect(line).toContain(
+      'The students role’s access to the category “Week 1” was not changed: an admins-only channel there takes its access from it. Set it in Discord.'
+    )
+  })
+
+  it('offers nobody a new role where there is none', async () => {
+    await open()
+
+    const line = await syncedStatus(
+      transfer({ newRoleMissing: ['students'], pending: true })
+    )
+
+    expect(line).toBe(
+      'The old students role keeps its access: there is no new students role in Discord to give it to.'
+    )
+  })
+
+  it('names the role that has a new one when the other has none', async () => {
+    await open()
+
+    const line = await syncedStatus(
+      transfer({
+        moved: { categories: 1, channels: 0 },
+        newRoleMissing: ['students'],
+        pending: true,
+      })
+    )
+
+    expect(line).toContain(
+      'People who have only the old admins role need the new one in Discord to keep access.'
+    )
+    expect(line).not.toContain('only the old role')
+  })
+
+  const clearedNote = (role: string) =>
+    `The ${role} role was cleared, so the old role keeps its access in Discord until a new ${role} role is set or it is removed there by hand.`
+
+  it.each([
+    ['students', { studentsRole: null, pendingStudentsRoles: ['pupils'] }],
+    ['admins', { adminsRole: null, pendingAdminsRoles: ['staff'] }],
+  ])('promises no sync for a cleared %s role', async (role, changed) => {
+    mocks.getCourse.mockResolvedValue({ ...COURSE, ...changed })
+    await open()
+
+    expect(screen.getByText(clearedNote(role))).toBeInTheDocument()
+    expect(note()).not.toBeInTheDocument()
+  })
+
+  it('says both when one role was cleared and another waits', async () => {
+    mocks.getCourse.mockResolvedValue({
+      ...PENDING,
+      adminsRole: null,
+      pendingAdminsRoles: ['staff'],
+    })
+    await open()
+
+    expect(screen.getByText(clearedNote('admins'))).toBeInTheDocument()
+    expect(note()).toBeInTheDocument()
   })
 })

@@ -1417,8 +1417,8 @@ That grant belongs on every category and channel a course declares, not only on 
 happens to create: a channel an instructor made by hand, or one that predates the platform
 granting itself anything, is exactly where a student will ask a question and get silence.
 
-This is the one exception to leaving an existing channel's permissions alone (SRV-8's own
-discipline), and it is deliberately the narrowest possible one: a single overwrite for the bot's
+This is the one exception scaffolding makes to leaving an existing channel's permissions alone (SRV-8's own
+discipline; a sync makes another after a role change, SRV-17), and it is deliberately the narrowest possible one: a single overwrite for the bot's
 own id, replacing nothing else. Every role grant, every per-member permission an instructor added,
 and the `@everyone` denial that makes the course private all survive it.
 
@@ -1454,14 +1454,16 @@ retrying if any now holds; what an earlier attempt deleted stays deleted. A rate
 asks, within a bound, or left to a later attempt. The job keeps a count of deleted channels, not their names.
 The action is not offered to assistants over MCP.
 
-#### SRV-14 A course's categories and channels can be synced with Discord, adding only
+#### SRV-14 A course's categories and channels can be synced with Discord
 
 A person with the same access as editing a course can ask for its saved categories and channels and its
 Discord server to be brought into agreement, as a job (JOB-1). The request is refused on the same terms as
 scaffolding, and also while a deletion (SRV-13) asked for by the course, or aimed at its server, is
 unfinished. The job checks that again before it creates anything and before it reports, and then fails without
 retrying. Nothing is deleted, renamed or reordered on either side, and a listed category or channel with no
-counterpart in Discord is kept without comment.
+counterpart in Discord is kept without comment. A channel the bot cannot view is not listed by Discord, so it
+is not returned. A sync only adds, with one exception: when the course's admins or
+students role has changed, it also moves that role's channel permissions (SRV-17).
 
 What the course lists and the server lacks is created, exactly as scaffolding does (SRV-1..10). What the server
 has and the course lacks is returned, not stored: new categories with their channels, and new channels in
@@ -1542,6 +1544,64 @@ Within one category, channels of one name always share the flag, private winning
 of its name and this one does not. Renaming one (`courseChannels.updateChannel`) keeps its flag. The editor
 states the flag for every channel. To drop it, remove the channel, save, and add it again. Duplicating a course
 or project (PROJ-4) and exporting a course (PORT-1) leave private channels out.
+
+#### SRV-17 A sync carries a changed admins or students role to Discord
+
+When a save changes a course's admins or students role, by any route, the name the role had is remembered, if it
+was used (below), until a sync has applied the change. Names that differ only by case or surrounding space are the same. A new,
+duplicated or imported course has none.
+
+A job **uses** a role when it is about to give the role's current name access on Discord for the course: a
+scaffold or a sync uses both roles, and roster import the admins role, whether or not a permission then needs
+writing (a role already set up by hand counts). It is recorded before the first write that could grant the role,
+only if the name and the course's server are still the ones the job read; otherwise the job fails and is retried.
+A name that is saved anew, or a change of server, starts unused. So does a new, duplicated or imported course.
+A role a course already named when this shipped counts as used.
+
+A save remembers the name it replaces only if it was used, so a name saved by mistake and corrected before any
+job ran is forgotten. Changing back to a remembered name stops it being an old one, and it counts as used. So
+after a change from A to B that a sync only partly applied, the next sync moves both A and B to C, or moves B
+back to A; with no job between, A to B to C moves only A, and A to B to A leaves nothing to do. A sync that
+applies everything, or a change of the course's Discord server, forgets the old names.
+
+The next sync (SRV-14) then, for each category the course lists and every channel in it (unlisted, private and
+students' channels included), and for the course's recorded student channels elsewhere in the server: where an
+old role has its own permissions, gives the new role the same allow and deny (those of the earliest remembered
+old role that has any there), and only once that has succeeded removes every old role's. Where the new role
+already has its own, those are left and only the old roles' are removed. Nothing else changes: not `@everyone`,
+a member, the bot or any other role, and no role is deleted, renamed or given to anyone. Scaffolding alone does
+none of this. The sync reads the server afterwards.
+
+An old students role may be a staff role, named by mistake when a job ran. So where the course lists a channel
+as admins-only and an old students role's overwrite there allows viewing it, nothing is changed for the students
+role: neither grant nor removal. The same holds for a category whose overwrite allows viewing and which holds
+such a listed channel with no overwrites of its own, or with the same ones as the category's when the admins
+roles' and the bot's are set aside (Discord changes a synced channel with its category, and those may come to
+match during the move). An overwrite that only denies is moved as usual, and so is the admins role. What is left is reported (a number of channels, the
+categories by name) and does not keep the change remembered.
+
+A listed category that another course using the same server, or one whose server cannot be told, also lists is
+left alone and named in the result, as is a channel recorded as another course's student channel (counted, not
+named). Deleted courses do not count.
+
+A sync, a scaffold and roster import fail without retrying, before they create anything, while one role's
+current name is an old name of the other. The message names the role and says to give it a name neither role has
+had, for now, sync, and then set the wanted name. Where the other role has been cleared, it says instead that the
+name can be used only after that role has a new name and a sync has run, or after Discord is turned off for the
+course and on again. A sync also fails that way when more than one role in the
+server has an old or the new name of a changed role, naming it and saying to keep the one the course's channels
+use. While a students role change is pending, a channel an old students role can still read is not reported as
+admins-only by a scaffold or a sync. A skipped category's old role is forgotten with the rest, so later syncs no
+longer count it. If no old role is in the server there is nothing to move, and the change is
+forgotten. If there is no new role, or it cannot be created, nothing is removed and the change stays
+remembered. A place where Discord refuses the change for good is counted and the others are still done; the
+change stays remembered. Discord does not list a channel the bot cannot view, so such a channel is neither
+changed nor counted, and does not keep the change remembered. The course's recorded student channels are known,
+so those missing from the listing (deleted or hidden, which look the same) are reported by number only, and do
+not keep it remembered either. A rate limit is waited out within a bound, and any other failure is left to the job's
+retry, which carries on where it stopped. A role or server saved while the job runs stops it. The result and
+errors carry counts and category names, never a channel's.
+
 
 ### 22. Roster Import on the Platform
 
@@ -3939,8 +3999,8 @@ What Discord has and the course lacks is added to the form as unsaved rows, and 
 asks for them to be reviewed and saved, since a listed category is one the bot answers in as this course
 (BOT-13). Edits made while the sync ran are kept, nothing is listed twice, and a category removed meanwhile is
 not brought back. If something found is left out for that reason, the screen says so. When there was
-nothing to add on either side it says that, and that a sync leaves out channels private to one person
-and other courses' categories, since not everything skipped is counted. If the course's selected or saved server is no longer
+nothing to add on either side, and no role change to apply (WEB-87), it says that, and that a sync leaves out channels private to one person,
+other courses' categories and channels Bloombot cannot see, since not everything skipped is counted. If the course's selected or saved server is no longer
 the one read, nothing is added and the screen says why. For each listed category with channels left out, the
 screen gives the category and their number (WEB-86). A failure is shown and the form is left as it was. While a sync runs, removing a row does not offer to delete it from Discord.
 
@@ -3971,3 +4031,18 @@ Bloombot will not create it on Discord, and offers no admins-only control. There
 private or not. Renaming it keeps it private, and removing it works as for any channel. After a sync the status
 line gives each listed category's number of channels left out, such as "38 channels in Discord, not listed
 because they may be private to a student". The numbers are not stored, so they are gone after a reload.
+
+#### WEB-87 The course editor shows a role change waiting for a sync, and what a sync did about one
+
+While a saved change of the admins or students role has not been applied to Discord (SRV-17), and the course
+uses Discord, the editor says so beside the role fields and that a sync applies it. For a role that was cleared
+it says instead that the old role keeps its access in Discord until a new role is set or it is removed there by
+hand. After a sync that had one to
+apply, the status line says how many categories and channels moved to the new role, which categories were left
+and why, how many places Discord refused, which role had nothing to move or nowhere to move it, and that people
+who have only the old role need the new one in Discord to keep access, never said of a role with no new one.
+Whenever channels were searched for an old role, it says that channels Bloombot cannot see were not changed and
+the old role may still have access there, and how many recorded student channels were not found. It says how many
+admins-only channels, and which categories, were left unchanged for the students role, and why. It does not say
+there was nothing to add. A sync with nothing to report says what a sync leaves out, channels Bloombot cannot
+see among them.

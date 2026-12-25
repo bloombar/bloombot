@@ -64,6 +64,106 @@ function notListedSentence({
 }
 
 /**
+ * SRV-17/WEB-87 — what a sync did about a changed role: always at least one
+ * sentence, so that "nothing to add" is never said of such a sync.
+ */
+function roleSentences({
+  moved,
+  refused,
+  skippedCategories,
+  skippedChannels,
+  oldRoleMissing,
+  newRoleMissing,
+  stopped,
+  pending,
+  checked,
+  unreachableChannels = 0,
+  adminsOnlyChannels = 0,
+  adminsOnlyCategories = [],
+}: NonNullable<DiscordSyncOutcome['roleTransfer']>): string[] {
+  const sentences: string[] = []
+  const anyMoved = moved.categories + moved.channels > 0
+  if (anyMoved) {
+    sentences.push(
+      `Moved access in ${counted(moved.categories, moved.channels)} to the new role.`
+    )
+  }
+  for (const category of skippedCategories) {
+    sentences.push(
+      `Access in “${category}” was not changed, because another course lists that category too.`
+    )
+  }
+  if (skippedChannels > 0) {
+    sentences.push(
+      `Access was left as it was in ${counted(0, skippedChannels)} belonging to another course’s students.`
+    )
+  }
+  if (refused.categories + refused.channels > 0) {
+    sentences.push(
+      `Discord refused the change in ${counted(refused.categories, refused.channels)}. Check the bot’s permissions there, then sync again.`
+    )
+  }
+  if (adminsOnlyChannels > 0) {
+    const were = adminsOnlyChannels === 1 ? 'channel was' : 'channels were'
+    sentences.push(
+      `${adminsOnlyChannels} admins-only ${were} left unchanged for the students role: the old role can view there and may be a staff role. If students should see them, set that in Discord.`
+    )
+  }
+  for (const category of adminsOnlyCategories) {
+    sentences.push(
+      `The students role’s access to the category “${category}” was not changed: an admins-only channel there takes its access from it. Set it in Discord.`
+    )
+  }
+  for (const role of newRoleMissing) {
+    sentences.push(
+      `The old ${role} role keeps its access: there is no new ${role} role in Discord to give it to.`
+    )
+  }
+  for (const role of oldRoleMissing) {
+    sentences.push(
+      `The old ${role} role is not in Discord, so it had no access to move.`
+    )
+  }
+  if (stopped) {
+    sentences.push(
+      'The course’s roles or server changed during the sync, so moving access stopped. Sync again.'
+    )
+  }
+  // Never said of a role with no new one for people to be given.
+  if (newRoleMissing.length === 0) {
+    if (anyMoved || pending) {
+      sentences.push(
+        'People who have only the old role need the new one in Discord to keep access.'
+      )
+    }
+  } else if (
+    newRoleMissing.length === 1 &&
+    (anyMoved || refused.categories + refused.channels > 0)
+  ) {
+    const other = newRoleMissing[0] === 'admins' ? 'students' : 'admins'
+    sentences.push(
+      `People who have only the old ${other} role need the new one in Discord to keep access.`
+    )
+  }
+  if (sentences.length === 0) {
+    sentences.push('No channel needed its access moved to the new role.')
+  }
+  if (unreachableChannels > 0) {
+    sentences.push(
+      `${counted(0, unreachableChannels)} recorded as a student’s could not be found in Discord: deleted, or hidden from Bloombot.`
+    )
+  }
+  // Said every time: Discord lists no channel the bot cannot view, so a sync
+  // cannot tell whether there is one.
+  if (checked) {
+    sentences.push(
+      'Channels Bloombot can’t see in Discord were not changed, and the old role may still have access there.'
+    )
+  }
+  return sentences
+}
+
+/**
  * With nothing to report, it says what a sync always leaves out rather than
  * that both sides agree: the job does not count everything it skips.
  */
@@ -74,6 +174,7 @@ function outcomeSentence({
   notListed,
   serverChanged,
   created,
+  roleTransfer,
 }: DiscordSyncOutcome): string {
   const sentences: string[] = []
   if (created.categories + created.channels > 0) {
@@ -95,10 +196,11 @@ function outcomeSentence({
       'Some of what Discord has was not added, because its category was removed or renamed here. Sync again to look for it.'
     )
   }
+  if (roleTransfer) sentences.push(...roleSentences(roleTransfer))
   sentences.push(...notListed.map(notListedSentence))
   return sentences.length > 0
     ? sentences.join(' ')
-    : 'Nothing to add here or on Discord. A sync leaves out channels private to one person and other courses’ categories.'
+    : 'Nothing to add here or on Discord. A sync leaves out channels private to one person, other courses’ categories and channels Bloombot can’t see.'
 }
 
 export function DiscordSyncStatus({

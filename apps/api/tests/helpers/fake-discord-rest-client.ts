@@ -160,5 +160,10 @@ export function createFakeDiscordRestClient(
     putChannelPermissionOverwrite(): Promise<void> {
       return Promise.resolve()
     },
+
+    // SRV-17 — likewise the worker's alone.
+    deleteChannelPermissionOverwrite(): Promise<void> {
+      return Promise.resolve()
+    },
   }
 }

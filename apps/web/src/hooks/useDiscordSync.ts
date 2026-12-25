@@ -20,6 +20,8 @@ export interface DiscordSyncOutcome {
   /** The course's server is no longer the one read, so nothing was added. */
   serverChanged: boolean
   created: DiscordSyncResult['created']
+  /** SRV-17 — what was done about a changed role, if one was pending. */
+  roleTransfer: DiscordSyncResult['roleTransfer']
 }
 
 export interface UseDiscordSyncOptions<Asked> {
@@ -31,7 +33,7 @@ export interface UseDiscordSyncOptions<Asked> {
   apply: (
     result: DiscordSyncResult,
     asked: Asked
-  ) => Omit<DiscordSyncOutcome, 'created'>
+  ) => Omit<DiscordSyncOutcome, 'created' | 'roleTransfer'>
   pollIntervalMs: number
   stillQueuedHintAfterMs: number
 }
@@ -93,7 +95,11 @@ export function useDiscordSync<Asked>({
       setJob(undefined)
     } else if (job.status === 'succeeded' && !holdResult) {
       const result = job.result as DiscordSyncResult
-      setOutcome({ ...apply(result, asked), created: result.created })
+      setOutcome({
+        ...apply(result, asked),
+        created: result.created,
+        roleTransfer: result.roleTransfer,
+      })
       setJob(undefined)
     }
   })

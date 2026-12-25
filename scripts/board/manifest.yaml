@@ -5394,9 +5394,9 @@
     zero, the permissions of other roles and of individual people that were left
     out, the permissions dropped, and, for a course using Discord, the
     categories and channels never recorded, which a sync followed by a new
-    export would fill. A file is hand-editable and untrusted. An import refuses
-    an unknown subject or permission name, saying which, and applies SRV-18's
-    limits again, counting what it drops…"
+    export would fill. The export also returns that last count beside the file,
+    and the panel says so after the download. A file is hand-editable and
+    untrusted. An import refuses an unknown subject…"
   section: §35 Course Portability
   family: PORT
   phase: 57

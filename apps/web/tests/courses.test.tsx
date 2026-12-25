@@ -548,6 +548,51 @@ describe('Courses — export (WEB-39)', () => {
   })
 })
 
+describe('Courses — exporting a course with unrecorded permissions (PORT-9)', () => {
+  async function exportWith(unrecordedPermissions: number) {
+    listCourses.mockResolvedValue([COURSE])
+    exportCourse.mockResolvedValue({
+      filename: 'web-design.course.yml',
+      content: 'bloombotCourseExport: 1\n',
+      unrecordedPermissions,
+      notCarried: {
+        vectorStore: false,
+        storedPrompt: false,
+        attachments: 0,
+        discordServer: false,
+      },
+    })
+    renderWithModal(
+      <Courses
+        organizationId="org-1"
+        project={PROJECT}
+        onBack={vi.fn()}
+        onOpenCourse={vi.fn()}
+        onOpenChat={vi.fn()}
+        onProjectChanged={vi.fn()}
+      />
+    )
+    await screen.findByText('Web Design')
+    openCourseMenu('Web Design')
+    fireEvent.click(screen.getByRole('button', { name: 'Export' }))
+    await waitFor(() => expect(downloadTextFile).toHaveBeenCalled())
+  }
+
+  it('says to sync first and export again', async () => {
+    await exportWith(3)
+    expect(await screen.findByRole('status')).toHaveTextContent(
+      '“Web Design” was exported without the permissions of 3 categories or channels, which Bloombot has not recorded. If they should be included, sync the course with Discord first, then export it again.'
+    )
+  })
+
+  it('says nothing when all are recorded', async () => {
+    await exportWith(0)
+    expect(
+      screen.queryByText(/sync the course with Discord/)
+    ).not.toBeInTheDocument()
+  })
+})
+
 /**
  * PROJ-8/WEB-50: a course row's own Delete item — last in its kebab, a
  * preview read into the confirmation, and a typed-name prompt before the

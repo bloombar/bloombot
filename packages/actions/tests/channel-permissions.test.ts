@@ -103,11 +103,12 @@ describe('courses.export (PORT-9)', () => {
       },
     ])
 
-    const { content, notCarried } = await dispatch(
+    const { content, notCarried, unrecordedPermissions } = await dispatch(
       exportCourseAction,
       { courseId: course.id },
       context
     )
+    expect(unrecordedPermissions).toBe(1)
 
     expect(notCarried).toMatchObject({
       otherRoleOverwrites: 2,
@@ -138,11 +139,12 @@ describe('courses.export (PORT-9)', () => {
       [{ name: 'Web', channels: [] }],
       false
     )
-    const { content } = await dispatch(
+    const { content, unrecordedPermissions } = await dispatch(
       exportCourseAction,
       { courseId: course.id },
       context
     )
+    expect(unrecordedPermissions).toBe(0)
     expect(content).not.toMatch(/permissions|Overwrites|Permissions/)
   })
 
@@ -235,6 +237,56 @@ describe('courses.import (PORT-9)', () => {
       expect(JSON.stringify(error.issues)).toMatch(reason)
     })
     expect(courses.listCourses(organizationId, testDb.db)).toEqual([])
+  })
+
+  it('says how many categories and channels would be visible to everyone', async () => {
+    const { projectId, context } = setup()
+    const hidden = { allow: [], deny: ['view_channel'] }
+    const open = { allow: ['view_channel'], deny: [] }
+    const channel = (name: string, extra: object = {}) => ({
+      name,
+      adminsOnly: false,
+      ...extra,
+    })
+    const result = await dispatch(
+      importCourseAction,
+      {
+        projectId,
+        content: file([
+          {
+            // Open itself, and so is the channel that inherits it.
+            name: 'Public',
+            permissions: { students: open },
+            channels: [
+              channel('inherits'),
+              channel('closed', { permissions: { everyone: hidden } }),
+              channel('staff', { adminsOnly: true }),
+            ],
+          },
+          {
+            // Private by default: only the one without an everyone deny.
+            name: 'Private',
+            channels: [
+              channel('usual'),
+              channel('opened', {
+                permissions: {
+                  students: { allow: [], deny: ['send_messages'] },
+                },
+              }),
+            ],
+          },
+        ]),
+      },
+      context
+    )
+    expect(result.openToEveryone).toBe(3)
+
+    const closed = await dispatch(
+      importCourseAction,
+      { projectId, content: file([{ name: 'Web', channels: [] }]) },
+      context
+    )
+    expect(closed.openToEveryone).toBeUndefined()
   })
 
   it('imports a file from before permissions, recording none', async () => {

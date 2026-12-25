@@ -31,6 +31,7 @@ import {
 import {
   hasPermissions,
   isPermissionName,
+  opensToEveryone,
   PERMISSION_SUBJECTS,
   safePermissions,
   type ChannelPermissions,
@@ -113,6 +114,30 @@ function permissionsNotCarried(
 }
 
 /**
+ * PORT-9 — how many of the file's categories and channels would be created
+ * visible to everyone in the server. A category with nothing of its own to
+ * apply is private; a channel with nothing takes its category's.
+ */
+function countOpenToEveryone(
+  categories: ReturnType<typeof importedCategories>['categories'],
+  named: { admins: boolean; students: boolean }
+): number {
+  let open = 0
+  for (const category of categories) {
+    const categoryOpen =
+      opensToEveryone(category.permissions ?? {}, named) ?? false
+    if (categoryOpen) open += 1
+    for (const channel of category.channels) {
+      if (channel.adminsOnly) continue
+      if (opensToEveryone(channel.permissions ?? {}, named) ?? categoryOpen) {
+        open += 1
+      }
+    }
+  }
+  return open
+}
+
+/**
  * PORT-9 — an imported file is hand-editable, so every name is checked and the
  * safe set applied again. Refuses an unknown name; returns the categories to
  * create and how many permissions were dropped.
@@ -165,6 +190,8 @@ export interface ExportCourseOutput {
   /** The file's own contents — YAML text, exactly as it should be written to disk. */
   content: string
   notCarried: CourseExportNotCarried
+  /** PORT-9 — `notCarried.unrecordedPermissions`, or `0`, so a screen need not look for it. */
+  unrecordedPermissions: number
 }
 
 /**
@@ -262,6 +289,7 @@ export const exportCourseAction: Action<
       // line per paragraph.
       content: stringifyYaml(file, { lineWidth: 0 }),
       notCarried,
+      unrecordedPermissions: notCarried.unrecordedPermissions ?? 0,
     }
   },
 }
@@ -283,6 +311,8 @@ export interface ImportCourseOutput {
   /** Always `true` (PORT-6), named rather than typed `boolean` so a caller cannot mistake it for a flag that might come back `false`. */
   disabled: true
   notCarried: CourseExportNotCarried
+  /** PORT-9 — categories and channels that would be visible to everyone in the server. Absent when none. */
+  openToEveryone?: number
 }
 
 /**
@@ -449,7 +479,16 @@ export const importCourseAction: Action<
           }
         : result.course
 
+      const openToEveryone =
+        (exported.discordEnabled ?? true)
+          ? countOpenToEveryone(imported.categories, {
+              admins: exported.adminsRole !== null,
+              students: exported.studentsRole !== null,
+            })
+          : 0
+
       return {
+        ...(openToEveryone > 0 ? { openToEveryone } : {}),
         course,
         title,
         titleChanged: title !== exported.title.trim(),

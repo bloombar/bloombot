@@ -86,6 +86,7 @@ export class FakeDiscordGuildServer {
   private guildChannels = new Map<string, unknown[]>()
   private guildRoles = new Map<string, unknown[]>()
   private guildMembers = new Map<string, unknown[]>()
+  private botRoles = new Map<string, string[]>()
   private nextChannelId = 1
   private nextRoleId = 1
   private channelCreateFailureQueue: { status: number; body: unknown }[] = []
@@ -141,6 +142,11 @@ export class FakeDiscordGuildServer {
   }
 
   /** Seed `guildId`'s members (Discord's own raw shape — `{ user: { id, username, global_name }, nick }`) — what `roster-import.ts`'s handler resolves a roster row's `Discord` handle against. */
+  /** SRV-18 — the roles the bot's own member holds in `guildId`, `@everyone` aside. */
+  setBotRoles(guildId: string, roleIds: string[]): void {
+    this.botRoles.set(guildId, roleIds)
+  }
+
   setGuildMembers(guildId: string, members: unknown[]): void {
     this.guildMembers.set(guildId, members)
   }
@@ -316,6 +322,17 @@ export class FakeDiscordGuildServer {
     // `/guilds/{id}/members` route is, so a test can prove
     // `listGuildMembers` walks every page rather than reading only the
     // first.
+    // SRV-18 — "Get Guild Member", asked only for the bot itself.
+    const botMemberMatch = /^\/guilds\/([^/]+)\/members\/([^/]+)$/.exec(
+      pathname ?? ''
+    )
+    if (req.method === 'GET' && botMemberMatch?.[2] === FAKE_BOT_USER_ID) {
+      this.respondJson(res, 200, {
+        roles: this.botRoles.get(botMemberMatch[1] ?? '') ?? [],
+      })
+      return
+    }
+
     const membersMatch = /^\/guilds\/([^/]+)\/members$/.exec(pathname ?? '')
     if (req.method === 'GET' && membersMatch) {
       const guildId = membersMatch[1] ?? ''

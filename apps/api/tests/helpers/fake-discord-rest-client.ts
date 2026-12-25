@@ -165,5 +165,10 @@ export function createFakeDiscordRestClient(
     deleteChannelPermissionOverwrite(): Promise<void> {
       return Promise.resolve()
     },
+
+    // SRV-18 — likewise.
+    getGuildMemberRoleIds(): Promise<string[]> {
+      return Promise.resolve([])
+    },
   }
 }

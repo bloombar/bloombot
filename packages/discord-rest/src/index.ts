@@ -36,6 +36,9 @@ export { normalizeChannelName } from './channel-naming.js'
 
 export {
   hasPermissions,
+  heldPermissions,
+  opensToEveryone,
+  permissionLabel,
   isPermissionName,
   PERMISSION_NAMES,
   PERMISSION_SUBJECTS,

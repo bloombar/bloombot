@@ -101,7 +101,11 @@ import {
   namesAPerson,
   readCategory,
 } from './channel-privacy.js'
-import { recordedOverwrites } from './channel-permissions.js'
+import {
+  checkRecordedPermissions,
+  leftOutTally,
+  recordedOverwrites,
+} from './channel-permissions.js'
 
 type CourseWithCategories = NonNullable<ReturnType<typeof courses.getCourse>>
 type CourseCategoryWithChannels = CourseWithCategories['categories'][number]
@@ -211,6 +215,8 @@ export interface ScaffoldReport {
    * silently skipped a grant SRV-8 then forbids ever repairing).
    */
   unresolvedRoles: UnresolvedRoleEntry[]
+  /** SRV-18 — recorded ALLOWs left out because the bot does not hold them: by permission name, in how many created places. Absent when none. */
+  leftOutAllows?: { permission: string; places: number }[]
   /** SRV-10: a course role name the guild lacked, created this run with an empty permission bitfield — never one that already resolved (`unresolvedRoles`' own doc comment covers what "still missing" means now). */
   rolesCreated: string[]
 }
@@ -421,6 +427,8 @@ export interface ScaffoldRun {
   studentsRoleId: string | undefined
   /** The guild's roles, including any this run created. */
   roles: { id: string; name: string }[]
+  /** SRV-18 — for a caller that writes the job's payload after this. */
+  leftOut: ReturnType<typeof leftOutTally>
 }
 
 /**
@@ -485,6 +493,18 @@ export async function runDiscordScaffold(
     deps.discordRestClient.listGuildRoles(deps.botToken, guildId),
     deps.discordRestClient.getBotUserId(deps.botToken),
   ])
+
+  // SRV-18 — before anything, roles included, is created.
+  const held = await checkRecordedPermissions({
+    discordRestClient: deps.discordRestClient,
+    botToken: deps.botToken,
+    course,
+    guildId,
+    botUserId,
+    roles,
+    existing: existingChannels,
+  })
+  const leftOut = leftOutTally(context)
 
   // SRV-10: a role named in the config but absent from the guild is
   // created, not skipped (requirement 1: with an empty permission
@@ -706,7 +726,9 @@ export async function runDiscordScaffold(
       }
     } else {
       // SRV-18 — recorded permissions replace the default ones.
-      const recorded = recordedOverwrites(category.permissions, subjectIds)
+      const recorded = recordedOverwrites(category.permissions, subjectIds, {
+        held,
+      })
       const overwrites =
         recorded.overwrites.length > 0
           ? dedupeOverwritesById([botOverwrite, ...recorded.overwrites])
@@ -719,6 +741,7 @@ export async function runDiscordScaffold(
         }),
         recorded.names
       )
+      leftOut.add(recorded.leftOut, created.id)
       categoryId = created.id
       categoryStatus = 'created'
       categoryOverwritesObserved = overwrites
@@ -833,6 +856,7 @@ export async function runDiscordScaffold(
       // admins-only channel stays one whatever was recorded.
       const recorded = recordedOverwrites(channel.permissions, subjectIds, {
         adminsOnly: channel.adminsOnly,
+        held,
       })
       const overwrites =
         recorded.overwrites.length > 0
@@ -853,6 +877,7 @@ export async function runDiscordScaffold(
         }),
         recorded.names
       )
+      leftOut.add(recorded.leftOut, created.id)
       guildChannels = [...guildChannels, created]
       channelReports.push({
         name: channel.name,
@@ -958,7 +983,11 @@ export async function runDiscordScaffold(
       undeclaredPrivate,
       unresolvedRoles,
       rolesCreated,
+      ...(leftOut.report().length > 0
+        ? { leftOutAllows: leftOut.report() }
+        : {}),
     },
+    leftOut,
     course,
     guildId,
     botUserId,

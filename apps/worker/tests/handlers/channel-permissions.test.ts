@@ -17,7 +17,12 @@ import {
   organizations,
   projects,
 } from '@bloombot/db'
-import { createDiscordRestClient, permissionBits } from '@bloombot/discord-rest'
+import {
+  createDiscordRestClient,
+  PERMISSION_NAMES,
+  permissionBits,
+  type DiscordRestClient,
+} from '@bloombot/discord-rest'
 import { HandlerRegistry, runNextJob } from '@bloombot/jobs'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 
@@ -191,6 +196,23 @@ function overwritesOf(
     .sort()
 }
 
+/**
+ * Gives the bot a role holding `names` in `guildId`, by default everything
+ * short of Administrator. Call after `setGuildRoles`, which replaces the list.
+ */
+function grantBot(
+  guildId: string,
+  names: readonly string[] = PERMISSION_NAMES.filter(
+    (name) => name !== 'administrator'
+  )
+) {
+  discordServer.setGuildRoles(guildId, [
+    ...rolesIn(guildId).filter((role) => role.id !== 'r-bot'),
+    { id: 'r-bot', name: 'Bloombot', permissions: permissionBits(names) },
+  ] as { id: string; name: string }[])
+  discordServer.setBotRoles(guildId, ['r-bot'])
+}
+
 const VIEW_SEND = ['view_channel', 'send_messages']
 const CATEGORY = 'Web - GLOBAL'
 const ROLES = {
@@ -220,6 +242,7 @@ function seedSource(): Seeded {
     { id: 'r-students', name: ROLES.students },
     { id: 'r-other', name: 'Ada Lovelace helpers' },
   ])
+  grantBot(g)
   // A deny on the category, which the synced channel carries as a copy.
   const category = [
     over(g, [], ['view_channel']),
@@ -465,9 +488,11 @@ function seedRecorded(
   channel: courses.NewCourseChannel,
   categoryPermissions?: courses.NewCourseCategory['permissions']
 ): Seeded {
-  return seedOrganizationWithBoundCourse(testDb.db, [
+  const seeded = seedOrganizationWithBoundCourse(testDb.db, [
     { name: CATEGORY, permissions: categoryPermissions, channels: [channel] },
   ])
+  grantBot(seeded.guildId)
+  return seeded
 }
 
 describe('creating with recorded permissions (SRV-18)', () => {
@@ -596,6 +621,216 @@ const run = async <Output>(
 ) =>
   (await dispatch(registry.get(name)!, input as never, actionContext)) as Output
 
+describe('what the bot itself holds (SRV-18)', () => {
+  const lacking = (...names: string[]) =>
+    PERMISSION_NAMES.filter(
+      (name) => name !== 'administrator' && !names.includes(name)
+    )
+  const staffMayPin = {
+    admins: { allow: ['view_channel', 'manage_messages'], deny: [] },
+  }
+  const writes = () => discordServer.writeRequests()
+  const askedForBot = () =>
+    discordServer.requests.some((request) =>
+      request.path.endsWith(`/members/${FAKE_BOT_USER_ID}`)
+    )
+
+  function seedTwoPlaces(
+    permissions: courses.NewCourseCategory['permissions']
+  ) {
+    return seedOrganizationWithBoundCourse(testDb.db, [
+      {
+        name: CATEGORY,
+        permissions,
+        channels: [{ name: 'chat', adminsOnly: false, permissions }],
+      },
+    ])
+  }
+
+  it('leaves out an ALLOW the bot does not hold, and reports it by name and places', async () => {
+    const seeded = seedTwoPlaces(staffMayPin)
+    grantBot(seeded.guildId, lacking('manage_messages'))
+
+    const report = await sync(seeded)
+
+    expect(report.leftOutAllows).toEqual([
+      { permission: 'manage_messages', places: 2 },
+    ])
+    for (const name of [CATEGORY, 'chat']) {
+      expect(
+        overwritesOf(seeded.guildId, name, {
+          admins: 'course-admins',
+          students: 'course-students',
+        })
+      ).toEqual(
+        [
+          `bot ${bot().allow}/0`,
+          `admins ${permissionBits(['view_channel'])}/0`,
+        ].sort()
+      )
+    }
+  })
+
+  it('reports nothing when the bot holds it, its @everyone role counting', async () => {
+    const seeded = seedTwoPlaces(staffMayPin)
+    discordServer.setGuildRoles(seeded.guildId, [
+      {
+        id: seeded.guildId,
+        name: '@everyone',
+        permissions: permissionBits(['view_channel', 'manage_messages']),
+      } as { id: string; name: string },
+    ])
+
+    expect((await sync(seeded)).leftOutAllows).toBeUndefined()
+  })
+
+  it('fails for good before creating anything over a DENY the bot does not hold', async () => {
+    const seeded = seedOrganizationWithBoundCourse(testDb.db, [
+      { name: 'Labs', channels: [] },
+      {
+        name: CATEGORY,
+        channels: [
+          {
+            name: 'chat',
+            adminsOnly: false,
+            permissions: {
+              everyone: {
+                allow: [],
+                deny: ['manage_messages', 'add_reactions'],
+              },
+            },
+          },
+        ],
+      },
+    ])
+    grantBot(seeded.guildId, lacking('manage_messages', 'add_reactions'))
+
+    const { stored } = await runAsJob(seeded)
+
+    expect(stored.status).toBe('failed')
+    expect(stored.attempts).toBe(1)
+    expect(stored.lastError).toMatch(
+      /Nothing was created.*“Add Reactions”, “Manage Messages”.*Give the bot’s role .* in Discord, then sync again/
+    )
+    // Not the roles the course names, nor the earlier category.
+    expect(writes()).toEqual([])
+  })
+
+  it('treats manage_roles as not held unless the bot is an administrator', async () => {
+    const allow = seedTwoPlaces({
+      admins: { allow: ['view_channel', 'manage_roles'], deny: [] },
+    })
+    grantBot(allow.guildId)
+    expect((await sync(allow)).leftOutAllows).toEqual([
+      { permission: 'manage_roles', places: 2 },
+    ])
+
+    const deny = seedTwoPlaces({
+      students: { allow: [], deny: ['manage_roles'] },
+    })
+    grantBot(deny.guildId)
+    await expect(sync(deny)).rejects.toThrow(/“Manage Roles”.*Administrator/)
+
+    grantBot(deny.guildId, ['administrator'])
+    expect((await sync(deny)).leftOutAllows).toBeUndefined()
+    expect(guildChannels(deny.guildId)).toHaveLength(2)
+  })
+
+  it('never fails, or asks, for a run that creates nothing with recorded permissions', async () => {
+    const seeded = seedTwoPlaces({
+      students: { allow: [], deny: ['manage_messages'] },
+    })
+    discordServer.setGuildChannels(seeded.guildId, [
+      { id: 'cat', type: 4, name: CATEGORY, parent_id: null },
+      { id: 'c', type: 0, name: 'chat', parent_id: 'cat' },
+    ])
+
+    await expect(sync(seeded)).resolves.toMatchObject({
+      created: { categories: 0, channels: 0 },
+    })
+    expect(askedForBot()).toBe(false)
+  })
+
+  it('keeps the count of what was left out across a retry', async () => {
+    const seeded = seedTwoPlaces(staffMayPin)
+    grantBot(seeded.guildId, lacking('manage_messages'))
+    const real = client()
+    let failed = false
+    const flaky: DiscordRestClient = {
+      ...real,
+      createGuildChannel: async (...args) => {
+        if (!failed) {
+          failed = true
+          throw new Error('connection reset')
+        }
+        return real.createGuildChannel(...args)
+      },
+    }
+    const job = jobs.enqueueJob(
+      seeded.organizationId,
+      {
+        kind: DISCORD_SYNC_JOB_KIND,
+        payload: { courseId: seeded.courseId },
+        maxAttempts: 2,
+      },
+      testDb.db
+    )
+    const handlers = new HandlerRegistry()
+    handlers.register(
+      DISCORD_SYNC_JOB_KIND,
+      createDiscordSyncHandler({
+        discordRestClient: flaky,
+        botToken: 'bot-token',
+      })
+    )
+    for (let attempt = 0; attempt < 2; attempt++) {
+      await runNextJob({
+        db: testDb.db,
+        logger: createFakeLogger(),
+        handlers,
+        owner: 'test-worker',
+        leaseMs: 60_000,
+        handlerTimeoutMs: 60_000,
+        retryPolicy: { baseDelayMs: 0, backoffFactor: 1 },
+      })
+    }
+
+    const stored = jobs.getJob(seeded.organizationId, job.id, testDb.db)!
+    expect(stored.status).toBe('succeeded')
+    expect(JSON.parse(stored.result!).leftOutAllows).toEqual([
+      { permission: 'manage_messages', places: 2 },
+    ])
+  })
+})
+
+describe('what Discord does not list (SRV-18)', () => {
+  it('keeps the stored value, or none, for a channel or category gone from the server as read again', async () => {
+    const seeded = seedSource()
+    await sync(seeded)
+    const before = recorded(seeded)
+    const real = client()
+    let reads = 0
+    // Listed for the scaffold, so nothing is created, and omitted afterwards.
+    const hiding: DiscordRestClient = {
+      ...real,
+      listGuildChannels: async (...args) => {
+        const all = await real.listGuildChannels(...args)
+        reads += 1
+        return reads === 1
+          ? all
+          : all.filter((entry) => !['cat', 'c-ann'].includes(entry.id))
+      },
+    }
+    await createDiscordSyncHandler({
+      discordRestClient: hiding,
+      botToken: 'bot-token',
+    })({ courseId: seeded.courseId }, context(seeded.organizationId))
+
+    expect(reads).toBeGreaterThan(1)
+    expect(recorded(seeded)).toEqual(before)
+  })
+})
+
 describe('the round trip: sync, export, import, sync elsewhere (SRV-18/PORT-9)', () => {
   it('gives an empty server the same categories, channels and permissions, with the roles mapped', async () => {
     const source = seedSource()
@@ -662,6 +897,7 @@ describe('the round trip: sync, export, import, sync elsewhere (SRV-18/PORT-9)',
       testDb.db
     )
     const target = { organizationId, courseId: course.id, guildId }
+    grantBot(guildId)
 
     await sync(target)
 

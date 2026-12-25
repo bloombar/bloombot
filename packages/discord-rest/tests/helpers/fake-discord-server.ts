@@ -372,6 +372,19 @@ export class FakeDiscordServer {
       return
     }
 
+    // SRV-18 — "Get Guild Member".
+    const memberMatch = /^\/guilds\/([^/]+)\/members\/([^/]+)$/.exec(
+      pathname ?? ''
+    )
+    if (req.method === 'GET' && memberMatch) {
+      const member = (this.guildMembers.get(memberMatch[1] ?? '') ?? []).find(
+        (entry) =>
+          (entry as { user?: { id?: string } }).user?.id === memberMatch[2]
+      )
+      this.respondJson(res, member ? 200 : 404, member ?? {})
+      return
+    }
+
     // Rework finding 5 of the ROST-9..12 rework — Discord's own "Edit
     // Channel Permissions" call, `client.ts`'s one deliberate exception to
     // "this package only ever `GET`s or `POST`s" (see that file's own

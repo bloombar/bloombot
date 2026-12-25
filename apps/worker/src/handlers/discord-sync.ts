@@ -109,6 +109,8 @@ export interface DiscordSyncReport {
   privateChannels: ImportableCategory[]
   /** Channels of listed categories that were left out, counted per category. */
   notListed: NotListed[]
+  /** SRV-18 — as the scaffold's: recorded ALLOWs the bot could not set. */
+  leftOutAllows?: ScaffoldReport['leftOutAllows']
   /** SRV-17 — what was done about a changed role. Absent when none was pending. */
   roleTransfer?: RoleTransferReport
 }
@@ -186,6 +188,8 @@ export function createDiscordSyncHandler(
     // SRV-17 — before the server is read again, so that what is imported
     // reflects the access as it now is.
     const transfer = await transferRoleAccess(deps, run, rawPayload, context)
+    // SRV-18 — its own payload writes would otherwise drop the tally.
+    run.leftOut.save()
 
     // Read again, so what this run just created is judged as it now is.
     const guild = await deps.discordRestClient.listGuildChannels(
@@ -312,6 +316,7 @@ export function createDiscordSyncHandler(
       courseId: course.id,
       guildId,
       created: countCreated(report),
+      ...(report.leftOutAllows ? { leftOutAllows: report.leftOutAllows } : {}),
       categories,
       privateChannels,
       notListed,

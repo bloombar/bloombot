@@ -241,6 +241,27 @@ describe('CourseEditor: Sync with Discord (WEB-84)', () => {
     expect(screen.queryByText(/Nothing to add/)).not.toBeInTheDocument()
   })
 
+  it('names the permissions left out because the bot lacks them (SRV-18)', async () => {
+    await open()
+    mocks.getJobStatus.mockResolvedValue(
+      job('succeeded', {
+        ...FOUND,
+        categories: [],
+        leftOutAllows: [
+          { permission: 'manage_messages', places: 2 },
+          { permission: 'manage_roles', places: 1 },
+        ],
+      })
+    )
+    fireEvent.click(button())
+
+    expect(
+      await screen.findByText(
+        'Left out permissions the bot does not have in this server: “Manage Messages” in 2 places, “Manage Roles” in 1 place.'
+      )
+    ).toBeInTheDocument()
+  })
+
   it('marks a private row, offers it no admins-only control, and saves it as private (WEB-86)', async () => {
     mocks.saveCourse.mockResolvedValue(COURSE)
     await open()

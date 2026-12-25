@@ -15099,8 +15099,23 @@ could read but not post in came back writable.
   stores, and when the worker applies.
 - **Admins-only wins:** `@everyone` is denied view, no view is allowed to it or to students, and the admins role
   gets view and send if nothing is recorded for it.
-- **A refused creation is not retried with fewer permissions.** Discord lets a bot set only permissions it holds
-  itself; dropping some silently could create a channel more open than recorded. The job fails and names them.
+- **What the bot holds is checked first.** Discord lets a bot allow or deny only permissions it has in the
+  server, and `manage_roles` in a channel only as an administrator. Before a run creates anything with a record,
+  its own roles' and `@everyone`'s permissions are read. An unheld ALLOW is left out (stricter) and counted by
+  permission and place in the job result. An unheld DENY fails the job before anything is created, naming it,
+  since dropping it would widen access. Only places about to be created are considered. A refusal Discord still
+  makes fails the job; nothing is retried with fewer permissions.
+- **A left-out allow is then gone from the record**, because the sync that follows records what was created. The
+  count of left-out places is kept in the job payload so a retry reports them; a crash between creating a place
+  and saving that payload loses its count.
+- **A file may open a channel.** An import is not blocked, but counts the categories and channels that would be
+  visible to everyone in the server.
+- **The exporter is told** of unrecorded permissions as a number beside the file, so the panel can say to sync
+  and export again without reading the YAML.
+- **A channel hidden from the bot is never recorded.** Discord's channel list omits what the bot cannot view, so
+  it looks absent. Absence is never an observation: the stored value stays, and a channel never seen counts as
+  unrecorded. The sync also takes it for missing and creates a new one of the same name, which is what gets
+  recorded from then on.
 - **A save keeps a row's record** by category name and channel name, like SRV-16's flag, and ignores what it
   sends for such a row: the form may be older than the last sync. A row new to the course takes what is sent, so
   a rename in the editor, which sends them, keeps them. An omitting save that renames loses them.

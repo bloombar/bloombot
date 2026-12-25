@@ -187,6 +187,7 @@ describe('CourseImportDialog (WEB-39)', () => {
     const base = result()
     importCourse.mockResolvedValue(
       result({
+        openToEveryone: 2,
         course: {
           ...base.course,
           categories: [{ id: 'cat-1', name: 'Week 1', channels: [] }],
@@ -213,6 +214,7 @@ describe('CourseImportDialog (WEB-39)', () => {
       '4 categories and channels had no recorded permissions',
       'sync the original course with Discord, then export it again',
       'rename its categories before syncing',
+      '2 categories or channels in this file would be visible to everyone in the Discord server',
     ]) {
       expect(report).toHaveTextContent(text)
     }

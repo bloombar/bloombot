@@ -354,6 +354,8 @@ export interface CourseExportNotCarried {
 export interface CourseExportResult {
   filename: string
   content: string
+  /** PORT-9 — categories and channels never recorded; `0` when none. */
+  unrecordedPermissions?: number
   notCarried: CourseExportNotCarried
 }
 
@@ -363,6 +365,8 @@ export interface ImportCourseResult {
   title: string
   titleChanged: boolean
   disabled: true
+  /** PORT-9 — how many would be visible to everyone in the server. */
+  openToEveryone?: number
   notCarried: CourseExportNotCarried
 }
 
@@ -539,6 +543,8 @@ export interface DiscordSyncResult {
   privateChannels: DiscordSyncResult['categories']
   /** SRV-16 — channels of listed categories left out; counts, never names. */
   notListed: { category: string; count: number }[]
+  /** SRV-18 — recorded ALLOWs the bot could not set; absent when none. */
+  leftOutAllows?: { permission: string; places: number }[]
   /** SRV-17 — what was done about a changed role; absent when none was pending. */
   roleTransfer?: {
     moved: { categories: number; channels: number }

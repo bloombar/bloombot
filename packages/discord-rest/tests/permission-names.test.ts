@@ -4,6 +4,9 @@ import { describe, expect, it } from 'vitest'
 
 import {
   hasPermissions,
+  heldPermissions,
+  opensToEveryone,
+  permissionLabel,
   permissionBits,
   permissionNames,
   PERMISSION_NAMES,
@@ -97,5 +100,45 @@ describe('safePermissions', () => {
     expect(hasPermissions(null)).toBe(false)
     expect(hasPermissions({})).toBe(false)
     expect(hasPermissions({ admins: { allow: [], deny: [] } })).toBe(true)
+  })
+})
+
+describe('heldPermissions', () => {
+  it('is every role’s together, without manage_roles short of Administrator', () => {
+    const held = heldPermissions([
+      permissionBits(['view_channel']),
+      permissionBits(['send_messages', 'manage_roles']),
+    ])
+    expect([...held].sort()).toEqual(['send_messages', 'view_channel'])
+    expect(heldPermissions([permissionBits(['administrator'])]).size).toBe(
+      PERMISSION_NAMES.length
+    )
+  })
+
+  it('has a readable name for each', () => {
+    expect(permissionLabel('send_messages_in_threads')).toBe(
+      'Send Messages In Threads'
+    )
+  })
+})
+
+describe('opensToEveryone', () => {
+  const both = { admins: true, students: true }
+  const deny = { allow: [], deny: ['view_channel'] }
+  const allow = { allow: ['view_channel'], deny: [] }
+
+  it('says whether what would be applied hides it from @everyone', () => {
+    expect(opensToEveryone({ everyone: deny, students: allow }, both)).toBe(
+      false
+    )
+    expect(opensToEveryone({ students: allow }, both)).toBe(true)
+    expect(opensToEveryone({ everyone: allow }, both)).toBe(true)
+  })
+
+  it('leaves it to what is inherited when nothing would be applied', () => {
+    expect(opensToEveryone({}, both)).toBeUndefined()
+    expect(
+      opensToEveryone({ students: allow }, { admins: true, students: false })
+    ).toBeUndefined()
   })
 })

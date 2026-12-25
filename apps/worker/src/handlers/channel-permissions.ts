@@ -8,21 +8,30 @@
 
 import {
   courses,
+  jobs,
+  normalizeCategoryName,
   normalizeChannelName,
   type Database,
   type schema,
 } from '@bloombot/db'
 import {
+  heldPermissions,
   PERMISSION_SUBJECTS,
+  permissionLabel,
   permissionBits,
   permissionNames,
   safePermissions,
   type ChannelPermissions,
   type DiscordChannel,
   type DiscordPermissionOverwrite,
+  type DiscordRestClient,
+  type DiscordRole,
 } from '@bloombot/discord-rest'
+import type { JobContext } from '@bloombot/jobs'
 
 import { resolveRoleId, type ScaffoldRun } from './discord-scaffold.js'
+
+const CHANNEL_TYPE_GUILD_CATEGORY = 4
 
 /** Text and announcement: the channel types a course channel can be. */
 const RECORDED_CHANNEL_TYPES = new Set([0, 5])
@@ -191,9 +200,168 @@ export function permissionReading(run: ScaffoldRun) {
   return { observe, listed, store }
 }
 
+/** SRV-18 — every category and channel a scaffold of `course` will create, with what it has recorded. */
+function placesToCreate(
+  course: ScaffoldRun['course'],
+  existing: DiscordChannel[]
+) {
+  const places: {
+    permissions: schema.StoredPermissions | null
+    adminsOnly: boolean
+  }[] = []
+  // The first category of a name, and one of each channel name within it, as
+  // the scaffold's own loop matches.
+  const planned = new Map<string, Set<string>>()
+  for (const category of course.categories) {
+    const key = normalizeCategoryName(category.name)
+    let channels = planned.get(key)
+    if (!channels) {
+      const found = existing.find(
+        (entry) =>
+          entry.type === CHANNEL_TYPE_GUILD_CATEGORY &&
+          normalizeCategoryName(entry.name) === key
+      )
+      if (!found) {
+        places.push({ permissions: category.permissions, adminsOnly: false })
+      }
+      channels = new Set(
+        existing
+          .filter((entry) => found && entry.parentId === found.id)
+          .map((entry) => normalizeChannelName(entry.name))
+      )
+      planned.set(key, channels)
+    }
+    for (const channel of category.channels) {
+      const name = normalizeChannelName(channel.name)
+      if (channel.private || channels.has(name)) continue
+      channels.add(name)
+      places.push({
+        permissions: channel.permissions,
+        adminsOnly: channel.adminsOnly,
+      })
+    }
+  }
+  return places
+}
+
+/**
+ * SRV-18 — before anything is created: what the bot may set, when something to
+ * be created has recorded permissions (`undefined` when nothing does, and
+ * nothing is asked of Discord). A recorded DENY the bot does not hold cannot
+ * be applied, and leaving it out would open access, so it fails for good here.
+ */
+export async function checkRecordedPermissions({
+  discordRestClient,
+  botToken,
+  course,
+  guildId,
+  botUserId,
+  roles,
+  existing,
+}: {
+  discordRestClient: DiscordRestClient
+  botToken: string
+  course: ScaffoldRun['course']
+  guildId: string
+  botUserId: string
+  roles: DiscordRole[]
+  existing: DiscordChannel[]
+}): Promise<ReadonlySet<string> | undefined> {
+  // Stand-in ids: a named role is resolved or created later.
+  const ids = {
+    guildId,
+    adminsRoleId: course.adminsRole === null ? undefined : 'admins',
+    studentsRoleId: course.studentsRole === null ? undefined : 'students',
+  }
+  const applied = placesToCreate(course, existing).flatMap(
+    ({ permissions, adminsOnly }) =>
+      recordedOverwrites(permissions, ids, { adminsOnly }).overwrites
+  )
+  if (applied.length === 0) return undefined
+
+  const botRoles = new Set([
+    guildId,
+    ...(await discordRestClient.getGuildMemberRoleIds(
+      botToken,
+      guildId,
+      botUserId
+    )),
+  ])
+  const held = heldPermissions(
+    roles
+      .filter((role) => botRoles.has(role.id))
+      .map((role) => role.permissions ?? '0')
+  )
+  const blocked = [
+    ...new Set(applied.flatMap((entry) => permissionNames(entry.deny).names)),
+  ]
+    .filter((name) => !held.has(name))
+    .sort()
+  if (blocked.length > 0) {
+    const names = blocked.map((name) => `“${permissionLabel(name)}”`).join(', ')
+    const administrator = blocked.includes('manage_roles')
+      ? ' (for “Manage Roles”, that means Administrator)'
+      : ''
+    throw Object.assign(
+      new Error(
+        `Nothing was created. The course’s recorded permissions block ${names}, and the bot cannot block a permission it does not have in this server. Give the bot’s role ${blocked.length === 1 ? 'that permission' : 'those permissions'} in Discord${administrator}, then sync again.`
+      ),
+      { permanent: true }
+    )
+  }
+  return held
+}
+
+/**
+ * SRV-18 — the ALLOWs this job left out for want of them, by permission and by
+ * created place. Kept in the job's payload so that a retry, which finds those
+ * places already there, still reports them.
+ */
+export function leftOutTally(context: JobContext) {
+  const { organizationId, jobId, db } = context
+  const payload = (): Record<string, unknown> => {
+    const stored = jobs.getJob(organizationId, jobId, db)?.payload
+    return stored ? (JSON.parse(stored) as Record<string, unknown>) : {}
+  }
+  const places = new Map<string, Set<string>>(
+    Object.entries(
+      (payload()['leftOut'] ?? {}) as Record<string, string[]>
+    ).map(([name, ids]) => [name, new Set(ids)])
+  )
+  /** Writes the tally beside whatever else the payload holds. */
+  const save = (): void => {
+    if (places.size === 0) return
+    jobs.updateRunningJobPayload(
+      organizationId,
+      jobId,
+      {
+        ...payload(),
+        leftOut: Object.fromEntries(
+          [...places].map(([name, ids]) => [name, [...ids]])
+        ),
+      },
+      db
+    )
+  }
+  const add = (names: string[], placeId: string): void => {
+    if (names.length === 0) return
+    for (const name of names) {
+      places.set(name, (places.get(name) ?? new Set()).add(placeId))
+    }
+    save()
+  }
+  const report = () =>
+    [...places]
+      .map(([permission, ids]) => ({ permission, places: ids.size }))
+      .sort((a, b) => a.permission.localeCompare(b.permission))
+  return { add, save, report }
+}
+
 /**
  * The overwrites recorded permissions stand for in this server, without the
- * bot's, and the names in them. A subject with no role id is skipped. `[]`
+ * bot's, and the names in them. With `held`, an ALLOW the bot does not hold is
+ * left out, keeping its entry, and named in `leftOut`. A subject with no role
+ * id is skipped. `[]`
  * means there is nothing to apply, so the caller creates as it would with
  * nothing recorded.
  *
@@ -204,11 +372,18 @@ export function permissionReading(run: ScaffoldRun) {
 export function recordedOverwrites(
   recorded: ChannelPermissions | null | undefined,
   ids: SubjectIds,
-  { adminsOnly = false }: { adminsOnly?: boolean } = {}
-): { overwrites: DiscordPermissionOverwrite[]; names: string[] } {
+  {
+    adminsOnly = false,
+    held,
+  }: { adminsOnly?: boolean; held?: ReadonlySet<string> | undefined } = {}
+): {
+  overwrites: DiscordPermissionOverwrite[]
+  names: string[]
+  leftOut: string[]
+} {
   const { permissions } = safePermissions(recorded ?? {}, { adminsOnly })
   if (PERMISSION_SUBJECTS.every((subject) => !permissions[subject])) {
-    return { overwrites: [], names: [] }
+    return { overwrites: [], names: [], leftOut: [] }
   }
   if (adminsOnly) {
     const everyone = permissions.everyone ?? { allow: [], deny: [] }
@@ -227,19 +402,25 @@ export function recordedOverwrites(
     students: ids.studentsRoleId,
   }
   const names = new Set<string>()
+  const leftOut = new Set<string>()
   const overwrites = PERMISSION_SUBJECTS.flatMap((subject) => {
     const entry = permissions[subject]
     const id = subjects[subject]
     if (!entry || !id) return []
-    for (const name of [...entry.allow, ...entry.deny]) names.add(name)
+    const allow = entry.allow.filter((name) => {
+      if (!held || held.has(name)) return true
+      leftOut.add(name)
+      return false
+    })
+    for (const name of [...allow, ...entry.deny]) names.add(name)
     return [
       {
         id,
         type: 0 as const,
-        allow: permissionBits(entry.allow),
+        allow: permissionBits(allow),
         deny: permissionBits(entry.deny),
       },
     ]
   })
-  return { overwrites, names: [...names].sort() }
+  return { overwrites, names: [...names].sort(), leftOut: [...leftOut] }
 }

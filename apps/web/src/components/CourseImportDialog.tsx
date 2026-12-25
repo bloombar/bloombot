@@ -122,6 +122,13 @@ function reportLines(result: ImportCourseResult): string[] {
       `${unrecorded === 1 ? '1 category or channel' : `${unrecorded} categories and channels`} had no recorded permissions, so the usual ones apply. To carry them, sync the original course with Discord, then export it again.`
     )
   }
+  // PORT-9 — not refused, since the original may have been open too.
+  const open = result.openToEveryone ?? 0
+  if (open > 0) {
+    lines.push(
+      `${open === 1 ? '1 category or channel' : `${open} categories or channels`} in this file would be visible to everyone in the Discord server, not only the course.`
+    )
+  }
   // PORT-7 — a sync matches categories by name, so in the same server it
   // would take over the original course's.
   if (

@@ -180,3 +180,46 @@ export function hasPermissions(
 ): boolean {
   return PERMISSION_SUBJECTS.some((subject) => permissions?.[subject])
 }
+
+/**
+ * SRV-18 — what a bot holding these role bitfields (its own roles' and
+ * `@everyone`'s) may set in a channel: Discord allows only what it holds
+ * itself, `Administrator` being everything, and setting `manage_roles` needs
+ * `Administrator`.
+ */
+export function heldPermissions(
+  roleBitfields: readonly string[]
+): ReadonlySet<string> {
+  const held = new Set<string>(
+    roleBitfields.flatMap((bitfield) => permissionNames(bitfield).names)
+  )
+  if (held.has('administrator')) return new Set(PERMISSION_NAMES)
+  held.delete('manage_roles')
+  return held
+}
+
+/** A permission's name in words, for a person to find in Discord. */
+export function permissionLabel(name: string): string {
+  return name
+    .split('_')
+    .map((word) => word.charAt(0).toUpperCase() + word.slice(1))
+    .join(' ')
+}
+
+/**
+ * PORT-9 — whether creating with these recorded permissions would leave
+ * `@everyone` able to view; `undefined` when nothing in them would be applied,
+ * so the usual permissions, or the category's, decide. `named` says which of
+ * the two roles the course names.
+ */
+export function opensToEveryone(
+  permissions: ChannelPermissions,
+  named: { admins: boolean; students: boolean }
+): boolean | undefined {
+  const applied = PERMISSION_SUBJECTS.some(
+    (subject) =>
+      permissions[subject] && (subject === 'everyone' || named[subject])
+  )
+  if (!applied) return undefined
+  return !permissions.everyone?.deny.includes('view_channel')
+}

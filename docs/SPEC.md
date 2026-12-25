@@ -1604,7 +1604,11 @@ A subject with no role is skipped. With nothing recorded, creation is as before.
 a management power (such as managing channels, roles, webhooks, messages, threads or events, or mentioning
 everyone) for `@everyone` or students, is never recorded or applied; denies are always kept. An admins-only
 channel is never created visible to students or `@everyone`, and changing its admins-only flag clears its record.
-If Discord refuses a creation because the bot lacks one of the permissions, the job fails and names them.
+Before creating anything that has a record, the bot's own permissions in the server are checked (all of them
+for an administrator; `manage_roles` for nobody else). An allow it lacks is left out and the job reports it by
+name and number of places. A deny it lacks fails the job before anything is created, naming the permission and
+saying to give it to the bot's role and sync again. A run creating nothing is never failed for this. A channel
+Discord does not list to the bot is never treated as observed.
 
 Recorded permissions belong to the row stored under that category and channel name. A save keeps them for that
 row, whether or not it sends them, and never moves them to another; only a new row takes what the save carries.
@@ -3200,11 +3204,13 @@ A category or channel in the file may have `permissions`: allow and deny lists o
 `everyone`, `admins` and `students` (SRV-18), written only when some are recorded. A file without them is as
 before, and older files still import. The export states, as counts only and only above zero, the permissions of
 other roles and of individual people that were left out, the permissions dropped, and, for a course using
-Discord, the categories and channels never recorded, which a sync followed by a new export would fill.
+Discord, the categories and channels never recorded, which a sync followed by a new export would fill. The
+export also returns that last count beside the file, and the panel says so after the download.
 
 A file is hand-editable and untrusted. An import refuses an unknown subject or permission name, saying which,
 and applies SRV-18's limits again, counting what it drops; applying them to Discord checks once more. The import
-report gives each count in a sentence.
+report gives each count in a sentence, including how many categories and channels would be visible to everyone
+in the server.
 
 #### WEB-39 A course is exported and imported from the panel
 

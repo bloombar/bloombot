@@ -212,7 +212,7 @@ describe('runMigrations', () => {
     // ADMIN-16 — `ai_approval_denied_at` added by this slice.
     expect(schema.courses).toEqual([
       'admins_role',
-      'admins_role_transfer_begun',
+      'admins_role_used',
       'ai_approval_decided_at',
       'ai_approval_denied_at',
       'ai_approved_at',
@@ -236,7 +236,7 @@ describe('runMigrations', () => {
       'prompt_id',
       'self_enrol_from_discord',
       'students_role',
-      'students_role_transfer_begun',
+      'students_role_used',
       'title',
       'vector_store_id',
     ])
@@ -1271,17 +1271,31 @@ describe('runMigrations', () => {
         'course',
         now
       )
+    const roleless = randomUUID()
+    db.$client
+      .prepare(
+        `insert into courses
+          (id, organization_id, project_id, title, enabled, conversation_scope,
+           created_at)
+         values (?, ?, ?, ?, ?, ?, ?)`
+      )
+      .run(roleless, organizationId, projectId, 'No roles', 1, 'course', now)
 
     expect(() => runMigrations(db as Database)).not.toThrow()
 
-    expect(
-      db.$client.prepare('select * from courses where id = ?').get(courseId)
-    ).toMatchObject({
+    const migrated = (id: string) =>
+      db!.$client.prepare('select * from courses where id = ?').get(id)
+    expect(migrated(courseId)).toMatchObject({
       admins_role: 'admins-wd',
       pending_admins_roles: null,
       pending_students_roles: null,
-      admins_role_transfer_begun: 0,
-      students_role_transfer_begun: 0,
+      // Which were used cannot be known, so a named role counts as used.
+      admins_role_used: 1,
+      students_role_used: 1,
+    })
+    expect(migrated(roleless)).toMatchObject({
+      admins_role_used: 0,
+      students_role_used: 0,
     })
   })
 

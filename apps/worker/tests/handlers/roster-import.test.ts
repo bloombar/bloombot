@@ -178,6 +178,43 @@ function seedCourseWithStudentCategory(numbers: number[] = [1]) {
 }
 
 describe('roster.import handler', () => {
+  // SRV-17 — it grants the admins role on student channels.
+  describe('a course role it uses', () => {
+    const flags = (seeded: { organizationId: string; courseId: string }) => {
+      const course = courses.getCourse(
+        seeded.organizationId,
+        seeded.courseId,
+        testDb.db
+      )!
+      return [course.adminsRoleUsed, course.studentsRoleUsed]
+    }
+
+    it('records the admins role as used', async () => {
+      testDb = createTestDatabase()
+      discordServer = await FakeDiscordGuildServer.start()
+      const seeded = seedCourseWithStudentCategory()
+
+      await runImport(seeded.organizationId, seeded.courseId, rosterCsv(1))
+
+      expect(flags(seeded)).toEqual([true, false])
+    })
+
+    it("is refused while one role's name is one the other had", async () => {
+      testDb = createTestDatabase()
+      discordServer = await FakeDiscordGuildServer.start()
+      const seeded = seedCourseWithStudentCategory()
+      testDb.db.$client
+        .prepare('update courses set pending_students_roles = ? where id = ?')
+        .run(JSON.stringify([seeded.adminsRole]), seeded.courseId)
+
+      await expect(
+        runImport(seeded.organizationId, seeded.courseId, rosterCsv(1))
+      ).rejects.toMatchObject({ permanent: true })
+
+      expect(discordServer.writeRequests()).toEqual([])
+    })
+  })
+
   // ROST-9: a CSV with two good rows and one malformed row imports the two
   // and reports the third with its own line number.
   it('imports the rows that parse and reports a malformed row with its line number', async () => {

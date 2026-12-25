@@ -101,6 +101,7 @@ import {
   namesAPerson,
   readCategory,
 } from './channel-privacy.js'
+import { recordRoleUse, refuseSwappedRoles } from './role-changes.js'
 
 type CourseWithCategories = NonNullable<ReturnType<typeof courses.getCourse>>
 type CourseCategoryWithChannels = CourseWithCategories['categories'][number]
@@ -405,6 +406,8 @@ export interface ScaffoldRun {
   botUserId: string
   adminsRoleId: string | undefined
   studentsRoleId: string | undefined
+  /** SRV-17 — the students' old roles while a change waits; they may still have access. */
+  formerStudentsRoleIds: string[]
   /** The guild's roles, including any this run created. */
   roles: { id: string; name: string }[]
 }
@@ -428,6 +431,9 @@ export async function runDiscordScaffold(
       `discordServers.scaffold: course "${payload.courseId}" was not found in this organization`
     )
   }
+
+  // SRV-17 — before anything is created.
+  refuseSwappedRoles(course, DISCORD_SCAFFOLD_JOB_KIND)
 
   // TEN-11 — a course with no Discord has no guild to scaffold into. The
   // web panel disables the button, but a queued or MCP-issued job still
@@ -588,6 +594,17 @@ export async function runDiscordScaffold(
       `discordServers.scaffold: course "${course.id}" resolves its ${offending.which} role ("${offending.name}") to guild "${guildId}"'s own "@everyone" role — refusing to scaffold, since an overwrite naming "@everyone" would collide with the mandatory @everyone-deny overwrite every category and admins-only channel gets. Point the course's role at a real Discord role, not "@everyone", then retry.`
     )
   }
+
+  // SRV-17 — recorded before any write below can grant either role.
+  if (adminsRoleId !== undefined) {
+    recordRoleUse(course, 'admins', context, DISCORD_SCAFFOLD_JOB_KIND)
+  }
+  if (studentsRoleId !== undefined) {
+    recordRoleUse(course, 'students', context, DISCORD_SCAFFOLD_JOB_KIND)
+  }
+  const formerStudentsRoleIds = (course.pendingStudentsRoles ?? []).flatMap(
+    (name) => resolveRoleId(roles, name) ?? []
+  )
 
   // Discord's own `@everyone` role shares its guild's id (`channel-overwrites.ts`'s
   // own doc comment) — nothing to resolve for it.
@@ -777,7 +794,8 @@ export async function runDiscordScaffold(
               : channelOverwritesObserved,
             categoryOverwritesObserved,
             studentsRoleId,
-            guildId
+            guildId,
+            formerStudentsRoleIds
           ),
           establishedByThisRun: false,
           accessRepaired,
@@ -880,6 +898,7 @@ export async function runDiscordScaffold(
       children,
       assigned,
       studentsRoleId,
+      formerStudentsRoleIds,
       guildId,
       botUserId,
     })
@@ -931,6 +950,7 @@ export async function runDiscordScaffold(
     botUserId,
     adminsRoleId,
     studentsRoleId,
+    formerStudentsRoleIds,
     roles,
   }
 }

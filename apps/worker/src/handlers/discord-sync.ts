@@ -43,7 +43,6 @@ import { DISCORD_DELETE_JOB_KIND } from './discord-delete.js'
 import {
   hasPendingRole,
   refuseAmbiguousRoles,
-  refuseSwappedRoles,
   transferRoleAccess,
   type RoleTransferReport,
 } from './discord-role-transfer.js'
@@ -153,8 +152,6 @@ export function createDiscordSyncHandler(
     // Before anything is created: the course's own deletions, and those aimed
     // at its server.
     const before = courses.getCourse(organizationId, payload.courseId, db)
-    // SRV-17 — likewise before anything is created.
-    if (before) refuseSwappedRoles(before)
     const resolution =
       before &&
       discordServers.resolveCourseDiscordServer(
@@ -224,7 +221,7 @@ export function createDiscordSyncHandler(
         children,
         assigned,
         studentsRoleId,
-        formerStudentsRoleIds: transfer?.formerStudentsRoleIds,
+        formerStudentsRoleIds: run.formerStudentsRoleIds,
         guildId,
         botUserId,
       })

@@ -1546,17 +1546,22 @@ or project (PROJ-4) and exporting a course (PORT-1) leave private channels out.
 
 #### SRV-17 A sync carries a changed admins or students role to Discord
 
-When a save changes a course's admins or students role, by any route, the name the role had is remembered until
-a sync has applied the change. Names that differ only by case or surrounding space are the same. A new,
+When a save changes a course's admins or students role, by any route, the name the role had is remembered, if it
+was used (below), until a sync has applied the change. Names that differ only by case or surrounding space are the same. A new,
 duplicated or imported course has none.
 
-Each role keeps every earlier name that may still have access to move. Before its first write for a role, a sync
-records that it has begun giving the current name that access, only if both names are still the ones it read. A
-name so recorded, or one that was itself an earlier name, is remembered when the role changes again; any other
-name saved in between is not, since no sync ever gave it that access. Changing back to an earlier name stops it
-being one. So after a change from A to B that a sync only partly applied, the next sync moves both A and B to C,
-or moves B back to A; with no sync between, A to B to C moves only A, and A to B to A leaves nothing to do. A
-sync that applies everything, or a change of the course's Discord server, forgets them all.
+A job **uses** a role when it is about to give the role's current name access on Discord for the course: a
+scaffold or a sync uses both roles, and roster import the admins role, whether or not a permission then needs
+writing (a role already set up by hand counts). It is recorded before the first write that could grant the role,
+only if the name and the course's server are still the ones the job read; otherwise the job fails and is retried.
+A name that is saved anew, or a change of server, starts unused. So does a new, duplicated or imported course.
+A role a course already named when this shipped counts as used.
+
+A save remembers the name it replaces only if it was used, so a name saved by mistake and corrected before any
+job ran is forgotten. Changing back to a remembered name stops it being an old one, and it counts as used. So
+after a change from A to B that a sync only partly applied, the next sync moves both A and B to C, or moves B
+back to A; with no job between, A to B to C moves only A, and A to B to A leaves nothing to do. A sync that
+applies everything, or a change of the course's Discord server, forgets the old names.
 
 The next sync (SRV-14) then, for each category the course lists and every channel in it (unlisted, private and
 students' channels included), and for the course's recorded student channels elsewhere in the server: where an
@@ -1570,11 +1575,13 @@ A listed category that another course using the same server, or one whose server
 left alone and named in the result, as is a channel recorded as another course's student channel (counted, not
 named). Deleted courses do not count.
 
-The sync fails without retrying, before it creates anything, when an old name of one role is the course's other
-role or one of the other's old names, saying to change the roles back and then one at a time, using a temporary
-name rather than an empty one to swap two. It fails the same way when more than one role in the server has an old
-or the new name of a changed role, naming it. While a students role change is pending, a channel an old students
-role can still read is not reported as admins-only. If no old role is in the server there is nothing to move, and the change is
+A sync, a scaffold and roster import fail without retrying, before they create anything, while one role's
+current name is an old name of the other. The message names the role and says to give it a name neither role has
+had, for now, sync, and then set the wanted name. A sync also fails that way when more than one role in the
+server has an old or the new name of a changed role, naming it and saying to keep the one the course's channels
+use. While a students role change is pending, a channel an old students role can still read is not reported as
+admins-only by a scaffold or a sync. A skipped category's old role is forgotten with the rest, so later syncs no
+longer count it. If no old role is in the server there is nothing to move, and the change is
 forgotten. If there is no new role, or it cannot be created, nothing is removed and the change stays
 remembered. A place where Discord refuses the change for good is counted and the others are still done; the
 change stays remembered. A rate limit is waited out within a bound, and any other failure is left to the job's

@@ -514,17 +514,17 @@ function findCourseNameConflict(
   return undefined
 }
 
-/** SRV-17 — one role's earlier names and whether its current one may hold their access. */
+/** SRV-17 — one role's earlier names, and whether its current one was used. */
 interface PendingRole {
   names: string[] | null
-  begun: boolean
+  used: boolean
 }
 
 /**
  * SRV-17 — one role's pending state after a save changes `previous` to `next`.
- * `previous` is remembered if it may hold access still to be moved: it was the
- * name before any unapplied change, or a sync had begun giving it access.
- * `next` is no longer an old name; if it was one, it holds access already.
+ * `previous` is remembered only if it was used on Discord: a name saved by
+ * mistake and corrected first has no access of this course's to move. `next`
+ * stops being an old name; if it was one, it has been used.
  */
 function pendingRole(
   state: PendingRole,
@@ -534,7 +534,7 @@ function pendingRole(
   if (isSameRoleName(previous, next)) return state
   let names = state.names ?? []
   if (
-    (names.length === 0 || state.begun) &&
+    state.used &&
     previous !== null &&
     !names.some((name) => isSameRoleName(name, previous))
   ) {
@@ -543,7 +543,7 @@ function pendingRole(
   const remaining = names.filter((name) => !isSameRoleName(name, next))
   return {
     names: remaining.length > 0 ? remaining : null,
-    begun: remaining.length > 0 && remaining.length < names.length,
+    used: remaining.length < names.length,
   }
 }
 
@@ -567,14 +567,14 @@ function pendingRoleColumns(
   Course,
   | 'pendingAdminsRoles'
   | 'pendingStudentsRoles'
-  | 'adminsRoleTransferBegun'
-  | 'studentsRoleTransferBegun'
+  | 'adminsRoleUsed'
+  | 'studentsRoleUsed'
 > {
   const none = {
     pendingAdminsRoles: null,
     pendingStudentsRoles: null,
-    adminsRoleTransferBegun: false,
-    studentsRoleTransferBegun: false,
+    adminsRoleUsed: false,
+    studentsRoleUsed: false,
   }
   const stored = tx
     .select(courseColumns)
@@ -611,7 +611,7 @@ function pendingRoleColumns(
   const admins = pendingRole(
     {
       names: stored.pendingAdminsRoles,
-      begun: stored.adminsRoleTransferBegun,
+      used: stored.adminsRoleUsed,
     },
     stored.adminsRole,
     next.adminsRole
@@ -619,7 +619,7 @@ function pendingRoleColumns(
   const students = pendingRole(
     {
       names: stored.pendingStudentsRoles,
-      begun: stored.studentsRoleTransferBegun,
+      used: stored.studentsRoleUsed,
     },
     stored.studentsRole,
     next.studentsRole
@@ -627,8 +627,8 @@ function pendingRoleColumns(
   return {
     pendingAdminsRoles: admins.names,
     pendingStudentsRoles: students.names,
-    adminsRoleTransferBegun: admins.begun,
-    studentsRoleTransferBegun: students.begun,
+    adminsRoleUsed: admins.used,
+    studentsRoleUsed: students.used,
   }
 }
 
@@ -659,26 +659,34 @@ function stillAsRead(
 }
 
 /**
- * SRV-17 — a sync is about to give one role's current name the access of the
- * earlier ones. Recorded before its first write, so that a later change also
- * moves what this one only partly did. `false`, writing nothing, if a save has
- * changed either name since the job read them.
+ * SRV-17 — a job is about to give a role's current name access on Discord.
+ * Recorded before the first write that could, so that a later change moves what
+ * it was given, even if the job only partly succeeds. `false`, writing nothing,
+ * if a save has changed the name or the course's server since the job read them.
  */
-export function markRoleTransferBegun(
+export function markRoleUsed(
   organizationId: string,
   courseId: string,
   role: 'admins' | 'students',
-  read: PendingRoleRead,
+  read: { name: string; discordServerId: string | null },
   db: Executor
 ): boolean {
+  const name = role === 'admins' ? courses.adminsRole : courses.studentsRole
   const result = db
     .update(courses)
     .set(
-      role === 'admins'
-        ? { adminsRoleTransferBegun: true }
-        : { studentsRoleTransferBegun: true }
+      role === 'admins' ? { adminsRoleUsed: true } : { studentsRoleUsed: true }
     )
-    .where(stillAsRead(organizationId, courseId, role, read))
+    .where(
+      and(
+        eq(courses.id, courseId),
+        eq(courses.organizationId, organizationId),
+        eq(name, read.name),
+        read.discordServerId === null
+          ? isNull(courses.discordServerId)
+          : eq(courses.discordServerId, read.discordServerId)
+      )
+    )
     .run()
   return result.changes > 0
 }
@@ -699,8 +707,8 @@ export function clearPendingRole(
     .update(courses)
     .set(
       role === 'admins'
-        ? { pendingAdminsRoles: null, adminsRoleTransferBegun: false }
-        : { pendingStudentsRoles: null, studentsRoleTransferBegun: false }
+        ? { pendingAdminsRoles: null }
+        : { pendingStudentsRoles: null }
     )
     .where(stillAsRead(organizationId, courseId, role, read))
     .run()

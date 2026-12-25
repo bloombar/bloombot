@@ -45,8 +45,26 @@ const input = (adminsRole: string) => ({
   categories: [],
 })
 
-async function changed() {
+/** A new course a job has since given both roles access for. */
+async function used() {
   const created = await dispatch(saveCourseAction, input('staff'), context())
+  for (const [role, name] of [
+    ['admins', 'staff'],
+    ['students', 'pupils'],
+  ] as const) {
+    courses.markRoleUsed(
+      organizationId,
+      created.id,
+      role,
+      { name, discordServerId: created.discordServerId },
+      testDb.db
+    )
+  }
+  return created
+}
+
+async function changed() {
+  const created = await used()
   await dispatch(
     saveCourseAction,
     { id: created.id, ...input('tutors') },
@@ -69,7 +87,7 @@ describe('pending role changes', () => {
   })
 
   it('are recorded by courses.updateSettings', async () => {
-    const created = await dispatch(saveCourseAction, input('staff'), context())
+    const created = await used()
 
     await dispatch(
       updateSettingsCourseAction,

@@ -5,8 +5,8 @@
  * ones: a change not yet applied, or only partly, is remembered through later
  * changes (`repos/courses.ts#pendingRole`).
  *
- *  - Before the first write for a role, it is recorded that the new one may now
- *    hold that access.
+ *  - The scaffold, which runs first, has recorded the new role as used
+ *    (`role-changes.ts`), so a later change moves what this one gave it.
  *  - Only those roles' own overwrites on those channels are touched: never
  *    `@everyone`, a member, the bot or another role, and no role is deleted,
  *    renamed or given to anyone.
@@ -112,29 +112,6 @@ function pendingChanges(course: Course): RoleChange[] {
   return changes
 }
 
-/**
- * Refuses, for good, a change in which a name one role had is, or was, the
- * other's (swapped names, or the students' old role made the admins'): moving
- * it would take from one group what it should have, or hand it to the other.
- */
-export function refuseSwappedRoles(course: Course): void {
-  const admins = course.pendingAdminsRoles ?? []
-  const students = course.pendingStudentsRoles ?? []
-  const among = (name: string, others: (string | null)[]) =>
-    others.some((other) => other !== null && isSameRoleName(name, other))
-  if (
-    admins.some((name) => among(name, [course.studentsRole, ...students])) ||
-    students.some((name) => among(name, [course.adminsRole]))
-  ) {
-    throw Object.assign(
-      new Error(
-        'discordServers.sync: an old name of one role is, or was, the name of the other, so their access cannot be moved safely. Change the roles back to their earlier names and save. Then change one role at a time, syncing after each change; to swap two names, give one role a temporary name first, not an empty one, because clearing a role keeps its old name waiting.'
-      ),
-      { permanent: true }
-    )
-  }
-}
-
 /** Whether a changed role waits for a sync. */
 export function hasPendingRole(course: Course): boolean {
   return pendingChanges(course).length > 0
@@ -159,7 +136,7 @@ export function refuseAmbiguousRoles(
   if (ambiguous !== undefined) {
     throw Object.assign(
       new Error(
-        `discordServers.sync: more than one role in the Discord server is named “${ambiguous.trim()}”, so it is not clear whose access to move. Rename or delete one of them, then sync again.`
+        `discordServers.sync: more than one role in the Discord server is named “${ambiguous.trim()}”, so it is not clear whose access to move. Keep the one the course’s channels use, rename or delete the other, then sync again.`
       ),
       { permanent: true }
     )
@@ -192,28 +169,18 @@ class Overtaken extends Error {}
  * Moves the access of every changed role. `undefined` when no change is
  * pending. `finish` forgets the changes that are fully applied; the caller
  * calls it once nothing that follows can still fail.
- * `formerStudentsRoleIds` are the students' old roles, which may still have
- * access wherever it was not moved.
  */
 export async function transferRoleAccess(
   deps: RoleTransferDependencies,
   run: ScaffoldRun,
   rawPayload: unknown,
   context: JobContext
-): Promise<
-  | {
-      report: RoleTransferReport
-      finish: () => void
-      formerStudentsRoleIds: string[]
-    }
-  | undefined
-> {
+): Promise<{ report: RoleTransferReport; finish: () => void } | undefined> {
   const { course, guildId, roles } = run
   const { organizationId, db } = context
   const changes = pendingChanges(course)
   if (changes.length === 0) return undefined
-  // A save or a Discord role may have changed since the caller's checks.
-  refuseSwappedRoles(course)
+  // A Discord role may have changed since the caller's check.
   refuseAmbiguousRoles(course, roles)
 
   const report: RoleTransferReport = {
@@ -229,7 +196,7 @@ export async function transferRoleAccess(
   /** Changes with nothing left to do once every write below has succeeded. */
   const settled: RoleChange[] = []
   /** `from` is earliest first: where several have access, the first is copied. */
-  const moves: { change: RoleChange; from: string[]; to: string }[] = []
+  const moves: { from: string[]; to: string }[] = []
   for (const change of changes) {
     const to = change.role === 'admins' ? run.adminsRoleId : run.studentsRoleId
     const found = change.pending.flatMap(
@@ -244,7 +211,7 @@ export async function transferRoleAccess(
         report.newRoleMissing.push(change.role)
         continue
       }
-      moves.push({ change, from, to })
+      moves.push({ from, to })
     }
     settled.push(change)
   }
@@ -317,31 +284,13 @@ export async function transferRoleAccess(
     }
   }
 
-  /** Records, before the first write for a role, that it may now hold access. */
-  const begun = new Set<CourseRole>()
-  const begin = (change: RoleChange) => {
-    if (begun.has(change.role)) return
-    if (
-      !courses.markRoleTransferBegun(
-        organizationId,
-        course.id,
-        change.role,
-        change,
-        db
-      )
-    ) {
-      throw new Overtaken()
-    }
-    begun.add(change.role)
-  }
-
   /** Every changed role's access on one category or channel. */
   const transferOne = async (target: DiscordChannel): Promise<void> => {
     const isCategory = target.type === CHANNEL_TYPE_GUILD_CATEGORY
     const overwrites = target.permissionOverwrites ?? []
     let changed = false
     let refused = false
-    for (const { change, from, to } of moves) {
+    for (const { from, to } of moves) {
       const held = from.flatMap(
         (id) =>
           overwrites.find((entry) => entry.type === 0 && entry.id === id) ?? []
@@ -349,7 +298,6 @@ export async function transferRoleAccess(
       const [first] = held
       if (!first) continue
       requireUnchanged()
-      begin(change)
       // The new role's own overwrite, if it has one, is left as it is.
       if (!overwrites.some((entry) => entry.id === to)) {
         const granted = await write(() =>
@@ -500,8 +448,5 @@ export async function transferRoleAccess(
     )
   }
 
-  const formerStudentsRoleIds = (course.pendingStudentsRoles ?? []).flatMap(
-    (name) => resolveRoleId(roles, name) ?? []
-  )
-  return { report, finish, formerStudentsRoleIds }
+  return { report, finish }
 }

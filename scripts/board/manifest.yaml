@@ -5332,7 +5332,7 @@
   section: §21 Server Scaffolding on the Platform
   family: SRV
   phase: 55
-  status: In review
+  status: Done
   review: false
 - id: WEB-86
   title: The course editor shows which channels are private, and how many a sync
@@ -5348,7 +5348,7 @@
   section: §51 Courses Without Discord
   family: WEB
   phase: 55
-  status: In review
+  status: Done
   review: false
 - id: SRV-17
   title: A sync carries a changed admins or students role to Discord

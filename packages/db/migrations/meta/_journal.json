@@ -316,6 +316,13 @@
       "when": 1798221232763,
       "tag": "0044_chunky_puppet_master",
       "breakpoints": true
+    },
+    {
+      "idx": 45,
+      "version": "6",
+      "when": 1798222565912,
+      "tag": "0045_long_betty_brant",
+      "breakpoints": true
     }
   ]
 }

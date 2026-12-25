@@ -245,6 +245,16 @@ export function isActiveDiscordBinding(
   return binding.removedAt === null
 }
 
+/** SRV-18 — recorded Discord permissions, by name. The panel only carries them. */
+export interface RecordedPermissions {
+  everyone?: { allow: string[]; deny: string[] }
+  admins?: { allow: string[]; deny: string[] }
+  students?: { allow: string[]; deny: string[] }
+  otherRoles?: number
+  members?: number
+  dropped?: number
+}
+
 /** CFG-4: a channel inside one of a course's categories. */
 export interface CourseChannel {
   id: string
@@ -252,6 +262,8 @@ export interface CourseChannel {
   adminsOnly: boolean
   /** SRV-16 — never created on Discord. */
   private?: boolean
+  /** SRV-18 — `null` when none have been recorded. */
+  permissions?: RecordedPermissions | null
 }
 
 /** CFG-4: a Discord category belonging to a course, with its channels in declared order. */
@@ -259,6 +271,7 @@ export interface CourseCategory {
   id: string
   name: string
   channels: CourseChannel[]
+  permissions?: RecordedPermissions | null
 }
 
 /**
@@ -327,6 +340,11 @@ export interface CourseExportNotCarried {
   vectorStore: boolean
   /** SRV-16 — absent when none were left out. */
   privateChannels?: number
+  /** PORT-9 — counts, each absent when zero. */
+  otherRoleOverwrites?: number
+  memberOverwrites?: number
+  droppedPermissions?: number
+  unrecordedPermissions?: number
   storedPrompt: boolean
   attachments: number
   discordServer: boolean
@@ -510,7 +528,12 @@ export interface DiscordSyncResult {
   created: { categories: number; channels: number }
   categories: {
     name: string
-    channels: { name: string; adminsOnly: boolean }[]
+    channels: {
+      name: string
+      adminsOnly: boolean
+      permissions?: RecordedPermissions
+    }[]
+    permissions?: RecordedPermissions
   }[]
   /** SRV-16 — channels to list as private, apart so that an older panel sees none. */
   privateChannels: DiscordSyncResult['categories']

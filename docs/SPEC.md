@@ -139,6 +139,7 @@ Every category created by hydration is made private by default: `@everyone` is d
 `read_messages` and `send_messages`. Because Discord channels inherit their category's
 overwrites, this single permission write governs everything created beneath it. A role
 named in the config but absent from the server is skipped rather than treated as fatal.
+On the platform, a category with recorded permissions (SRV-18) is created with those instead.
 
 #### SRV-3 Named channels with admin-only overrides
 
@@ -147,7 +148,8 @@ the category permissions are in place, so the channel inherits them. A channel m
 `admins_only: true` instead receives its own overwrite denying `@everyone` and granting
 only the course's admins role, which is how private instructor channels such as `admins`
 are produced alongside student-visible channels such as `general`, `grading`, `tutoring`,
-`quizzes` and `exams`.
+`quizzes` and `exams`. On the platform, a channel with recorded permissions (SRV-18) is created
+with those, and an admins-only one stays hidden from students and `@everyone` whatever they say.
 
 #### SRV-4 Placeholder channel for bare categories
 
@@ -1424,6 +1426,8 @@ and the `@everyone` denial that makes the course private all survive it.
 
 #### SRV-8 Scaffolding never deletes
 
+Recorded permissions (SRV-18) are applied only to what is being created, never to what exists.
+
 Creating structure is not the same operation as removing it. A category or channel the
 configuration no longer mentions is reported, never deleted — a student's messages live in those
 channels, and DATA-4's transcript is not a substitute for them. One that may be private to a person is not named
@@ -1464,7 +1468,8 @@ retrying. Nothing is deleted, renamed or reordered on either side, and a listed 
 counterpart in Discord is kept without comment. A sync only adds, with one exception: when the course's admins or
 students role has changed, it also moves that role's channel permissions (SRV-17).
 
-What the course lists and the server lacks is created, exactly as scaffolding does (SRV-1..10). What the server
+What the course lists and the server lacks is created, exactly as scaffolding does (SRV-1..10). The permissions
+of what is already listed are stored (SRV-18). What the server
 has and the course lacks is returned, not stored: new categories with their channels, and new channels in
 listed categories, each admins-only or not according to its real permissions. Names are matched as
 scaffolding matches them. Only text and announcement channels inside a category are returned; the `temp`
@@ -1580,6 +1585,32 @@ remembered. A place where Discord refuses the change for good is counted and the
 change stays remembered. A rate limit is waited out within a bound, and any other failure is left to the job's
 retry, which carries on where it stopped. A role or server saved while the job runs stops it. The result and
 errors carry counts and category names, never a channel's.
+
+#### SRV-18 A sync records channel permissions, and creation applies them
+
+For each listed category and each listed channel that is not private (SRV-16), a course records the permissions
+allowed and denied to three subjects only: `@everyone`, the course's admins role and its students role. Never a
+member's, the bot's or another role's. Permissions are recorded by Discord's names, not bit numbers. A channel
+synced with its category (no permissions of its own, or a copy of the category's) records nothing of its own.
+
+Every sync (SRV-14), after moving a changed role's access (SRV-17) and from the server as read again, replaces
+what is stored with what it sees, with counts of the other roles' and members' permissions and of those it
+dropped. Something listed but absent from Discord keeps its stored value, as does a place where an old role of a
+pending change still has permissions. A subject whose role cannot be resolved keeps its stored entry. New rows
+the sync returns carry their permissions and are stored when saved.
+
+They are applied only when scaffolding or a sync creates a category or channel, along with the bot's own access.
+A subject with no role is skipped. With nothing recorded, creation is as before. An unknown name, and an allow of
+a management power (such as managing channels, roles, webhooks, messages, threads or events, or mentioning
+everyone) for `@everyone` or students, is never recorded or applied; denies are always kept. An admins-only
+channel is never created visible to students or `@everyone`, and changing its admins-only flag clears its record.
+If Discord refuses a creation because the bot lacks one of the permissions, the job fails and names them.
+
+Recorded permissions belong to the row stored under that category and channel name. A save keeps them for that
+row, whether or not it sends them, and never moves them to another; only a new row takes what the save carries.
+Renaming by row id keeps them, and duplicating a course or project copies them. The course editor says which
+rows have permissions, other than the usual ones, that will be used if Bloombot has to create them. It offers
+no way to edit them.
 
 
 ### 22. Roster Import on the Platform
@@ -3084,7 +3115,7 @@ it teaches.
 
 A course exports to one text file: its title, the admins and students role names, the answering
 settings (model, instructions, conversation scope, daily request limit), the Discord categories and
-channels in their declared order, and the course's websites. The file is YAML and carries a format
+channels in their declared order with their recorded permissions (PORT-9), and the course's websites. The file is YAML and carries a format
 version as its first field. It is written from the same nested shape the course repository already
 reads and writes, so a course exported and re-imported unchanged produces the course it came from
 rather than an approximation of it.
@@ -3113,7 +3144,7 @@ duplication), and a server binding names a row the destination organization does
 
 The export records that each of these existed without pretending to carry it: it states which of the
 three the course had, and how many attachments, without the identifiers. It also states how many private
-channels were left out (SRV-16), never their names, when there were any. An import surfaces that list
+channels were left out (SRV-16), never their names, when there were any, and gives PORT-9's counts. An import surfaces that list
 as work still to do, so a course arriving without its knowledge files says so on the screen rather
 than answering students from an empty vector store.
 
@@ -3150,7 +3181,8 @@ import says so rather than leaving an instructor to discover it when nothing rou
 #### PORT-7 An import is reported, not assumed
 
 An import reports the course it created, the title it was given (PORT-5), that it is disabled
-(PORT-6), and what could not be carried (PORT-3). A file that does not parse, does not match the
+(PORT-6), and what could not be carried (PORT-3). For a course using Discord it says to rename the categories
+before syncing if it will use the same server as the original, since a sync matches categories by name. A file that does not parse, does not match the
 format, or carries a version this build does not read is refused whole — before anything is written —
 naming what was wrong with it rather than half-importing. A refusal the repository raises, such as a
 PROJ-3 collision, is reported the way `courses.save` already reports one.
@@ -3161,6 +3193,18 @@ Both run through the action layer with a policy, as PROJ-5 requires of everythin
 a caller cannot export a course they would not have been allowed to open, and the audit index covers
 an export the same way it covers a write. An export's contents are the organization's configuration;
 reading it is a read of that organization.
+
+#### PORT-9 A course file carries channel permissions
+
+A category or channel in the file may have `permissions`: allow and deny lists of permission names for
+`everyone`, `admins` and `students` (SRV-18), written only when some are recorded. A file without them is as
+before, and older files still import. The export states, as counts only and only above zero, the permissions of
+other roles and of individual people that were left out, the permissions dropped, and, for a course using
+Discord, the categories and channels never recorded, which a sync followed by a new export would fill.
+
+A file is hand-editable and untrusted. An import refuses an unknown subject or permission name, saying which,
+and applies SRV-18's limits again, counting what it drops; applying them to Discord checks once more. The import
+report gives each count in a sentence.
 
 #### WEB-39 A course is exported and imported from the panel
 

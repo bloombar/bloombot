@@ -23,6 +23,10 @@ import {
 } from '@bloombot/db'
 import { z } from 'zod'
 
+import {
+  permissionsInputSchema,
+  storedCategories,
+} from '../channel-permissions.js'
 import { ActionConflictError, ActionRefusedError } from '../errors.js'
 import { requireCourseDeleter } from './course-owner.js'
 import {
@@ -293,10 +297,13 @@ const channelInputSchema = z.object({
   adminsOnly: z.boolean(),
   /** SRV-16 — never created on Discord. A channel already private under this category and name stays so. Omitted for one that may have been moved or renamed, the save is refused (`repos/courses.ts`'s `resolvePrivacy`). */
   private: z.boolean().optional(),
+  /** SRV-18 — kept only for a channel new to the course; see `repos/courses.ts`'s `resolvePermissions`. */
+  permissions: permissionsInputSchema.optional(),
 })
 const categoryInputSchema = z.object({
   name: z.string().min(1),
   channels: z.array(channelInputSchema),
+  permissions: permissionsInputSchema.optional(),
 })
 
 /**
@@ -541,7 +548,7 @@ export const saveCourseAction: Action<
         input.discordServerId,
         entity.existingCourse?.discordEnabled
       ),
-      categories: input.categories,
+      categories: storedCategories(input.categories),
     }
 
     const result = entity.existingCourse

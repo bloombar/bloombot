@@ -183,6 +183,41 @@ describe('CourseImportDialog (WEB-39)', () => {
     expect(report).not.toHaveTextContent('Discord server')
   })
 
+  it('says in plain sentences what permissions did not travel, and to rename categories (PORT-9)', async () => {
+    const base = result()
+    importCourse.mockResolvedValue(
+      result({
+        course: {
+          ...base.course,
+          categories: [{ id: 'cat-1', name: 'Week 1', channels: [] }],
+        },
+        notCarried: {
+          ...base.notCarried,
+          otherRoleOverwrites: 2,
+          memberOverwrites: 1,
+          droppedPermissions: 3,
+          unrecordedPermissions: 4,
+        },
+      })
+    )
+    renderDialog()
+
+    dropFile(exportFile())
+    fireEvent.click(screen.getByRole('button', { name: 'Import' }))
+
+    const report = await screen.findByTestId('course-import-report')
+    for (const text of [
+      '2 channel permission settings for other roles were left out',
+      '1 channel permission setting for an individual person was left out',
+      '3 channel permissions were left out',
+      '4 categories and channels had no recorded permissions',
+      'sync the original course with Discord, then export it again',
+      'rename its categories before syncing',
+    ]) {
+      expect(report).toHaveTextContent(text)
+    }
+  })
+
   it('stays open with the reason when the file is refused (PORT-7)', async () => {
     importCourse.mockRejectedValue(
       new ApiError(400, {

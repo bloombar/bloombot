@@ -101,6 +101,7 @@ import {
   namesAPerson,
   readCategory,
 } from './channel-privacy.js'
+import { recordedOverwrites } from './channel-permissions.js'
 
 type CourseWithCategories = NonNullable<ReturnType<typeof courses.getCourse>>
 type CourseCategoryWithChannels = CourseWithCategories['categories'][number]
@@ -307,9 +308,12 @@ function needsPlaceholder(category: CourseCategoryWithChannels): boolean {
 }
 
 /** A category the course declares as a bare string has no `channels` of its own — SRV-4 fills that in with the one placeholder channel. Whether the placeholder is needed is the create loop's to decide. */
-function declaredChannels(
-  category: CourseCategoryWithChannels
-): { name: string; adminsOnly: boolean; private?: boolean }[] {
+function declaredChannels(category: CourseCategoryWithChannels): {
+  name: string
+  adminsOnly: boolean
+  private?: boolean
+  permissions?: CourseCategoryWithChannels['permissions']
+}[] {
   if (!needsPlaceholder(category)) return category.channels
   return [
     ...category.channels,
@@ -323,15 +327,25 @@ function declaredChannels(
  * something read from Discord, and of Discord's response only its numeric
  * error code is repeated. `permanent` is kept, so retries are unchanged.
  */
-async function namingStep<T>(step: string, write: Promise<T>): Promise<T> {
+async function namingStep<T>(
+  step: string,
+  write: Promise<T>,
+  /** SRV-18 — the recorded permissions this write applies, if any. */
+  applying: string[] = []
+): Promise<T> {
   try {
     return await write
   } catch (error) {
     if (!(error instanceof DiscordRequestError)) throw error
     const code = (error.body as { code?: unknown } | null | undefined)?.code
+    // Discord refuses a whole create that sets a permission the bot lacks.
+    const hint =
+      error.status === 403 && applying.length > 0
+        ? ` Its recorded permissions were being applied (${applying.join(', ')}), and Discord lets a bot set only permissions it has in the server itself (manage_roles needs Administrator).`
+        : ''
     throw Object.assign(
       new Error(
-        `Could not ${step}. ${describeDiscordError(error)}${typeof code === 'number' ? ` (Discord error ${code})` : ''}`,
+        `Could not ${step}. ${describeDiscordError(error)}${typeof code === 'number' ? ` (Discord error ${code})` : ''}${hint}`,
         { cause: error }
       ),
       { permanent: error.permanent }
@@ -629,6 +643,9 @@ export async function runDiscordScaffold(
     (channel) => channel.type !== CHANNEL_TYPE_GUILD_CATEGORY
   )
 
+  // SRV-18 — what recorded permissions are applied to, by subject.
+  const subjectIds = { guildId, adminsRoleId, studentsRoleId }
+
   const categoryReports: ScaffoldCategoryReport[] = []
 
   for (const category of course.categories) {
@@ -688,16 +705,23 @@ export async function runDiscordScaffold(
         ]
       }
     } else {
+      // SRV-18 — recorded permissions replace the default ones.
+      const recorded = recordedOverwrites(category.permissions, subjectIds)
+      const overwrites =
+        recorded.overwrites.length > 0
+          ? dedupeOverwritesById([botOverwrite, ...recorded.overwrites])
+          : categoryOverwrites
       const created: DiscordChannel = await namingStep(
         `create the category “${category.name}”`,
         deps.discordRestClient.createGuildCategory(deps.botToken, guildId, {
           name: category.name,
-          permissionOverwrites: categoryOverwrites,
-        })
+          permissionOverwrites: overwrites,
+        }),
+        recorded.names
       )
       categoryId = created.id
       categoryStatus = 'created'
-      categoryOverwritesObserved = categoryOverwrites
+      categoryOverwritesObserved = overwrites
       guildCategories = [...guildCategories, created]
     }
 
@@ -805,6 +829,17 @@ export async function runDiscordScaffold(
         )
       }
 
+      // SRV-18 — recorded permissions, else SRV-3's admins-only ones. An
+      // admins-only channel stays one whatever was recorded.
+      const recorded = recordedOverwrites(channel.permissions, subjectIds, {
+        adminsOnly: channel.adminsOnly,
+      })
+      const overwrites =
+        recorded.overwrites.length > 0
+          ? dedupeOverwritesById([botOverwrite, ...recorded.overwrites])
+          : channel.adminsOnly
+            ? adminsOnlyOverwrites
+            : undefined
       const created = await namingStep(
         `create the channel “${channel.name}” in “${category.name}”`,
         deps.discordRestClient.createGuildChannel(deps.botToken, guildId, {
@@ -814,10 +849,9 @@ export async function runDiscordScaffold(
           // other channel is created with none at all, so it inherits its
           // category's through Discord's own permission cascade
           // (`createGuildChannel`'s own doc comment in `client.ts`).
-          ...(channel.adminsOnly
-            ? { permissionOverwrites: adminsOnlyOverwrites }
-            : {}),
-        })
+          ...(overwrites ? { permissionOverwrites: overwrites } : {}),
+        }),
+        recorded.names
       )
       guildChannels = [...guildChannels, created]
       channelReports.push({
@@ -836,10 +870,9 @@ export async function runDiscordScaffold(
     categoryReports.push({
       name: category.name,
       status: categoryStatus,
-      everyoneDenied:
-        categoryStatus === 'created'
-          ? true // SRV-2 always denies it at creation — a fact, not an observation.
-          : everyoneIsDenied(categoryOverwritesObserved, guildId),
+      // For a created category, what was just sent: SRV-2's denial, unless
+      // recorded permissions (SRV-18) say otherwise.
+      everyoneDenied: everyoneIsDenied(categoryOverwritesObserved, guildId),
       establishedByThisRun: categoryStatus === 'created',
       channels: channelReports,
       ...(privateNotCreated.length > 0 ? { privateNotCreated } : {}),

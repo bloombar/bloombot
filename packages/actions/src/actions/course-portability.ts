@@ -26,13 +26,22 @@ import {
   courses,
   courseWebSources,
   projects,
+  type schema,
 } from '@bloombot/db'
+import {
+  hasPermissions,
+  isPermissionName,
+  PERMISSION_SUBJECTS,
+  safePermissions,
+  type ChannelPermissions,
+} from '@bloombot/discord-rest'
 import {
   COURSE_EXPORT_KIND,
   COURSE_EXPORT_VERSION,
   readCourseExport,
   type CourseExportFile,
   type CourseExportNotCarried,
+  type ExportedCourse,
 } from '@bloombot/schemas'
 import { parse as parseYaml, stringify as stringifyYaml } from 'yaml'
 import { z } from 'zod'
@@ -65,6 +74,84 @@ export function courseExportFilename(title: string): string {
     .replace(/^-+|-+$/g, '')
     .slice(0, 60)
   return `${slug || 'course'}.course.yml`
+}
+
+/** PORT-9 — a row's recorded permissions as the file holds them; `{}` when there are none to write. */
+function filePermissions(
+  stored: schema.StoredPermissions | null,
+  adminsOnly = false
+): { permissions?: ChannelPermissions } {
+  const { permissions } = safePermissions(stored ?? {}, { adminsOnly })
+  return hasPermissions(permissions) ? { permissions } : {}
+}
+
+/** PORT-9 — what the file leaves behind of the course's permissions: counts only. */
+function permissionsNotCarried(
+  course: Course
+): Partial<CourseExportNotCarried> {
+  // Private channels record nothing and are counted on their own.
+  const rows = course.categories.flatMap((category) => [
+    category.permissions,
+    ...category.channels
+      .filter((channel) => !channel.private)
+      .map((channel) => channel.permissions),
+  ])
+  const total = (pick: (row: schema.StoredPermissions) => number | undefined) =>
+    rows.reduce((sum, row) => sum + ((row && pick(row)) || 0), 0)
+  const counts = {
+    otherRoleOverwrites: total((row) => row.otherRoles),
+    memberOverwrites: total((row) => row.members),
+    droppedPermissions: total((row) => row.dropped),
+    // A course with no Discord has nothing to record them from.
+    unrecordedPermissions: course.discordEnabled
+      ? rows.filter((row) => row === null).length
+      : 0,
+  }
+  return Object.fromEntries(
+    Object.entries(counts).filter(([, value]) => value > 0)
+  )
+}
+
+/**
+ * PORT-9 — an imported file is hand-editable, so every name is checked and the
+ * safe set applied again. Refuses an unknown name; returns the categories to
+ * create and how many permissions were dropped.
+ */
+function importedCategories(categories: ExportedCourse['categories']) {
+  let dropped = 0
+  const read = (
+    permissions: ChannelPermissions | undefined,
+    adminsOnly = false
+  ): schema.StoredPermissions | null => {
+    if (!permissions) return null
+    for (const subject of PERMISSION_SUBJECTS) {
+      const entry = permissions[subject]
+      if (!entry) continue
+      const unknown = [...entry.allow, ...entry.deny].find(
+        (name) => !isPermissionName(name)
+      )
+      if (unknown !== undefined) {
+        refuseFile(
+          `That course export names a permission Bloombot does not know: “${unknown}” (for ${subject}).`
+        )
+      }
+    }
+    const safe = safePermissions(permissions, { adminsOnly })
+    dropped += safe.dropped
+    return safe.permissions
+  }
+  return {
+    categories: categories.map((category) => ({
+      name: category.name,
+      permissions: read(category.permissions),
+      channels: category.channels.map((channel) => ({
+        name: channel.name,
+        adminsOnly: channel.adminsOnly,
+        permissions: read(channel.permissions, channel.adminsOnly),
+      })),
+    })),
+    dropped,
+  }
 }
 
 const exportInputSchema = z.strictObject({
@@ -129,6 +216,7 @@ export const exportCourseAction: Action<
       .flatMap((category) => category.channels)
       .filter((channel) => channel.private).length
     if (privateChannels > 0) notCarried.privateChannels = privateChannels
+    Object.assign(notCarried, permissionsNotCarried(entity))
     const file: CourseExportFile = {
       bloombotCourseExport: COURSE_EXPORT_VERSION,
       kind: COURSE_EXPORT_KIND,
@@ -153,11 +241,13 @@ export const exportCourseAction: Action<
         discordEnabled: entity.discordEnabled,
         categories: entity.categories.map((category) => ({
           name: category.name,
+          ...filePermissions(category.permissions),
           channels: category.channels
             .filter((channel) => !channel.private)
             .map((channel) => ({
               name: channel.name,
               adminsOnly: channel.adminsOnly,
+              ...filePermissions(channel.permissions, channel.adminsOnly),
             })),
         })),
         websites: websites.map((source) => source.domain),
@@ -259,6 +349,7 @@ export const importCourseAction: Action<
     const read = readCourseExport(document)
     if (!read.ok) refuseFile(read.reason)
     const exported = read.file.course
+    const imported = importedCategories(exported.categories)
 
     const output = db.transaction((tx): ImportCourseOutput => {
       // PORT-5 — resolved inside the transaction that writes the course, so
@@ -300,7 +391,7 @@ export const importCourseAction: Action<
           answerUnenrolled: exported.answerUnenrolled ?? true,
           // TEN-11 — absent in a file written before the setting existed.
           discordEnabled: exported.discordEnabled ?? true,
-          categories: exported.categories,
+          categories: imported.categories,
         },
         tx
       )
@@ -363,7 +454,15 @@ export const importCourseAction: Action<
         title,
         titleChanged: title !== exported.title.trim(),
         disabled: true,
-        notCarried: read.file.notCarried,
+        notCarried:
+          imported.dropped > 0
+            ? {
+                ...read.file.notCarried,
+                droppedPermissions:
+                  (read.file.notCarried.droppedPermissions ?? 0) +
+                  imported.dropped,
+              }
+            : read.file.notCarried,
       }
     })
 

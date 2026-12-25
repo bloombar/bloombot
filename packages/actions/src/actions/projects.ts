@@ -432,6 +432,8 @@ export const duplicateProjectAction: Action<
             discordEnabled: source.discordEnabled,
             categories: source.categories.map((category) => ({
               name: category.name,
+              // SRV-18 — recorded permissions are part of the course.
+              permissions: category.permissions,
               // SRV-16 — a private channel is this term's people, not
               // part of the course being rolled forward.
               channels: category.channels
@@ -439,6 +441,7 @@ export const duplicateProjectAction: Action<
                 .map((channel) => ({
                   name: channel.name,
                   adminsOnly: channel.adminsOnly,
+                  permissions: channel.permissions,
                 })),
             })),
           },

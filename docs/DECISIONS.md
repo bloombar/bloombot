@@ -15070,3 +15070,47 @@ channels kept the old role's permissions.
   channels**, including what it had there before.
 - Channel permissions are not recorded or exported, declared admins-only is not applied to existing channels, and
   no role is renamed.
+
+---
+
+## D-161 — SRV-18, PORT-9: channel permissions are recorded by a sync and carried in the course file
+
+**Problem.** An exported course carried `adminsOnly` and nothing else, so an announcements channel students
+could read but not post in came back writable.
+
+**Choice.**
+
+- **Stored on the row** (`course_categories.permissions`, `course_channels.permissions`, JSON, `null` until
+  recorded): allow and deny names for `everyone`, `admins`, `students`, and three counts (other roles,
+  members, dropped). Export has no Discord access, so the counts have to be recorded by the sync. No ids and no
+  role names.
+- **Three subjects only.** A member's overwrite identifies a person, and another role means nothing in another
+  course and can be named after one.
+- **Synced means no overwrites, or the category's own** (the bot's ignored). Discord reports a synced channel as
+  a copy of its category's list. Such a channel stores `{}` and is created with none.
+- **Nothing to apply means the usual creation.** A category or channel with no entry for any subject, or whose
+  roles cannot be resolved, is created as before, which is never more open.
+- **Otherwise the record is exact.** A channel with entries and none for `everyone` is created with none for
+  `everyone`, as Discord had it. A hand-written file that restricts students only therefore makes a channel
+  everyone can see.
+- **Management ALLOWs** are dropped for `everyone` and `students` (the list is in `permission-names.ts`),
+  including `priority_speaker`, `create_events`, `pin_messages` and `bypass_slowmode`. `create_instant_invite`
+  is not treated as one. Denies are kept. The same function runs when a sync records, when a save or an import
+  stores, and when the worker applies.
+- **Admins-only wins:** `@everyone` is denied view, no view is allowed to it or to students, and the admins role
+  gets view and send if nothing is recorded for it.
+- **A refused creation is not retried with fewer permissions.** Discord lets a bot set only permissions it holds
+  itself; dropping some silently could create a channel more open than recorded. The job fails and names them.
+- **A save keeps a row's record** by category name and channel name, like SRV-16's flag, and ignores what it
+  sends for such a row: the form may be older than the last sync. A row new to the course takes what is sent, so
+  a rename in the editor, which sends them, keeps them. An omitting save that renames loses them.
+- **The editor marks only unusual permissions**, since a sync records the ordinary ones on every category.
+- **The file format version is unchanged.** `permissions` and the counts are optional. A build from before them
+  refuses a file that has any, including the unrecorded count of a Discord course that was never synced.
+- **Same server.** PROJ-3 does not stop the new course adopting last term's categories once that course is
+  disabled or deleted. The import report says to rename them; there is no other guard.
+
+**Not covered.** No editing of permissions, no change to existing channels, no other roles, no server-wide role
+permissions. A course synced before this shipped has nothing recorded until its next sync. The permission table
+and the behaviour of a synced channel have been checked against the fake Discord only.
+

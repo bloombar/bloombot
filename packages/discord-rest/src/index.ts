@@ -33,3 +33,17 @@ export {
 export { DiscordTransportError } from './http.js'
 
 export { normalizeChannelName } from './channel-naming.js'
+
+export {
+  hasPermissions,
+  isPermissionName,
+  PERMISSION_NAMES,
+  PERMISSION_SUBJECTS,
+  permissionBits,
+  permissionNames,
+  safePermissions,
+  type ChannelPermissions,
+  type PermissionName,
+  type PermissionSubject,
+  type SubjectPermissions,
+} from './permission-names.js'

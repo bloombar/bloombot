@@ -7,7 +7,7 @@
 
 import { normalizeCategoryName, normalizeChannelName } from '@bloombot/schemas'
 
-import type { DiscordSyncResult } from '../api/types.js'
+import type { DiscordSyncResult, RecordedPermissions } from '../api/types.js'
 
 interface MergeChannel {
   key: string
@@ -15,12 +15,16 @@ interface MergeChannel {
   adminsOnly: boolean
   /** SRV-16 — carried through to the row added. */
   private?: boolean
+  /** SRV-18 — likewise, with the admins-only choice they were seen with. */
+  permissions?: RecordedPermissions | undefined
+  permissionsAdminsOnly?: boolean | undefined
 }
 
 interface MergeCategory<Channel extends MergeChannel> {
   key: string
   name: string
   channels: Channel[]
+  permissions?: RecordedPermissions | undefined
 }
 
 /** SRV-16 — the sync's two lists as one, the private channels marked so. */
@@ -29,7 +33,13 @@ export function foundInDiscord({
   privateChannels,
 }: DiscordSyncResult): {
   name: string
-  channels: { name: string; adminsOnly: boolean; private?: true }[]
+  channels: {
+    name: string
+    adminsOnly: boolean
+    private?: true
+    permissions?: RecordedPermissions
+  }[]
+  permissions?: RecordedPermissions
 }[] {
   return [
     ...categories,
@@ -83,7 +93,12 @@ export function mergeDiscordStructure<
         skipped = true
         continue
       }
-      categories.push({ key: newKey(), name: incoming.name, channels: [] })
+      categories.push({
+        key: newKey(),
+        name: incoming.name,
+        channels: [],
+        ...(incoming.permissions ? { permissions: incoming.permissions } : {}),
+      })
       index = categories.length - 1
       addedCategories += 1
     }
@@ -94,7 +109,13 @@ export function mergeDiscordStructure<
     )
     const additions = incoming.channels
       .filter((channel) => !names.has(normalizeChannelName(channel.name)))
-      .map((channel) => ({ key: newKey(), ...channel }))
+      .map((channel) => ({
+        key: newKey(),
+        ...channel,
+        ...(channel.permissions
+          ? { permissionsAdminsOnly: channel.adminsOnly }
+          : {}),
+      }))
     if (additions.length === 0) continue
     addedChannels += additions.length
     categories[index] = {

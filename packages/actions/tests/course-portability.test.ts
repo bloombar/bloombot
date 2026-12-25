@@ -344,6 +344,8 @@ describe('courses.export', () => {
       storedPrompt: true,
       attachments: 1,
       discordServer: false,
+      // PORT-9 — two categories and two channels no sync has seen.
+      unrecordedPermissions: 4,
     })
     expect(result.content).not.toContain('vs-abc')
     expect(result.content).not.toContain('prompt-abc')

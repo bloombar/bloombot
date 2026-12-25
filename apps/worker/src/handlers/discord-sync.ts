@@ -5,9 +5,11 @@
  * To Discord it is the scaffold (`runDiscordScaffold`) and then, when a role
  * was changed since the last sync, the move of that role's channel access
  * (`discord-role-transfer.ts`, SRV-17 — the one thing a sync takes away).
- * From Discord it stores nothing: it returns what the server has and the
- * course lacks, and the panel adds that to the form for the person to review
- * and save — a listed category is one the bot answers in as this course.
+ * From Discord it adds nothing to the course itself: it returns what the
+ * server has and the course lacks, and the panel adds that to the form for the
+ * person to review and save — a listed category is one the bot answers in as
+ * this course. What it does store (SRV-18) is the permissions of the
+ * categories and channels already listed (`channel-permissions.ts`).
  *
  * Privacy: a student's private channel is often named after the student, so
  * such a channel is never named in the result, not even as "skipped". Nothing
@@ -34,10 +36,12 @@ import {
   discordServers,
   normalizeCategoryName,
   rosterChannelAssignments,
+  type schema,
 } from '@bloombot/db'
 import { normalizeChannelName } from '@bloombot/discord-rest'
 import type { JobContext, JobHandler } from '@bloombot/jobs'
 
+import { permissionReading } from './channel-permissions.js'
 import { namesAPerson, readCategory } from './channel-privacy.js'
 import { DISCORD_DELETE_JOB_KIND } from './discord-delete.js'
 import {
@@ -70,6 +74,8 @@ const PLACEHOLDER_CHANNEL_NAME = 'temp'
 export interface ImportableChannel {
   name: string
   adminsOnly: boolean
+  /** SRV-18 — stored when the person saves the row. */
+  permissions?: schema.StoredPermissions
 }
 
 /** SRV-16 — how many channels of one listed category were left out. Never their names. */
@@ -83,6 +89,8 @@ export interface NotListed {
 export interface ImportableCategory {
   name: string
   channels: ImportableChannel[]
+  /** SRV-18 — only for a category the course does not list yet. */
+  permissions?: schema.StoredPermissions
 }
 
 export interface DiscordSyncReport {
@@ -190,6 +198,9 @@ export function createDiscordSyncHandler(
     // Again, before reporting: one may have been asked for meanwhile.
     refuseDuringDeletion(guildId)
 
+    // SRV-18 — what is seen of permissions, to store and to return.
+    const permissions = permissionReading(run)
+
     const categories: ImportableCategory[] = []
     const notListed: NotListed[] = []
     const privateChannels: ImportableCategory[] = []
@@ -219,6 +230,7 @@ export function createDiscordSyncHandler(
       }
 
       const children = guild.filter((entry) => entry.parentId === category.id)
+      if (listed) permissions.listed(listed, category, children)
       const reading = readCategory({
         category,
         children,
@@ -263,9 +275,15 @@ export function createDiscordSyncHandler(
           continue
         }
         seenChannels.add(name)
+        const adminsOnly = reading.adminsOnly(channel)
+        const seen =
+          privacy === 'private'
+            ? undefined
+            : permissions.observe(channel, category, adminsOnly)
         ;(privacy === 'private' ? secret : channels).push({
           name: channel.name,
-          adminsOnly: reading.adminsOnly(channel),
+          adminsOnly,
+          ...(seen ? { permissions: seen.permissions } : {}),
         })
       }
 
@@ -276,8 +294,16 @@ export function createDiscordSyncHandler(
         privateChannels.push({ name: listed.name, channels: secret })
       }
       if (listed && channels.length === 0) continue
-      categories.push({ name: listed?.name ?? category.name, channels })
+      const own = listed ? undefined : permissions.observe(category)
+      categories.push({
+        name: listed?.name ?? category.name,
+        channels,
+        ...(own ? { permissions: own.permissions } : {}),
+      })
     }
+
+    // SRV-18 — after the role transfer, from the server as read again.
+    permissions.store(organizationId, db)
 
     // Last, so that a retry of anything above still knows there was a change.
     transfer?.finish()

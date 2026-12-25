@@ -150,6 +150,7 @@ import type {
   Course,
   DiscordServerBindingSummary,
   Project,
+  RecordedPermissions,
 } from '../api/types.js'
 import {
   COURSE_EDITOR_TABS as COURSE_EDITOR_TAB_IDS,
@@ -197,6 +198,7 @@ import {
   foundInDiscord,
   mergeDiscordStructure,
 } from './discord-structure-merge.js'
+import { hasCustomPermissions } from './custom-permissions.js'
 import {
   pendingCourseWrite,
   trackCourseWrite,
@@ -332,12 +334,58 @@ interface EditableChannel {
   adminsOnly: boolean
   /** SRV-16 — set only by a sync or a load; nothing here turns it on or off. */
   private?: boolean
+  /** SRV-18 — carried, never edited. They hold only while `adminsOnly` is the value they came with. */
+  permissions?: RecordedPermissions | undefined
+  permissionsAdminsOnly?: boolean | undefined
 }
 interface EditableCategory {
   key: string
   stored?: StoredRow
   name: string
   channels: EditableChannel[]
+  permissions?: RecordedPermissions | undefined
+}
+
+/** SRV-18 — a channel's permissions, unless its admins-only choice has changed since. */
+function currentPermissions(
+  channel: EditableChannel
+): RecordedPermissions | undefined {
+  return channel.permissionsAdminsOnly === channel.adminsOnly
+    ? channel.permissions
+    : undefined
+}
+
+/**
+ * SRV-18 — the form with the permissions a sync has just stored, row by row id.
+ * Applied to `form` and `baseline` alike, so it never makes the form dirty.
+ */
+function withRecordedPermissions<
+  Form extends { categories: EditableCategory[] },
+>(form: Form, course: Course): Form {
+  return {
+    ...form,
+    categories: form.categories.map((category) => {
+      const read = course.categories.find(
+        (entry) => entry.id === category.stored?.id
+      )
+      if (!read) return category
+      return {
+        ...category,
+        permissions: read.permissions ?? undefined,
+        channels: category.channels.map((channel) => {
+          const row = read.channels.find(
+            (entry) => entry.id === channel.stored?.id
+          )
+          if (!row) return channel
+          return {
+            ...channel,
+            permissions: row.permissions ?? undefined,
+            permissionsAdminsOnly: row.permissions ? row.adminsOnly : undefined,
+          }
+        }),
+      }
+    }),
+  }
 }
 
 // WEB-43 — how long the "Saved" confirmation beside `Save course` stays up
@@ -532,12 +580,19 @@ function formFromCourse(course: Course) {
       key: newKey(),
       stored: { id: category.id, name: category.name },
       name: category.name,
+      ...(category.permissions ? { permissions: category.permissions } : {}),
       channels: category.channels.map((channel) => ({
         key: newKey(),
         stored: { id: channel.id, name: channel.name },
         name: channel.name,
         adminsOnly: channel.adminsOnly,
         ...(channel.private ? { private: true } : {}),
+        ...(channel.permissions
+          ? {
+              permissions: channel.permissions,
+              permissionsAdminsOnly: channel.adminsOnly,
+            }
+          : {}),
       })),
     })),
   }
@@ -997,10 +1052,14 @@ export function CourseEditor({
     apply: (result, asked) => {
       // SRV-17 — read the course again rather than trust the job's answer,
       // which a save made since may have overtaken.
-      if (result.roleTransfer && courseId !== undefined) {
+      // SRV-18 — the same read brings the permissions the sync stored.
+      if (courseId !== undefined) {
         getCourse(organizationId, courseId).then(
           (course) => {
-            if (isCurrentVisit()) setRoleChanges(pendingRoleChanges(course))
+            if (!isCurrentVisit()) return
+            if (result.roleTransfer) setRoleChanges(pendingRoleChanges(course))
+            setForm((current) => withRecordedPermissions(current, course))
+            setBaseline((current) => withRecordedPermissions(current, course))
           },
           // The note stays as it was; reloading the page reads it again.
           () => undefined
@@ -1206,12 +1265,19 @@ export function CourseEditor({
       const categories: SaveCourseCategoryInput[] = form.categories.map(
         (category) => ({
           name: category.name,
+          // SRV-18 — the server keeps these for a row it already has.
+          ...(category.permissions
+            ? { permissions: category.permissions }
+            : {}),
           channels: category.channels.map((channel) => ({
             name: channel.name,
             adminsOnly: channel.adminsOnly,
             // Said either way: the server reads an omitted flag as an older
             // client's (SRV-16).
             private: channel.private === true,
+            ...(currentPermissions(channel)
+              ? { permissions: currentPermissions(channel)! }
+              : {}),
           })),
         })
       )
@@ -2339,6 +2405,12 @@ export function CourseEditor({
                 onClick={() => void removeCategory(category)}
               />
             </div>
+            {hasCustomPermissions(category.permissions, 'category') && (
+              <p className="text-sm text-neutral-500">
+                Custom permissions, used if Bloombot has to create this
+                category.
+              </p>
+            )}
             {category.channels.map((channel) => (
               <div
                 key={channel.key}
@@ -2386,6 +2458,16 @@ export function CourseEditor({
                   disabled={removalBlocked}
                   onClick={() => void removeChannel(category, channel)}
                 />
+                {!channel.private &&
+                  hasCustomPermissions(
+                    currentPermissions(channel),
+                    channel.adminsOnly ? 'adminsOnly' : 'channel'
+                  ) && (
+                    <p className="basis-full text-sm text-neutral-500">
+                      Custom permissions, used if Bloombot has to create this
+                      channel.
+                    </p>
+                  )}
                 {channel.private && (
                   <p className="basis-full text-sm text-neutral-500">
                     <span className="font-semibold text-neutral-700">

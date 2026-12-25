@@ -1572,6 +1572,13 @@ already has its own, those are left and only the old roles' are removed. Nothing
 a member, the bot or any other role, and no role is deleted, renamed or given to anyone. Scaffolding alone does
 none of this. The sync reads the server afterwards.
 
+An old students role may be a staff role, named by mistake when a job ran. So where the course lists a channel
+as admins-only and an old students role's overwrite there allows viewing it, nothing is changed for the students
+role: neither grant nor removal. The same holds for a category whose overwrite allows viewing and which holds
+such a listed channel with no overwrites of its own, or the same ones as the category's. An overwrite that only
+denies is moved as usual, and so is the admins role. What is left is reported (a number of channels, the
+categories by name) and does not keep the change remembered.
+
 A listed category that another course using the same server, or one whose server cannot be told, also lists is
 left alone and named in the result, as is a channel recorded as another course's student channel (counted, not
 named). Deleted courses do not count.
@@ -4032,6 +4039,7 @@ apply, the status line says how many categories and channels moved to the new ro
 and why, how many places Discord refused, which role had nothing to move or nowhere to move it, and that people
 who have only the old role need the new one in Discord to keep access, never said of a role with no new one.
 Whenever channels were searched for an old role, it says that channels Bloombot cannot see were not changed and
-the old role may still have access there, and how many recorded student channels were not found. It does not say
+the old role may still have access there, and how many recorded student channels were not found. It says how many
+admins-only channels, and which categories, were left unchanged for the students role, and why. It does not say
 there was nothing to add. A sync with nothing to report says what a sync leaves out, channels Bloombot cannot
 see among them.

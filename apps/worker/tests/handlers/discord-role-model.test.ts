@@ -27,8 +27,9 @@ const STEPS = 14
 /** Names each role is meant to take; a save sometimes takes the other's. */
 const ADMINS = ['a1', 'a2', 'a3']
 const STUDENTS = ['s1', 's2', 's3']
-/** The channels staff alone are meant to see. */
-const STAFF_CHANNELS = ['old-staff', 'staff-room']
+/** Staff channels: one the course lists as admins-only, one it does not list. */
+const LISTED_STAFF = 'staff-room'
+const STAFF_CHANNELS = [LISTED_STAFF, 'old-staff']
 
 let testDb: TestDatabase
 let discordServer: FakeDiscordGuildServer
@@ -91,7 +92,7 @@ function failing(nth: number, status: number): DiscordRestClient {
 async function runSequence(seed: number): Promise<{ refusals: number }> {
   const rng = random(seed)
   const seeded = seedOrganizationWithBoundCourse(testDb.db, [
-    { name: 'Week 1', channels: [{ name: 'staff-room', adminsOnly: true }] },
+    { name: 'Week 1', channels: [{ name: LISTED_STAFF, adminsOnly: true }] },
   ])
   const { organizationId, courseId, guildId } = seeded
   const read = () => courses.getCourse(organizationId, courseId, testDb.db)!
@@ -146,6 +147,8 @@ async function runSequence(seed: number): Promise<{ refusals: number }> {
   discordServer.setGuildChannels(guildId, [
     channel('Week 1', 4, ['a1', 's1', 'bystander']),
     channel('old-staff', 0, ['a1', 'bystander']),
+    // Listed as admins-only, and set up by hand like the others.
+    channel('staff-room', 0, ['a1', 'bystander']),
     channel('lounge', 0, ['s1', 'bystander']),
   ])
 
@@ -177,7 +180,12 @@ async function runSequence(seed: number): Promise<{ refusals: number }> {
 
   /** Names each role had when a job got as far as using it. */
   const usedAs = { admins: new Set<string>(), students: new Set<string>() }
-  /** A job ran with a staff role as the students role, which gives it away. */
+  /** Roles a sync reported leaving on the category, for an admins-only channel. */
+  const leftOnCategory = new Set<string>()
+  /**
+   * A job ran with a staff role as the students role, which gives it away:
+   * except on the channel listed as admins-only.
+   */
   let staffGivenToStudents = false
 
   save(
@@ -203,7 +211,12 @@ async function runSequence(seed: number): Promise<{ refusals: number }> {
         : createDiscordScaffoldHandler(deps)
     let failed = false
     try {
-      await handler({ courseId }, context())
+      const report = (await handler({ courseId }, context())) as {
+        roleTransfer?: { adminsOnlyCategories: string[] }
+      }
+      if (report.roleTransfer?.adminsOnlyCategories.length) {
+        for (const name of access().get('Week 1')!) leftOnCategory.add(name)
+      }
     } catch (error) {
       const { message } = error as Error
       if (message.includes('role is now')) {
@@ -235,10 +248,13 @@ async function runSequence(seed: number): Promise<{ refusals: number }> {
       }
     }
     // Students never gain staff access.
-    if (staffGivenToStudents) return
     for (const name of usedAs.students) {
       if (usedAs.admins.has(name)) continue
-      for (const channelName of STAFF_CHANNELS) {
+      // Named for staff before any job: it had this access already.
+      if (atStart.get(LISTED_STAFF)!.has(name)) continue
+      for (const channelName of staffGivenToStudents
+        ? [LISTED_STAFF]
+        : STAFF_CHANNELS) {
         expect(
           now.get(channelName)?.has(name) ?? false,
           `${where}: students role ${name} reads ${channelName}`
@@ -264,6 +280,9 @@ async function runSequence(seed: number): Promise<{ refusals: number }> {
       for (const name of usedAs[role]) {
         if (current.includes(name) || waiting.includes(name)) continue
         for (const [channelName, names] of access()) {
+          // An old students role is left where it may be a staff role.
+          if (role === 'students' && channelName === LISTED_STAFF) continue
+          if (channelName === 'Week 1' && leftOnCategory.has(name)) continue
           expect(
             names.has(name),
             `seed ${seed}: ${log.join(', ')}: old ${role} role ${name} keeps ${channelName}`

@@ -425,6 +425,8 @@ describe('discordServers.sync: a changed role (SRV-17)', () => {
       pending: false,
       checked: true,
       unreachableChannels: 0,
+      adminsOnlyChannels: 0,
+      adminsOnlyCategories: [],
     })
     expect(pending(seeded)).toEqual([null, null])
   })
@@ -1533,5 +1535,174 @@ describe('discordServers.sync: channels the bot cannot see (SRV-17)', () => {
       checked: false,
       unreachableChannels: 0,
     })
+  })
+})
+
+// A students role named by mistake that a job ran with may be a staff role, so
+// its move never shows the new students a channel listed as admins-only.
+describe('discordServers.sync: admins-only channels and the students role (SRV-17)', () => {
+  /** Lists `staff-room` as admins-only and `reading` as not, in `Week 1`. */
+  function listChannels(seeded: Seeded) {
+    const course = stored(seeded)
+    courses.updateCourse(
+      seeded.organizationId,
+      seeded.courseId,
+      {
+        projectId: course.projectId,
+        title: course.title,
+        enabled: course.enabled,
+        adminsRole: course.adminsRole,
+        studentsRole: course.studentsRole,
+        categories: [
+          {
+            name: 'Week 1',
+            channels: [
+              { name: 'Staff Room', adminsOnly: true },
+              { name: 'reading', adminsOnly: false },
+            ],
+          },
+        ],
+      },
+      testDb.db
+    )
+  }
+
+  const closed = (seeded: Seeded) => role(seeded.guildId, '0', '1024')
+
+  function guild(
+    seeded: Seeded,
+    staffRoom: unknown[],
+    categoryOverwrites: unknown[] = [role(OLD_STUDENTS)]
+  ) {
+    listChannels(seeded)
+    discordServer.setGuildChannels(seeded.guildId, [
+      category('cat', 'week 1', categoryOverwrites),
+      channel('c-staff', 'staff-room', 'cat', staffRoom),
+      channel('c-read', 'reading', 'cat', [role(OLD_STUDENTS)]),
+    ])
+    rename(seeded, { studentsRole: 'cohort' })
+  }
+
+  const writesTo = (id: string) =>
+    overwriteWrites().filter((line) => line.includes(`/channels/${id}/`))
+
+  it('leaves a mistaken staff role there, and the new students out', async () => {
+    const seeded = seed(['Week 1'], {
+      adminsRole: 'tutors',
+      studentsRole: 'course-admins',
+    })
+    listChannels(seeded)
+    discordServer.setGuildChannels(seeded.guildId, [
+      category('cat', 'Week 1'),
+      channel('c-staff', 'staff-room', 'cat', [
+        closed(seeded),
+        role(OLD_ADMINS),
+      ]),
+    ])
+    // The mistake, run with, then corrected.
+    await sync(seeded)
+    rename(seeded, { studentsRole: 'cohort' })
+
+    const report = await sync(seeded)
+
+    expect(writesTo('c-staff')).toEqual([])
+    expect(report.roleTransfer).toMatchObject({
+      adminsOnlyChannels: 1,
+      adminsOnlyCategories: [],
+      pending: false,
+    })
+    expect(pending(seeded)).toEqual([null, null])
+    expect(JSON.stringify(report.roleTransfer)).not.toMatch(/staff/i)
+  })
+
+  it('neither grants nor deletes where any old role can view', async () => {
+    const seeded = seed()
+    guild(seeded, [closed(seeded), role(OLD_STUDENTS)])
+
+    const report = await sync(seeded)
+
+    expect(writesTo('c-staff')).toEqual([])
+    expect(report.roleTransfer).toMatchObject({ adminsOnlyChannels: 1 })
+    // Its own overwrites differ from the category's, which moves as usual.
+    expect(idsOf(seeded, 'cat')).toEqual([roleId(seeded, 'cohort')])
+    expect(idsOf(seeded, 'c-read')).toEqual([roleId(seeded, 'cohort')])
+  })
+
+  it('leaves it when a later old role can view, though the first is denied', async () => {
+    const seeded = seed()
+    guild(seeded, [role(OLD_STUDENTS, '0', '1024'), role(OTHER)])
+    testDb.db.$client
+      .prepare('update courses set pending_students_roles = ? where id = ?')
+      .run('["course-students","alumni"]', seeded.courseId)
+
+    const report = await sync(seeded)
+
+    expect(writesTo('c-staff')).toEqual([])
+    expect(report.roleTransfer).toMatchObject({ adminsOnlyChannels: 1 })
+  })
+
+  it('moves an overwrite that only denies', async () => {
+    const seeded = seed()
+    guild(seeded, [role(OLD_STUDENTS, '0', '1024')])
+
+    const report = await sync(seeded)
+
+    expect(overwritesOf(seeded, 'c-staff')).toEqual([
+      role(roleId(seeded, 'cohort'), '0', '1024'),
+    ])
+    expect(report.roleTransfer).toMatchObject({ adminsOnlyChannels: 0 })
+  })
+
+  it("moves the admins' role there as usual", async () => {
+    const seeded = seed()
+    listChannels(seeded)
+    discordServer.setGuildChannels(seeded.guildId, [
+      category('cat', 'Week 1'),
+      channel('c-staff', 'staff-room', 'cat', [role(OLD_ADMINS)]),
+    ])
+    rename(seeded, { adminsRole: 'tutors' })
+
+    const report = await sync(seeded)
+
+    expect(idsOf(seeded, 'c-staff')).toEqual([roleId(seeded, 'tutors')])
+    expect(report.roleTransfer).toMatchObject({ adminsOnlyChannels: 0 })
+  })
+
+  it.each([
+    ['has no overwrites of its own', () => []],
+    ["has the category's own overwrites", () => [role(OLD_STUDENTS)]],
+  ])(
+    'leaves a category whose admins-only channel %s',
+    async (_case, staffRoom) => {
+      const seeded = seed()
+      guild(seeded, staffRoom())
+
+      const report = await sync(seeded)
+
+      expect(writesTo('cat')).toEqual([])
+      expect(writesTo('c-staff')).toEqual([])
+      // Other channels of it still move.
+      expect(idsOf(seeded, 'c-read')).toEqual([roleId(seeded, 'cohort')])
+      expect(report.roleTransfer).toMatchObject({
+        adminsOnlyCategories: ['Week 1'],
+        pending: false,
+      })
+    }
+  )
+
+  it("still moves the admins' role on a category it leaves for students", async () => {
+    const seeded = seed()
+    listChannels(seeded)
+    discordServer.setGuildChannels(seeded.guildId, [
+      category('cat', 'Week 1', [role(OLD_STUDENTS), role(OLD_ADMINS, '3088')]),
+      channel('c-staff', 'staff-room', 'cat'),
+    ])
+    rename(seeded, { adminsRole: 'tutors', studentsRole: 'cohort' })
+
+    await sync(seeded)
+
+    expect(idsOf(seeded, 'cat')).toEqual(
+      [OLD_STUDENTS, roleId(seeded, 'tutors')].sort()
+    )
   })
 })

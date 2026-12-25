@@ -15040,7 +15040,15 @@ channels kept the old role's permissions.
   anything is written. Because nothing uses it in that state, the name is never remembered for both roles, and
   giving the taking role any other name always lifts the refusal. Clearing works too for one role; for a swap a
   temporary name is advised, as cleared roles give the sync nothing to move to.
-- **A name two Discord roles share is refused** for a changed role (old or new), before anything is created: the
+- **The students' move never opens a listed admins-only channel** (SRV-17). A mistaken students role that a job
+  ran with cannot be told from a real one, so where an old students role can view such a channel, both the grant
+  and the removal are left out: the old role may be staff. A category that a listed admins-only channel inherits
+  from (no overwrites of its own, or identical ones, which Discord keeps in step) is left the same way. The
+  alternative, writing the channel its own overwrites first, would change the very channel to be left alone. The
+  cost falls on the category's other inheriting channels, which the new students role does not get until someone
+  sets it by hand. Neither is held pending, as no later sync would do more. Unlisted channels, and listed ones
+  not marked admins-only, are still moved.
+ for a changed role (old or new), before anything is created: the
   first listed may not be the one with the access, and moving it would report success and forget the change.
 - **While a students change is pending, its old roles count as students** when a sync reads whether a channel is
   admins-only, and so when it sorts channels as private or withheld.
@@ -15071,9 +15079,11 @@ channels kept the old role's permissions.
 - **A failure while scaffolding stops the sync before any access moves**, a permanent one (a full category)
   included.
 - **Once a job has used a role, a later change moves all of that role's access on the course's channels**,
-  including what it had there before, so a mistaken name that a job ran with is moved like any other.
+  including what it had there before, so a mistaken name that a job ran with is moved like any other. Listed
+  admins-only channels are the exception for the students role (above).
 - **A new course over a server set up by hand has used nothing** until a job runs (the legacy importer's courses
-  included): change a role then and the old one keeps its access. Sync once before changing it.
+  included): change a role then and the old one keeps its access. Before changing a role there, check that the
+  saved one is right and sync once. A wrong one should be corrected first: a sync would record it as used.
 - **A server reconnected under a course that names none** keeps the flags it had.
 - **A cleared role's old access cannot be given to the other role** until it has a new name and a sync has run, or
   Discord is turned off for the course and on again.

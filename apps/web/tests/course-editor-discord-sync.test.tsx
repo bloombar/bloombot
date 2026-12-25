@@ -676,6 +676,8 @@ describe('CourseEditor: a changed role (WEB-87)', () => {
     pending: false,
     checked: false,
     unreachableChannels: 0,
+    adminsOnlyChannels: 0,
+    adminsOnlyCategories: [],
     ...overrides,
   })
 
@@ -812,6 +814,34 @@ describe('CourseEditor: a changed role (WEB-87)', () => {
     )
 
     expect(line).toContain(`${sentence}: deleted, or hidden from Bloombot.`)
+  })
+
+  it.each([
+    [1, '1 admins-only channel was'],
+    [2, '2 admins-only channels were'],
+  ])(
+    'says %i admins-only channels were left, and why',
+    async (count, start) => {
+      await open()
+
+      const line = await syncedStatus(transfer({ adminsOnlyChannels: count }))
+
+      expect(line).toContain(
+        `${start} left unchanged for the students role: the old role can view there and may be a staff role. If students should see them, set that in Discord.`
+      )
+    }
+  )
+
+  it('names a category left for the same reason', async () => {
+    await open()
+
+    const line = await syncedStatus(
+      transfer({ adminsOnlyCategories: ['Week 1'] })
+    )
+
+    expect(line).toContain(
+      'The students role’s access to the category “Week 1” was not changed: an admins-only channel there takes its access from it. Set it in Discord.'
+    )
   })
 
   it('offers nobody a new role where there is none', async () => {

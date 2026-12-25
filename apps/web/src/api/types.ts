@@ -529,6 +529,8 @@ export interface DiscordSyncResult {
     /** Absent from a result stored by an earlier version. */
     checked?: boolean
     unreachableChannels?: number
+    adminsOnlyChannels?: number
+    adminsOnlyCategories?: string[]
   }
 }
 

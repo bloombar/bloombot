@@ -78,6 +78,8 @@ function roleSentences({
   pending,
   checked,
   unreachableChannels = 0,
+  adminsOnlyChannels = 0,
+  adminsOnlyCategories = [],
 }: NonNullable<DiscordSyncOutcome['roleTransfer']>): string[] {
   const sentences: string[] = []
   const anyMoved = moved.categories + moved.channels > 0
@@ -99,6 +101,17 @@ function roleSentences({
   if (refused.categories + refused.channels > 0) {
     sentences.push(
       `Discord refused the change in ${counted(refused.categories, refused.channels)}. Check the bot’s permissions there, then sync again.`
+    )
+  }
+  if (adminsOnlyChannels > 0) {
+    const were = adminsOnlyChannels === 1 ? 'channel was' : 'channels were'
+    sentences.push(
+      `${adminsOnlyChannels} admins-only ${were} left unchanged for the students role: the old role can view there and may be a staff role. If students should see them, set that in Discord.`
+    )
+  }
+  for (const category of adminsOnlyCategories) {
+    sentences.push(
+      `The students role’s access to the category “${category}” was not changed: an admins-only channel there takes its access from it. Set it in Discord.`
     )
   }
   for (const role of newRoleMissing) {

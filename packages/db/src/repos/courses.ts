@@ -26,7 +26,7 @@
  * (`{ ok: false, conflict }`) rather than `undefined`.
  */
 
-import { and, eq, inArray, isNotNull, isNull, lte, or } from 'drizzle-orm'
+import { and, eq, inArray, isNotNull, isNull, lte, or, sql } from 'drizzle-orm'
 
 import { normalizeCategoryName } from '../category-name.js'
 import { normalizeChannelName } from '../channel-name.js'
@@ -47,7 +47,18 @@ import {
   discordServerBindings,
   projects,
   type ConversationScope,
+  type StoredPermissions,
 } from '../schema.js'
+import {
+  resolvePermissions,
+  inheritingCategory,
+} from '../course-permissions.js'
+
+export {
+  recordCoursePermissions,
+  type ObservedCategory,
+  type ObservedPermissions,
+} from './course-permissions.js'
 
 // ADMIN-16 — without the denial column (`schema.ts#courseColumns`).
 export type Course = Omit<typeof courses.$inferSelect, 'aiApprovalDeniedAt'>
@@ -80,12 +91,16 @@ export interface NewCourseChannel {
   adminsOnly: boolean
   /** SRV-16 — omitted means "not said": a stored private channel stays private. */
   private?: boolean | undefined
+  /** SRV-18 — used only for a new row (`resolvePermissions`). Already made safe by the caller. */
+  permissions?: StoredPermissions | null | undefined
 }
 
 /** A category the caller supplies when saving a course (CFG-4). */
 export interface NewCourseCategory {
   name: string
   channels: NewCourseChannel[]
+  /** SRV-18 — used only for a new row, as a channel's is. */
+  permissions?: StoredPermissions | null | undefined
 }
 
 /** Fields the caller supplies when creating or updating a course. */
@@ -875,6 +890,7 @@ function insertCourseCategories(
       organizationId,
       courseId,
       name: category.name,
+      permissions: category.permissions ?? null,
       ordering: categoryIndex,
       createdAt: now,
     }
@@ -888,6 +904,10 @@ function insertCourseCategories(
         name: channel.name,
         adminsOnly: channel.adminsOnly,
         private: channel.private ?? false,
+        // SRV-18 — a private channel records nothing.
+        permissions: channel.private
+          ? null
+          : inheritingCategory(channel, category.permissions),
         ordering: channelIndex,
         createdAt: now,
       }
@@ -918,7 +938,7 @@ function sharePrivacy(categories: NewCourseCategory[]): NewCourseCategory[] {
     )
   )
   return categories.map((category) => ({
-    name: category.name,
+    ...category,
     channels: category.channels.map((channel) => ({
       ...channel,
       private: secret.has(channelKey(category.name, channel.name)),
@@ -1004,7 +1024,7 @@ function resolvePrivacy(
       }
       channels.push(channel)
     }
-    categories.push({ name: category.name, channels })
+    categories.push({ ...category, channels })
   }
   return { ok: true, categories }
 }
@@ -1515,10 +1535,8 @@ export function updateCourse(
     }
 
     // SRV-16 — before anything is written: a refusal here commits nothing.
-    const privacy = resolvePrivacy(
-      loadCourseCategories(organizationId, courseId, tx),
-      input.categories
-    )
+    const stored = loadCourseCategories(organizationId, courseId, tx)
+    const privacy = resolvePrivacy(stored, input.categories)
     if (!privacy.ok) return privacy
 
     // SRV-17 — read before the row below is overwritten.
@@ -1567,7 +1585,7 @@ export function updateCourse(
       tx,
       organizationId,
       courseId,
-      privacy.categories
+      resolvePermissions(stored, privacy.categories)
     )
 
     return { ok: true, course: { ...courseRow, categories } }
@@ -2057,6 +2075,7 @@ export function addCourseCategory(
       organizationId,
       courseId,
       name,
+      permissions: null,
       ordering,
       createdAt: Date.now(),
     }
@@ -2272,6 +2291,7 @@ export function addCourseChannel(
       name: channel.name,
       adminsOnly: channel.adminsOnly,
       private: channel.private === true,
+      permissions: null,
       ordering,
       createdAt: Date.now(),
     }
@@ -2308,7 +2328,7 @@ function shareWithNamesakes(
     )
   if (!namesakes.some((row) => row.private)) return channel
   tx.update(courseChannels)
-    .set({ private: true })
+    .set({ private: true, permissions: null })
     .where(
       and(
         eq(courseChannels.organizationId, organizationId),
@@ -2319,7 +2339,7 @@ function shareWithNamesakes(
       )
     )
     .run()
-  return { ...channel, private: true }
+  return { ...channel, private: true, permissions: null }
 }
 
 /** What `addCourseChannel` reports — `CourseCategoryResult`'s shape, for SRV-16's one refusal. */
@@ -2383,7 +2403,16 @@ export function updateCourseChannel(
   return writeTransaction(db, (tx) => {
     const updated = tx
       .update(courseChannels)
-      .set(patch)
+      .set({
+        ...patch,
+        // SRV-18 — a changed admins-only flag clears what was recorded. In
+        // the statement itself, so there is no read to go stale.
+        ...(update.adminsOnly !== undefined
+          ? {
+              permissions: sql`case when ${courseChannels.adminsOnly} = ${update.adminsOnly ? 1 : 0} then ${courseChannels.permissions} else null end`,
+            }
+          : {}),
+      })
       .where(
         and(
           eq(courseChannels.id, channelId),

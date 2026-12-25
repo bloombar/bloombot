@@ -20,6 +20,13 @@ export interface DiscordSyncOutcome {
   /** The course's server is no longer the one read, so nothing was added. */
   serverChanged: boolean
   created: DiscordSyncResult['created']
+  /** SRV-18 — permissions the bot could not set, if any. */
+  leftOutAllows: DiscordSyncResult['leftOutAllows']
+  /** SRV-18 — what else was not applied or read as recorded. */
+  notes: Pick<
+    DiscordSyncResult,
+    'unresolvedRoles' | 'unnamedRoleDenies' | 'closedInCategory' | 'partlyRead'
+  >
   /** SRV-17 — what was done about a changed role, if one was pending. */
   roleTransfer: DiscordSyncResult['roleTransfer']
 }
@@ -33,7 +40,10 @@ export interface UseDiscordSyncOptions<Asked> {
   apply: (
     result: DiscordSyncResult,
     asked: Asked
-  ) => Omit<DiscordSyncOutcome, 'created' | 'roleTransfer'>
+  ) => Omit<
+    DiscordSyncOutcome,
+    'created' | 'roleTransfer' | 'leftOutAllows' | 'notes'
+  >
   pollIntervalMs: number
   stillQueuedHintAfterMs: number
 }
@@ -98,6 +108,8 @@ export function useDiscordSync<Asked>({
       setOutcome({
         ...apply(result, asked),
         created: result.created,
+        leftOutAllows: result.leftOutAllows,
+        notes: result,
         roleTransfer: result.roleTransfer,
       })
       setJob(undefined)

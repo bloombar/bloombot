@@ -91,6 +91,54 @@ function reportLines(result: ImportCourseResult): string[] {
         : `${privateChannels} private channels were left out of the file, since they belong to people in the original course.`
     )
   }
+  // PORT-9 — what of the channels' permissions did not travel, as numbers.
+  const otherRoles = notCarried.otherRoleOverwrites ?? 0
+  if (otherRoles > 0) {
+    lines.push(
+      otherRoles === 1
+        ? '1 channel permission setting for another role was left out. Only the admins role, the students role and everyone travel.'
+        : `${otherRoles} channel permission settings for other roles were left out. Only the admins role, the students role and everyone travel.`
+    )
+  }
+  const members = notCarried.memberOverwrites ?? 0
+  if (members > 0) {
+    lines.push(
+      members === 1
+        ? '1 channel permission setting for an individual person was left out.'
+        : `${members} channel permission settings for individual people were left out.`
+    )
+  }
+  const dropped = notCarried.droppedPermissions ?? 0
+  if (dropped > 0) {
+    lines.push(
+      dropped === 1
+        ? '1 channel permission was left out because it is not safe to give students or everyone, or is not one Bloombot knows.'
+        : `${dropped} channel permissions were left out because they are not safe to give students or everyone, or are not ones Bloombot knows.`
+    )
+  }
+  const unrecorded = notCarried.unrecordedPermissions ?? 0
+  if (unrecorded > 0) {
+    lines.push(
+      `${unrecorded === 1 ? '1 category or channel' : `${unrecorded} categories and channels`} had no recorded permissions, so the usual ones apply. To carry them, sync the original course with Discord, then export it again.`
+    )
+  }
+  // PORT-9 — not refused, since the original may have been open too.
+  const open = result.openToEveryone ?? 0
+  if (open > 0) {
+    lines.push(
+      `${open === 1 ? '1 category or channel' : `${open} categories or channels`} in this file would be visible to everyone in the Discord server, not only the course.`
+    )
+  }
+  // PORT-7 — a sync matches categories by name, so in the same server it
+  // would take over the original course's.
+  if (
+    result.course.discordEnabled &&
+    (result.course.categories?.length ?? 0) > 0
+  ) {
+    lines.push(
+      'If this course will use the same Discord server as the original, rename its categories before syncing, or it will use the original’s.'
+    )
+  }
   return lines
 }
 

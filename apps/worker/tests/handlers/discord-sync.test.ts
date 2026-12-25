@@ -85,20 +85,30 @@ function handler() {
   })
 }
 
+/** SRV-18 — a report without the permissions new rows carry, which `channel-permissions.test.ts` covers. */
+const withoutPermissions = (json: string) =>
+  JSON.parse(json, (key, value: unknown) =>
+    key === 'permissions' ? undefined : value
+  ) as DiscordSyncReport
+
 async function sync(seeded: {
   organizationId: string
   courseId: string
 }): Promise<DiscordSyncReport> {
-  return (await handler()(
-    { courseId: seeded.courseId },
-    {
-      organizationId: seeded.organizationId,
-      jobId: randomUUID(),
-      attempts: 1,
-      db: testDb.db,
-      logger: createFakeLogger(),
-    }
-  )) as DiscordSyncReport
+  return withoutPermissions(
+    JSON.stringify(
+      await handler()(
+        { courseId: seeded.courseId },
+        {
+          organizationId: seeded.organizationId,
+          jobId: randomUUID(),
+          attempts: 1,
+          db: testDb.db,
+          logger: createFakeLogger(),
+        }
+      )
+    )
+  )
 }
 
 const creates = () =>
@@ -248,7 +258,7 @@ describe('discordServers.sync: team and student channels (SRV-16)', () => {
     const { stored, everything } = await runAsJob(seeded)
 
     expect(stored.status).toBe('succeeded')
-    const report = JSON.parse(stored.result!) as DiscordSyncReport
+    const report = withoutPermissions(stored.result!)
     expect(report.categories).toEqual([
       {
         name: 'Web - TEAMS 01',
@@ -330,7 +340,7 @@ describe('discordServers.sync: team and student channels (SRV-16)', () => {
     const { stored, everything } = await runAsJob(seeded)
 
     expect(stored.status).toBe('succeeded')
-    const report = JSON.parse(stored.result!) as DiscordSyncReport
+    const report = withoutPermissions(stored.result!)
     expect(report.categories).toEqual([])
     expect(report.notListed).toEqual([
       { category: 'Web - STUDENTS 01', count: 2 },
@@ -367,7 +377,7 @@ describe('discordServers.sync: team and student channels (SRV-16)', () => {
 
     const { stored, everything } = await runAsJob(seeded)
 
-    const report = JSON.parse(stored.result!) as DiscordSyncReport
+    const report = withoutPermissions(stored.result!)
     expect(report.categories[0]?.channels).toEqual([
       { name: 'open-room', adminsOnly: false },
     ])

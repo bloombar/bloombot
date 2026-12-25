@@ -458,6 +458,27 @@ const { aiApprovalDeniedAt: _aiApprovalDeniedAt, ...ownerVisibleColumns } =
   getTableColumns(courses)
 export const courseColumns = ownerVisibleColumns
 
+/** SRV-18 — one subject's allowed and denied permission names. */
+export interface StoredSubjectPermissions {
+  allow: string[]
+  deny: string[]
+}
+
+/**
+ * SRV-18 — what a sync saw of a category's or channel's permissions. The names
+ * are Discord's (`@bloombot/discord-rest`'s table). No ids and no role names.
+ * The three counts are what was left out, kept for export (PORT-9), which
+ * cannot ask Discord.
+ */
+export interface StoredPermissions {
+  everyone?: StoredSubjectPermissions | undefined
+  admins?: StoredSubjectPermissions | undefined
+  students?: StoredSubjectPermissions | undefined
+  otherRoles?: number | undefined
+  members?: number | undefined
+  dropped?: number | undefined
+}
+
 // CFG-4 — a Discord category belonging to a course. `ordering` is the
 // position categories are declared in — the YAML list's order today — kept
 // explicit here since a database table otherwise has no inherent order.
@@ -470,6 +491,10 @@ export const courseCategories = sqliteTable('course_categories', {
     .notNull()
     .references(() => courses.id),
   name: text('name').notNull(),
+  // SRV-18 — `null` until a sync, an import or a save records them.
+  permissions: text('permissions', {
+    mode: 'json',
+  }).$type<StoredPermissions>(),
   ordering: integer('ordering').notNull(),
   createdAt: integer('created_at').notNull(),
 })
@@ -490,6 +515,10 @@ export const courseChannels = sqliteTable('course_channels', {
   name: text('name').notNull(),
   adminsOnly: integer('admins_only', { mode: 'boolean' }).notNull(),
   private: integer('is_private', { mode: 'boolean' }).notNull().default(false),
+  // SRV-18 — as `course_categories.permissions`; always `null` when private.
+  permissions: text('permissions', {
+    mode: 'json',
+  }).$type<StoredPermissions>(),
   ordering: integer('ordering').notNull(),
   createdAt: integer('created_at').notNull(),
 })

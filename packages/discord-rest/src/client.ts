@@ -244,6 +244,8 @@ export interface DiscordChannel {
 export interface DiscordRole {
   id: string
   name: string
+  /** SRV-18 — the role's server-wide permissions, as Discord's decimal bitfield. */
+  permissions?: string
 }
 
 /**
@@ -334,6 +336,13 @@ export interface DiscordRestClient {
   ): Promise<void>
   getBotUserId(botToken: string): Promise<string>
   listGuildRoles(botToken: string, guildId: string): Promise<DiscordRole[]>
+
+  /** SRV-18 — the ids of one member's roles, `@everyone` aside: how a run learns what the bot holds. */
+  getGuildMemberRoleIds(
+    botToken: string,
+    guildId: string,
+    userId: string
+  ): Promise<string[]>
 
   /** Every member of a guild (ROST-10/ROST-11) — `apps/worker`'s roster-import handler matches a roster row's self-reported `Discord` handle against this list (username or display name, case-insensitively), the same lookup `discord_manager.py`'s own `get_user_id` performs. A handle matching nobody here is the caller's to report (ROST-12), not this method's. */
   listGuildMembers(
@@ -824,6 +833,22 @@ export function createDiscordRestClient(
         throw new DiscordRequestError(response.status, response.body)
       }
       return parseRoleList(response.body)
+    },
+
+    async getGuildMemberRoleIds(botToken, guildId, userId): Promise<string[]> {
+      const response = await getJson(
+        `${apiBase}/guilds/${guildId}/members/${userId}`,
+        `Bot ${botToken}`,
+        requestOptions
+      )
+      if (!response.ok) {
+        throw new DiscordRequestError(response.status, response.body)
+      }
+      const roles = (response.body as { roles?: unknown } | null)?.roles
+      if (!Array.isArray(roles)) {
+        throw new Error('Discord returned no roles for the bot’s own member')
+      }
+      return roles.filter((id): id is string => typeof id === 'string')
     },
 
     async listGuildMembers(botToken, guildId): Promise<DiscordGuildMember[]> {

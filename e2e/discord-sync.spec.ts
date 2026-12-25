@@ -10,6 +10,7 @@
  */
 
 import { randomUUID } from 'node:crypto'
+import { readFileSync } from 'node:fs'
 
 import { expect, test } from '@playwright/test'
 
@@ -332,6 +333,115 @@ test('a changed students role is moved to the new role by the next sync (SRV-17,
     ).toBeVisible({ timeout: 10_000 })
     expect(rolesOnCategory()).toEqual([after])
     await expect(note).toHaveCount(0)
+  } finally {
+    await discordServer.stop()
+  }
+})
+
+test('a synced read-only channel travels in the exported file to an imported course (SRV-18, PORT-9)', async ({
+  page,
+}) => {
+  const suffix = randomUUID().slice(0, 8)
+  const email = `srv18-${suffix}@example.edu`
+  const projectName = `Fall ${suffix}`
+  const title = `Permissions ${suffix}`
+  const week = `Week ${suffix}`
+  const studentsRole = `students-${suffix}`
+
+  const discordServer = await FakeDiscordGuildServer.start()
+  try {
+    await signIn(page, email)
+    const guildId = await bindDiscordServer(email)
+    await expect(page.getByTestId('organization-switcher')).toBeVisible()
+    // VIEW_CHANNEL is 1024 and SEND_MESSAGES 2048.
+    const students = { id: 'r-students', type: 0, allow: '1024', deny: '2048' }
+    const everyone = { id: guildId, type: 0, allow: '0', deny: '1024' }
+    discordServer.setGuildRoles(guildId, [
+      { id: 'r-students', name: studentsRole },
+    ])
+    discordServer.setGuildChannels(guildId, [
+      { id: 'cat', type: 4, name: week, parent_id: null },
+      {
+        id: 'news',
+        type: 0,
+        name: 'announcements',
+        parent_id: 'cat',
+        permission_overwrites: [
+          everyone,
+          students,
+          { id: '987650001', type: 1, allow: '1024', deny: '0' },
+        ],
+      },
+    ])
+
+    await navigateTo(page, 'Projects')
+    await page.getByRole('button', { name: 'New project' }).click()
+    const newProject = page.getByRole('dialog', { name: 'New project' })
+    await newProject.getByLabel('Project name').fill(projectName)
+    await newProject.getByRole('button', { name: 'Create' }).click()
+    await page.getByRole('button', { name: projectName, exact: true }).click()
+    await page.getByRole('button', { name: 'New course' }).click()
+    await page.getByLabel('Title').fill(title)
+    await chooseDiscordServer(page)
+    await page.getByLabel('Students role').fill(studentsRole)
+    await page.getByRole('button', { name: 'Add category' }).click()
+    await page.getByLabel('Category name').fill(week)
+    await page.getByRole('button', { name: 'Add channel' }).click()
+    await page.getByLabel('Channel name').fill('announcements')
+    await page.getByRole('button', { name: 'Save course' }).click()
+    await page.getByRole('tab', { name: 'Discord' }).click()
+
+    const note = page.getByText('Custom permissions, used if Bloombot')
+    const save = page.getByRole('button', { name: 'Save course' })
+    await expect(note).toHaveCount(0)
+    await page.getByRole('button', { name: 'Sync with Discord' }).click()
+    await runSyncJob(email, discordServer)
+    // Stored by the sync: shown at once, with nothing to save. The category,
+    // open to everyone here, is as unusual as its channel.
+    await expect(note).toHaveCount(2, { timeout: 10_000 })
+    await expect(save).toBeDisabled()
+
+    await page.getByRole('button', { name: `← ${projectName}` }).click()
+    await page.getByRole('button', { name: `Actions for "${title}"` }).click()
+    const downloadPromise = page.waitForEvent('download')
+    await page
+      .getByRole('group', { name: `Actions for "${title}"` })
+      .getByRole('button', { name: 'Export' })
+      .click()
+    const exported = readFileSync(await (await downloadPromise).path(), 'utf8')
+    expect(exported).toContain('send_messages')
+    expect(exported).toContain('memberOverwrites: 1')
+    expect(exported).not.toContain('987650001')
+    expect(exported).not.toContain('r-students')
+
+    await navigateTo(page, 'Projects')
+    await page
+      .getByRole('button', { name: `Actions for "${projectName}"` })
+      .click()
+    await page
+      .getByRole('group', { name: `Actions for "${projectName}"` })
+      .getByRole('button', { name: 'Import' })
+      .click()
+    const dialog = page.getByRole('dialog', {
+      name: `Import a course into "${projectName}"`,
+    })
+    await dialog.locator('input[type="file"]').setInputFiles({
+      name: 'course.yml',
+      mimeType: 'application/yaml',
+      buffer: Buffer.from(exported),
+    })
+    await dialog.getByRole('button', { name: 'Import' }).click()
+    const report = page.getByTestId('course-import-report')
+    await expect(report).toContainText(
+      '1 channel permission setting for an individual person was left out'
+    )
+    await expect(report).toContainText('rename its categories before syncing')
+    await page.getByRole('button', { name: 'Done' }).click()
+
+    await page.getByRole('button', { name: projectName, exact: true }).click()
+    await page.getByRole('button', { name: `${title} 2`, exact: true }).click()
+    await page.getByRole('tab', { name: 'Discord' }).click()
+    await expect(note).toHaveCount(2)
   } finally {
     await discordServer.stop()
   }

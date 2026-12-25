@@ -245,6 +245,16 @@ export function isActiveDiscordBinding(
   return binding.removedAt === null
 }
 
+/** SRV-18 — recorded Discord permissions, by name. The panel only carries them. */
+export interface RecordedPermissions {
+  everyone?: { allow: string[]; deny: string[] }
+  admins?: { allow: string[]; deny: string[] }
+  students?: { allow: string[]; deny: string[] }
+  otherRoles?: number
+  members?: number
+  dropped?: number
+}
+
 /** CFG-4: a channel inside one of a course's categories. */
 export interface CourseChannel {
   id: string
@@ -252,6 +262,8 @@ export interface CourseChannel {
   adminsOnly: boolean
   /** SRV-16 — never created on Discord. */
   private?: boolean
+  /** SRV-18 — `null` when none have been recorded. */
+  permissions?: RecordedPermissions | null
 }
 
 /** CFG-4: a Discord category belonging to a course, with its channels in declared order. */
@@ -259,6 +271,7 @@ export interface CourseCategory {
   id: string
   name: string
   channels: CourseChannel[]
+  permissions?: RecordedPermissions | null
 }
 
 /**
@@ -327,6 +340,11 @@ export interface CourseExportNotCarried {
   vectorStore: boolean
   /** SRV-16 — absent when none were left out. */
   privateChannels?: number
+  /** PORT-9 — counts, each absent when zero. */
+  otherRoleOverwrites?: number
+  memberOverwrites?: number
+  droppedPermissions?: number
+  unrecordedPermissions?: number
   storedPrompt: boolean
   attachments: number
   discordServer: boolean
@@ -336,6 +354,8 @@ export interface CourseExportNotCarried {
 export interface CourseExportResult {
   filename: string
   content: string
+  /** PORT-9 — categories and channels never recorded; `0` when none. */
+  unrecordedPermissions?: number
   notCarried: CourseExportNotCarried
 }
 
@@ -345,6 +365,8 @@ export interface ImportCourseResult {
   title: string
   titleChanged: boolean
   disabled: true
+  /** PORT-9 — how many would be visible to everyone in the server. */
+  openToEveryone?: number
   notCarried: CourseExportNotCarried
 }
 
@@ -510,12 +532,27 @@ export interface DiscordSyncResult {
   created: { categories: number; channels: number }
   categories: {
     name: string
-    channels: { name: string; adminsOnly: boolean }[]
+    channels: {
+      name: string
+      adminsOnly: boolean
+      permissions?: RecordedPermissions
+    }[]
+    permissions?: RecordedPermissions
   }[]
   /** SRV-16 — channels to list as private, apart so that an older panel sees none. */
   privateChannels: DiscordSyncResult['categories']
   /** SRV-16 — channels of listed categories left out; counts, never names. */
   notListed: { category: string; count: number }[]
+  /** SRV-18 — recorded ALLOWs the bot could not set; absent when none. */
+  leftOutAllows?: { permission: string; places: number }[]
+  /** SRV-18 — places where an unnamed role's denies were put on everyone. */
+  unnamedRoleDenies?: number
+  /** SRV-18 — channels given their category's recorded permissions. */
+  closedInCategory?: number
+  /** Roles the course names that could not be resolved or created. */
+  unresolvedRoles?: string[]
+  /** SRV-18 — places whose permissions could not be read in full. */
+  partlyRead?: number
   /** SRV-17 — what was done about a changed role; absent when none was pending. */
   roleTransfer?: {
     moved: { categories: number; channels: number }

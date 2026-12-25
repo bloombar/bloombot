@@ -245,26 +245,36 @@ const handler = (
     rateLimitMinWaitMs,
   })
 
+/** SRV-18 — a report without the permissions new rows carry, which `channel-permissions.test.ts` covers. */
+const withoutPermissions = (json: string) =>
+  JSON.parse(json, (key, value: unknown) =>
+    key === 'permissions' ? undefined : value
+  ) as DiscordSyncReport
+
 async function sync(
   seeded: Seeded,
   discordRestClient?: DiscordRestClient,
   budgetMs?: number,
   minWaitMs?: number
 ): Promise<DiscordSyncReport> {
-  return (await handler(
-    discordRestClient,
-    budgetMs,
-    minWaitMs
-  )(
-    { courseId: seeded.courseId },
-    {
-      organizationId: seeded.organizationId,
-      jobId: randomUUID(),
-      attempts: 1,
-      db: testDb.db,
-      logger: createFakeLogger(),
-    }
-  )) as DiscordSyncReport
+  return withoutPermissions(
+    JSON.stringify(
+      await handler(
+        discordRestClient,
+        budgetMs,
+        minWaitMs
+      )(
+        { courseId: seeded.courseId },
+        {
+          organizationId: seeded.organizationId,
+          jobId: randomUUID(),
+          attempts: 1,
+          db: testDb.db,
+          logger: createFakeLogger(),
+        }
+      )
+    )
+  )
 }
 
 const scaffold = (seeded: Seeded) =>

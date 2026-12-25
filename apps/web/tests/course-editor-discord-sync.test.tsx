@@ -241,6 +241,52 @@ describe('CourseEditor: Sync with Discord (WEB-84)', () => {
     expect(screen.queryByText(/Nothing to add/)).not.toBeInTheDocument()
   })
 
+  it('names the permissions left out because the bot lacks them (SRV-18)', async () => {
+    await open()
+    mocks.getJobStatus.mockResolvedValue(
+      job('succeeded', {
+        ...FOUND,
+        categories: [],
+        leftOutAllows: [
+          { permission: 'manage_messages', places: 2 },
+          { permission: 'manage_roles', places: 1 },
+        ],
+      })
+    )
+    fireEvent.click(button())
+
+    expect(
+      await screen.findByText(
+        'Left out permissions the bot does not have in this server: “Manage Messages” in 2 places, “Manage Roles” in 1 place.'
+      )
+    ).toBeInTheDocument()
+  })
+
+  it('says what recorded permissions could not be applied or read as they were', async () => {
+    await open()
+    mocks.getJobStatus.mockResolvedValue(
+      job('succeeded', {
+        ...FOUND,
+        categories: [],
+        unresolvedRoles: ['class-web'],
+        unnamedRoleDenies: 2,
+        closedInCategory: 1,
+        partlyRead: 3,
+      })
+    )
+    fireEvent.click(button())
+
+    const status = await screen.findByText(/class-web/)
+    for (const sentence of [
+      'The role “class-web” is not in Discord and could not be created.',
+      'Permissions denied to a role this course does not name were denied to everyone in 2 places.',
+      '1 channel was given its category’s recorded permissions, because the category in Discord is more open.',
+      'Permissions could not be fully read in 3 places.',
+    ]) {
+      expect(status).toHaveTextContent(sentence)
+    }
+  })
+
   it('marks a private row, offers it no admins-only control, and saves it as private (WEB-86)', async () => {
     mocks.saveCourse.mockResolvedValue(COURSE)
     await open()

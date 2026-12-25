@@ -632,3 +632,11 @@ Saving a new admins or students role used it for new channels only; existing cat
 role's permissions. This phase has the next sync move them to the new role.
 
 **In scope:** SRV-17, WEB-87
+
+## Phase 57 — Carrying channel permissions between courses
+
+A course exported and imported for a new term kept its channels but not who could read or post in them, apart
+from admins-only. This phase has a sync record those permissions, the course file carry them, and creation apply
+them.
+
+**In scope:** SRV-18, PORT-9

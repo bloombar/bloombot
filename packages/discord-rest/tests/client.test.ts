@@ -326,6 +326,23 @@ describe('listGuildChannels / listGuildRoles / createGuildCategory / createGuild
     ])
   })
 
+  it("lists the ids of one member's roles (SRV-18)", async () => {
+    server.setGuildMembers('guild-1', [
+      { user: { id: 'bot-1' }, roles: ['role-a', 'role-b'] },
+    ])
+
+    await expect(
+      client.getGuildMemberRoleIds('bot-token', 'guild-1', 'bot-1')
+    ).resolves.toEqual(['role-a', 'role-b'])
+    expect(server.requests[0]).toMatchObject({
+      method: 'GET',
+      path: '/guilds/guild-1/members/bot-1',
+    })
+    await expect(
+      client.getGuildMemberRoleIds('bot-token', 'guild-1', 'nobody')
+    ).rejects.toThrow(DiscordRequestError)
+  })
+
   it('creates a category with the given permission overwrites, as a JSON POST with a Bot authorization', async () => {
     const overwrites = [
       { id: 'guild-1', type: 0 as const, allow: '0', deny: '1024' },

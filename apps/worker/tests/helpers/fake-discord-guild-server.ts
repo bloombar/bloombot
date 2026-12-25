@@ -53,7 +53,7 @@
  * untouched — Discord does not slug a category's name the same way.
  */
 
-import { normalizeChannelName } from '@bloombot/discord-rest'
+import { normalizeChannelName, permissionBits } from '@bloombot/discord-rest'
 import {
   createServer,
   type IncomingMessage,
@@ -80,16 +80,40 @@ const MAX_CHANNELS_PER_CATEGORY = 50
 /** The bot's own user id this fake reports from `/users/@me`, exported so a test can assert the overwrite the scaffold grants itself. */
 export const FAKE_BOT_USER_ID = 'fake-bot-user-id'
 
+/** What Discord gives a new server's `@everyone` role, as far as channels go. */
+export const DEFAULT_EVERYONE_PERMISSIONS = permissionBits([
+  'view_channel',
+  'send_messages',
+  'read_message_history',
+  'send_messages_in_threads',
+  'create_public_threads',
+  'create_private_threads',
+  'add_reactions',
+  'attach_files',
+  'embed_links',
+])
+
 export class FakeDiscordGuildServer {
   readonly requests: RecordedRequest[] = []
+  /**
+   * Discord gives a channel posted without overwrites a copy of its
+   * category's, which is what "synced" means there (SRV-18). Off unless a
+   * test turns it on, since this fake does not carry a later change to the
+   * category down to such a copy, as Discord would.
+   */
+  copyParentOverwrites = false
 
   private server: Server
   private guildChannels = new Map<string, unknown[]>()
   private guildRoles = new Map<string, unknown[]>()
   private guildMembers = new Map<string, unknown[]>()
+  private botRoles = new Map<string, string[]>()
   private nextChannelId = 1
   private nextRoleId = 1
-  private channelCreateFailureQueue: { status: number; body: unknown }[] = []
+  private channelCreateFailureQueue: ({
+    status: number
+    body: unknown
+  } | null)[] = []
   private permissionPutFailureQueue: { status: number; body: unknown }[] = []
   private roleCreateFailureQueue: { status: number; body: unknown }[] = []
 
@@ -220,12 +244,24 @@ export class FakeDiscordGuildServer {
   }
 
   /** Seed `guildId`'s members (Discord's own raw shape — `{ user: { id, username, global_name }, nick }`) — what `roster-import.ts`'s handler resolves a roster row's `Discord` handle against. */
+  /** SRV-18 — the roles the bot's own member holds in `guildId`, `@everyone` aside. */
+  setBotRoles(guildId: string, roleIds: string[]): void {
+    this.botRoles.set(guildId, roleIds)
+  }
+
   setGuildMembers(guildId: string, members: unknown[]): void {
     this.guildMembers.set(guildId, members)
   }
 
   /** Queue one failure response for the next `POST /guilds/{id}/channels` (create), whichever guild it targets — rework finding 4: proves a handler catches one failed create per row rather than throwing out of the whole run. */
-  failNextChannelCreate(status: number, body: unknown): void {
+  failNextChannelCreate(
+    status: number,
+    body: unknown,
+    afterSuccesses = 0
+  ): void {
+    for (let i = 0; i < afterSuccesses; i++) {
+      this.channelCreateFailureQueue.push(null)
+    }
     this.channelCreateFailureQueue.push({ status, body })
   }
 
@@ -347,9 +383,17 @@ export class FakeDiscordGuildServer {
           })
           return
         }
+        const parent = this.copyParentOverwrites
+          ? ((this.guildChannels.get(guildId) ?? []).find(
+              (entry) => (entry as { id?: string }).id === parentId
+            ) as { permission_overwrites?: unknown[] } | undefined)
+          : undefined
         const created = {
           id: String(this.nextChannelId++),
           parent_id: null,
+          ...(parent?.permission_overwrites
+            ? { permission_overwrites: [...parent.permission_overwrites] }
+            : {}),
           ...parsedBody,
           // Finding 1 of the SRV-6..8 rework — see this file's own module
           // comment: a `GUILD_TEXT` channel's `name` is slugged the way
@@ -370,7 +414,23 @@ export class FakeDiscordGuildServer {
     if (rolesMatch) {
       const guildId = rolesMatch[1] ?? ''
       if (req.method === 'GET') {
-        this.respondJson(res, 200, this.guildRoles.get(guildId) ?? [])
+        // SRV-18 — every real server has an `@everyone` role, whose id is
+        // the guild's; a test that does not seed one gets Discord's default.
+        const roles = this.guildRoles.get(guildId) ?? []
+        this.respondJson(
+          res,
+          200,
+          roles.some((role) => (role as { id?: string }).id === guildId)
+            ? roles
+            : [
+                {
+                  id: guildId,
+                  name: '@everyone',
+                  permissions: DEFAULT_EVERYONE_PERMISSIONS,
+                },
+                ...roles,
+              ]
+        )
         return
       }
       if (req.method === 'POST') {
@@ -395,6 +455,17 @@ export class FakeDiscordGuildServer {
     // `/guilds/{id}/members` route is, so a test can prove
     // `listGuildMembers` walks every page rather than reading only the
     // first.
+    // SRV-18 — "Get Guild Member", asked only for the bot itself.
+    const botMemberMatch = /^\/guilds\/([^/]+)\/members\/([^/]+)$/.exec(
+      pathname ?? ''
+    )
+    if (req.method === 'GET' && botMemberMatch?.[2] === FAKE_BOT_USER_ID) {
+      this.respondJson(res, 200, {
+        roles: this.botRoles.get(botMemberMatch[1] ?? '') ?? [],
+      })
+      return
+    }
+
     const membersMatch = /^\/guilds\/([^/]+)\/members$/.exec(pathname ?? '')
     if (req.method === 'GET' && membersMatch) {
       const guildId = membersMatch[1] ?? ''

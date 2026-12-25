@@ -63,6 +63,50 @@ function notListedSentence({
   return `“${category}”: ${count} ${what} may be private to a student.`
 }
 
+/** SRV-18 — permissions Discord would not let the bot set, by name and places. */
+function leftOutSentence(
+  leftOut: NonNullable<DiscordSyncOutcome['leftOutAllows']>
+): string {
+  const each = leftOut.map(({ permission, places }) => {
+    const label = permission
+      .split('_')
+      .map((word) => word.charAt(0).toUpperCase() + word.slice(1))
+      .join(' ')
+    return `“${label}” in ${places} ${places === 1 ? 'place' : 'places'}`
+  })
+  return `Left out permissions the bot does not have in this server: ${each.join(', ')}.`
+}
+
+/** SRV-18 — what could not be applied or read as recorded. */
+function permissionSentences({
+  unresolvedRoles = [],
+  unnamedRoleDenies,
+  closedInCategory,
+  partlyRead,
+}: DiscordSyncOutcome['notes']): string[] {
+  const places = (count: number) =>
+    `${count} ${count === 1 ? 'place' : 'places'}`
+  const sentences = unresolvedRoles.map(
+    (role) => `The role “${role}” is not in Discord and could not be created.`
+  )
+  if (unnamedRoleDenies) {
+    sentences.push(
+      `Permissions denied to a role this course does not name were denied to everyone in ${places(unnamedRoleDenies)}.`
+    )
+  }
+  if (closedInCategory) {
+    sentences.push(
+      `${counted(0, closedInCategory)} ${closedInCategory === 1 ? 'was given its' : 'were given their'} category’s recorded permissions, because the category in Discord is more open.`
+    )
+  }
+  if (partlyRead) {
+    sentences.push(
+      `Permissions could not be fully read in ${places(partlyRead)}.`
+    )
+  }
+  return sentences
+}
+
 /**
  * SRV-17/WEB-87 — what a sync did about a changed role: always at least one
  * sentence, so that "nothing to add" is never said of such a sync.
@@ -174,6 +218,8 @@ function outcomeSentence({
   notListed,
   serverChanged,
   created,
+  leftOutAllows,
+  notes,
   roleTransfer,
 }: DiscordSyncOutcome): string {
   const sentences: string[] = []
@@ -182,6 +228,8 @@ function outcomeSentence({
       `Created ${counted(created.categories, created.channels)} on Discord.`
     )
   }
+  if (leftOutAllows?.length) sentences.push(leftOutSentence(leftOutAllows))
+  sentences.push(...permissionSentences(notes))
   if (addedCategories + addedChannels > 0) {
     sentences.push(
       `Added ${counted(addedCategories, addedChannels)} from Discord. Review them, then save.`

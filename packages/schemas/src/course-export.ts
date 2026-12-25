@@ -39,14 +39,32 @@ export const COURSE_EXPORT_VERSION = 1
 /** The `kind` marker every export file carries, so a YAML file that happens to parse is still recognisably not one of ours. */
 export const COURSE_EXPORT_KIND = 'bloombot.course'
 
+const subjectPermissionsSchema = z.strictObject({
+  allow: z.array(z.string()),
+  deny: z.array(z.string()),
+})
+
+/**
+ * PORT-9 — a category's or channel's permissions, by name, for the course's
+ * two roles and `@everyone`. No other subject exists in the format. Which
+ * names are accepted is `@bloombot/actions`' to check, against Discord's list.
+ */
+const permissionsSchema = z.strictObject({
+  everyone: subjectPermissionsSchema.optional(),
+  admins: subjectPermissionsSchema.optional(),
+  students: subjectPermissionsSchema.optional(),
+})
+
 const channelSchema = z.strictObject({
   name: z.string().min(1),
   adminsOnly: z.boolean(),
+  permissions: permissionsSchema.optional(),
 })
 
 const categorySchema = z.strictObject({
   name: z.string().min(1),
   channels: z.array(channelSchema),
+  permissions: permissionsSchema.optional(),
 })
 
 /**
@@ -101,6 +119,15 @@ export const notCarriedSchema = z.strictObject({
   discordServer: z.boolean(),
   /** SRV-16 — how many private channels were left out, never their names. Optional: absent in older files, and written only when above zero. */
   privateChannels: z.number().int().nonnegative().optional(),
+  // PORT-9 — counts, never names, each written only when above zero.
+  /** Permission overwrites for roles other than the course's two. */
+  otherRoleOverwrites: z.number().int().nonnegative().optional(),
+  /** Overwrites for individual people. */
+  memberOverwrites: z.number().int().nonnegative().optional(),
+  /** Permissions unknown, or unsafe to give `everyone` or `students`. */
+  droppedPermissions: z.number().int().nonnegative().optional(),
+  /** Categories and channels no sync has recorded the permissions of. */
+  unrecordedPermissions: z.number().int().nonnegative().optional(),
 })
 export type CourseExportNotCarried = z.infer<typeof notCarriedSchema>
 

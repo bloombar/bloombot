@@ -82,6 +82,8 @@ export function CourseRows({
   const [busyCourseId, setBusyCourseId] = useState<string | undefined>(
     undefined
   )
+  // PORT-9 — said after an export that left permissions unrecorded.
+  const [exportNote, setExportNote] = useState<string | undefined>(undefined)
   const { confirm } = useModal()
   const deleteCourse = useDeleteCourse(organizationId)
   // A dialog answered after these rows have gone must do nothing.
@@ -133,10 +135,17 @@ export function CourseRows({
    */
   const handleExport = async (course: CourseSummary) => {
     setError(undefined)
+    setExportNote(undefined)
     setBusyCourseId(course.id)
     try {
       const result = await exportCourse(organizationId, course.id)
       downloadTextFile(result.filename, result.content)
+      const unrecorded = result.unrecordedPermissions ?? 0
+      if (unrecorded > 0) {
+        setExportNote(
+          `“${course.title}” was exported without the permissions of ${unrecorded === 1 ? '1 category or channel' : `${unrecorded} categories or channels`}, which Bloombot has not recorded. If they should be included, sync the course with Discord first, then export it again.`
+        )
+      }
     } catch (caught) {
       if (caught instanceof ApiError) setError(caught)
       else throw caught
@@ -189,6 +198,11 @@ export function CourseRows({
   return (
     <>
       {error && <ErrorMessage error={error} />}
+      {exportNote && (
+        <p role="status" className="text-sm text-warning-600">
+          {exportNote}
+        </p>
+      )}
       {/* WEB-13: a card per course, stacked — never a wide table row a
           phone would have to scroll horizontally to read. */}
       <ul className="flex flex-col gap-3">

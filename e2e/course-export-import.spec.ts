@@ -82,6 +82,10 @@ test('a course is exported to a file and imported back into a project, numbered 
   const download = await downloadPromise
   const downloadedPath = await download.path()
   const exported = readFileSync(downloadedPath, 'utf8')
+  // PORT-9 — never synced, so the panel says so straight away.
+  await expect(
+    page.getByText(/sync the course with Discord first, then export it again/i)
+  ).toBeVisible()
 
   // The file says what it is, carries the course's own settings, and — PORT-2
   // — mentions nobody: the account that exported it is not in it.

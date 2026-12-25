@@ -15044,11 +15044,15 @@ channels kept the old role's permissions.
   ran with cannot be told from a real one, so where an old students role can view such a channel, both the grant
   and the removal are left out: the old role may be staff. A category that a listed admins-only channel inherits
   from (no overwrites of its own, or identical ones, which Discord keeps in step) is left the same way. The
+  comparison sets aside every old and current admins role and the bot: the admins move, in this job or one that
+  failed part way, or the SRV-9 repair, can make two that differ only there equal just before the students grant.
+  Students roles are not set aside: the move never gives a kept channel one it lacks, and an ordinary category
+  differs from its admins-only channels by exactly that, so it would always be left. The
   alternative, writing the channel its own overwrites first, would change the very channel to be left alone. The
   cost falls on the category's other inheriting channels, which the new students role does not get until someone
   sets it by hand. Neither is held pending, as no later sync would do more. Unlisted channels, and listed ones
   not marked admins-only, are still moved.
- for a changed role (old or new), before anything is created: the
+- **A name two Discord roles share is refused** for a changed role (old or new), before anything is created: the
   first listed may not be the one with the access, and moving it would report success and forget the change.
 - **While a students change is pending, its old roles count as students** when a sync reads whether a channel is
   admins-only, and so when it sorts channels as private or withheld.

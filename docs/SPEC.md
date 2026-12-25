@@ -1575,8 +1575,9 @@ none of this. The sync reads the server afterwards.
 An old students role may be a staff role, named by mistake when a job ran. So where the course lists a channel
 as admins-only and an old students role's overwrite there allows viewing it, nothing is changed for the students
 role: neither grant nor removal. The same holds for a category whose overwrite allows viewing and which holds
-such a listed channel with no overwrites of its own, or the same ones as the category's. An overwrite that only
-denies is moved as usual, and so is the admins role. What is left is reported (a number of channels, the
+such a listed channel with no overwrites of its own, or with the same ones as the category's when the admins
+roles' and the bot's are set aside (Discord changes a synced channel with its category, and those may come to
+match during the move). An overwrite that only denies is moved as usual, and so is the admins role. What is left is reported (a number of channels, the
 categories by name) and does not keep the change remembered.
 
 A listed category that another course using the same server, or one whose server cannot be told, also lists is
@@ -1585,7 +1586,9 @@ named). Deleted courses do not count.
 
 A sync, a scaffold and roster import fail without retrying, before they create anything, while one role's
 current name is an old name of the other. The message names the role and says to give it a name neither role has
-had, for now, sync, and then set the wanted name. A sync also fails that way when more than one role in the
+had, for now, sync, and then set the wanted name. Where the other role has been cleared, it says instead that the
+name can be used only after that role has a new name and a sync has run, or after Discord is turned off for the
+course and on again. A sync also fails that way when more than one role in the
 server has an old or the new name of a changed role, naming it and saying to keep the one the course's channels
 use. While a students role change is pending, a channel an old students role can still read is not reported as
 admins-only by a scaffold or a sync. A skipped category's old role is forgotten with the rest, so later syncs no

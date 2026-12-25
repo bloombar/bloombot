@@ -350,13 +350,16 @@ const recordBoth = (seeded: Seeded) => {
 }
 
 /** A category and two channels of it, all granting the old students role. */
-function simpleGuild(seeded: Seeded) {
+function simpleGuild(seeded: Seeded, channelAllow = '1024') {
   discordServer.setGuildChannels(seeded.guildId, [
     category('cat', 'Week 1', [role(OLD_STUDENTS)]),
-    channel('c-1', 'ada-lovelace', 'cat', [role(OLD_STUDENTS)]),
-    channel('c-2', 'grace-hopper', 'cat', [role(OLD_STUDENTS)]),
+    channel('c-1', 'ada-lovelace', 'cat', [role(OLD_STUDENTS, channelAllow)]),
+    channel('c-2', 'grace-hopper', 'cat', [role(OLD_STUDENTS, channelAllow)]),
   ])
 }
+
+/** Channels of their own, which a change to the category does not reach. */
+const unsyncedGuild = (seeded: Seeded) => simpleGuild(seeded, '3072')
 
 describe('discordServers.sync: a changed role (SRV-17)', () => {
   it('gives the new roles exactly the old bits, then removes only the old overwrites', async () => {
@@ -566,7 +569,7 @@ describe('discordServers.sync: a changed role (SRV-17)', () => {
 
   it("leaves another course's student channel in a listed category", async () => {
     const seeded = seed()
-    simpleGuild(seeded)
+    unsyncedGuild(seeded)
     const other = addCourse(seeded, 'Other', ['Somewhere'])
     recordStudentChannel(seeded, other.id, 'c-2')
     rename(seeded, { studentsRole: 'cohort' })
@@ -728,7 +731,7 @@ describe('discordServers.sync: a changed role (SRV-17)', () => {
     'counts a channel Discord refuses the %s for, carries on, and stays pending',
     async (refused) => {
       const seeded = seed()
-      simpleGuild(seeded)
+      unsyncedGuild(seeded)
       recordBoth(seeded)
       rename(seeded, { studentsRole: 'cohort' })
       const attempt = asJob(
@@ -1472,7 +1475,7 @@ describe('discordServers.sync: which names are remembered (SRV-17)', () => {
 describe('discordServers.sync: channels the bot cannot see (SRV-17)', () => {
   it('leaves them as they are, and says it could look only at the others', async () => {
     const seeded = seed()
-    simpleGuild(seeded)
+    unsyncedGuild(seeded)
     discordServer.hideFromBot('c-2')
     rename(seeded, { studentsRole: 'cohort' })
 
@@ -1704,5 +1707,211 @@ describe('discordServers.sync: admins-only channels and the students role (SRV-1
     expect(idsOf(seeded, 'cat')).toEqual(
       [OLD_STUDENTS, roleId(seeded, 'tutors')].sort()
     )
+  })
+})
+
+// Discord changes a category's synced children with it, so a channel that only
+// becomes equal to its category during the move is reached too.
+describe('discordServers.sync: a category that could reach an admins-only channel (SRV-17)', () => {
+  const both = [role(OLD_ADMINS, '3088'), role(OLD_STUDENTS)]
+
+  function synced(staffRoom: unknown[] = both) {
+    const seeded = seed()
+    listStaffRoom(seeded)
+    discordServer.setGuildChannels(seeded.guildId, [
+      category('cat', 'Week 1', both),
+      channel('c-staff', 'staff-room', 'cat', staffRoom),
+    ])
+    return seeded
+  }
+
+  function listStaffRoom(
+    seeded: Seeded,
+    more: courses.NewCourseCategory[] = []
+  ) {
+    const course = stored(seeded)
+    courses.updateCourse(
+      seeded.organizationId,
+      seeded.courseId,
+      {
+        projectId: course.projectId,
+        title: course.title,
+        enabled: course.enabled,
+        adminsRole: course.adminsRole,
+        studentsRole: course.studentsRole,
+        categories: [
+          {
+            name: 'Week 1',
+            channels: [{ name: 'staff-room', adminsOnly: true }],
+          },
+          ...more,
+        ],
+      },
+      testDb.db
+    )
+  }
+
+  const studentsOnStaffRoom = (seeded: Seeded) =>
+    idsOf(seeded, 'c-staff').filter(
+      (id) => id === roleId(seeded, 'cohort') || id === 'role-next'
+    )
+
+  /** Fails every write to the category with `status`, once or each time. */
+  const failingCategory = (status: number, times = Infinity) => {
+    let left = times
+    return hooked((_method, id) => {
+      if (id === 'cat' && left-- > 0) throw new DiscordRequestError(status, {})
+    })
+  }
+
+  it('is left when the retry finds the two differing only by the admins roles', async () => {
+    const seeded = synced()
+    rename(seeded, { adminsRole: 'tutors', studentsRole: 'cohort' })
+    const attempt = asJob(seeded, failingCategory(500, 1))
+
+    expect((await attempt()).row.status).toBe('pending')
+    expect((await attempt()).row.status).toBe('succeeded')
+
+    expect(studentsOnStaffRoom(seeded)).toEqual([])
+    expect(idsOf(seeded, 'cat')).toContain(OLD_STUDENTS)
+  })
+
+  it('is left by a later change after the category was refused', async () => {
+    const seeded = synced()
+    rename(seeded, { adminsRole: 'tutors', studentsRole: 'cohort' })
+    await sync(seeded, failingCategory(403))
+    rename(seeded, { studentsRole: 'freshers' })
+
+    await sync(seeded)
+
+    expect(idsOf(seeded, 'c-staff')).not.toContain(roleId(seeded, 'freshers'))
+    expect(idsOf(seeded, 'c-staff')).toContain(OLD_STUDENTS)
+  })
+
+  it("is left when only the bot's entry also differs", async () => {
+    const seeded = seed()
+    listStaffRoom(seeded)
+    discordServer.setGuildChannels(seeded.guildId, [
+      category('cat', 'Week 1', [role(OLD_STUDENTS)]),
+      {
+        ...channel('c-staff', 'staff-room', 'cat'),
+        permission_overwrites: [role(OLD_STUDENTS)],
+      },
+    ])
+    rename(seeded, { studentsRole: 'cohort' })
+    let reads = 0
+    const real = client()
+
+    // The scaffold's repair is left out, so the difference is still there.
+    const report = await sync(seeded, {
+      ...real,
+      async grantBotChannelAccess() {},
+      async listGuildChannels(token, guildId) {
+        reads += 1
+        return real.listGuildChannels(token, guildId)
+      },
+    })
+
+    expect(reads).toBeGreaterThan(1)
+    expect(report.roleTransfer?.adminsOnlyCategories).toEqual(['Week 1'])
+  })
+
+  it('moves a category whose admins-only channel has no old students access', async () => {
+    const seeded = synced([role(OLD_ADMINS, '3088')])
+    rename(seeded, { adminsRole: 'tutors', studentsRole: 'cohort' })
+
+    const report = await sync(seeded)
+
+    expect(report.roleTransfer?.adminsOnlyCategories).toEqual([])
+    expect(studentsOnStaffRoom(seeded)).toEqual([])
+    expect(idsOf(seeded, 'cat')).toContain(roleId(seeded, 'cohort'))
+  })
+
+  it('takes a channel as admins-only only in the category that lists it so', async () => {
+    const seeded = seed()
+    listStaffRoom(seeded, [
+      {
+        name: 'Week 2',
+        channels: [{ name: 'staff-room', adminsOnly: false }],
+      },
+    ])
+    discordServer.setGuildChannels(seeded.guildId, [
+      category('cat-2', 'Week 2'),
+      channel('c-open', 'staff-room', 'cat-2', [role(OLD_STUDENTS)]),
+    ])
+    rename(seeded, { studentsRole: 'cohort' })
+
+    const report = await sync(seeded)
+
+    expect(idsOf(seeded, 'c-open')).toEqual([roleId(seeded, 'cohort')])
+    expect(report.roleTransfer?.adminsOnlyChannels).toBe(0)
+  })
+})
+
+describe('discordServers.scaffold: undeclared channels while a change waits (SRV-17)', () => {
+  it('counts a channel an old students role reads as not admins-only', async () => {
+    const seeded = seed()
+    rename(seeded, { studentsRole: 'cohort' })
+    const closed = role(seeded.guildId, '0', '1024')
+    discordServer.setGuildChannels(seeded.guildId, [
+      category('cat', 'Week 1'),
+      // Beside a channel naming a person, an admins-only one would be withheld.
+      channel('c-person', 'someone', 'cat', [
+        closed,
+        { id: 'u-1', type: 1, allow: '1024', deny: '0' },
+      ]),
+      channel('c-news', 'news', 'cat', [closed, role(OLD_STUDENTS)]),
+    ])
+
+    const report = await scaffold(seeded)
+
+    expect(report.undeclaredChannels).toEqual(['news'])
+  })
+})
+
+describe('discordServers.sync: a taken name whose old role was cleared (SRV-17)', () => {
+  it('says what has to happen before the name can be used, and another name works', async () => {
+    const seeded = seed()
+    rename(seeded, { adminsRole: null })
+    rename(seeded, { studentsRole: 'course-admins' })
+
+    await expect(sync(seeded)).rejects.toMatchObject({
+      message: expect.stringMatching(
+        /admins role is cleared.*only after the admins role has a new name and a sync has run, or after Discord is turned off/
+      ) as unknown,
+    })
+    await expect(sync(seeded)).rejects.toMatchObject({
+      message: expect.not.stringContaining('Once nothing') as unknown,
+    })
+
+    rename(seeded, { studentsRole: 'cohort' })
+    await sync(seeded)
+  })
+})
+
+// The tests above rest on the fake doing what Discord does.
+describe('the fake server: a change to a category (SRV-17)', () => {
+  it('reaches the children synced with it, and no other', async () => {
+    const seeded = seed()
+    discordServer.setGuildChannels(seeded.guildId, [
+      category('cat', 'Week 1', [role(OTHER)]),
+      {
+        ...category('c-synced', 'x', [role(OTHER)]),
+        type: 0,
+        parent_id: 'cat',
+      },
+      channel('c-own', 'y', 'cat', [role(OTHER, '64')]),
+    ])
+
+    await client().putChannelPermissionOverwrite('bot-token', 'cat', {
+      id: OLD_ADMINS,
+      type: 0,
+      allow: '1024',
+      deny: '0',
+    })
+    await client().deleteChannelPermissionOverwrite('bot-token', 'cat', OTHER)
+
+    expect(idsOf(seeded, 'c-synced')).toEqual([OLD_ADMINS])
+    expect(idsOf(seeded, 'c-own')).toEqual([OTHER])
   })
 })

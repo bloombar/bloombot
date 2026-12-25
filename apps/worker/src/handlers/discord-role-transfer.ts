@@ -473,8 +473,23 @@ export async function transferRoleAccess(
                 normalizeChannelName(channel.name)
           )
       )
+    // Discord changes a category's synced children with it, and a channel that
+    // differs now may be equal by the time the category is written, after this
+    // job or an earlier one has moved the admins role on one of the two. So
+    // the admins roles are left out of the comparison, as is the bot's entry,
+    // which the scaffold repairs. The students roles are not: the move never
+    // gives a kept channel one it lacks, and every channel beside an ordinary
+    // category differs from it by exactly that.
+    const settling = new Set([
+      run.botUserId,
+      run.adminsRoleId,
+      ...(course.pendingAdminsRoles ?? []).map((name) =>
+        resolveRoleId(roles, name)
+      ),
+    ])
     const access = (channel: DiscordChannel) =>
       (channel.permissionOverwrites ?? [])
+        .filter((o) => !settling.has(o.id))
         .map((o) => `${o.id}:${o.type}:${o.allow}:${o.deny}`)
         .sort()
         .join()
@@ -484,9 +499,12 @@ export async function transferRoleAccess(
         if (channel.parentId !== category.id) continue
         if (!listedAdminsOnly(category, channel)) continue
         keptFromStudents.add(channel.id)
-        // With no overwrites of its own, or still synced with its category,
-        // a change to the category reaches it.
-        if (access(channel) === '' || access(channel) === access(category)) {
+        // With no overwrites of its own, or synced with its category or liable
+        // to become so, a change to the category reaches it.
+        if (
+          !channel.permissionOverwrites?.length ||
+          access(channel) === access(category)
+        ) {
           keptFromStudents.add(category.id)
         }
       }

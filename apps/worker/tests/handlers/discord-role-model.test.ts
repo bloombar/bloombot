@@ -1,5 +1,6 @@
 /**
- * SRV-17: random saves, scaffolds, syncs and failed syncs, with the rules
+ * SRV-17: random saves, scaffolds, roster imports, syncs and failed syncs,
+ * against a server set up by hand in varying ways, with the rules
  * about who keeps and loses access checked after every step. Seeded, so a
  * failure names a sequence that can be run again. Synthetic data only.
  */
@@ -10,12 +11,15 @@ import { courses } from '@bloombot/db'
 import {
   createDiscordRestClient,
   DiscordRequestError,
+  overwriteAllowsView,
+  type DiscordPermissionOverwrite,
   type DiscordRestClient,
 } from '@bloombot/discord-rest'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 
 import { createDiscordScaffoldHandler } from '../../src/handlers/discord-scaffold.js'
 import { createDiscordSyncHandler } from '../../src/handlers/discord-sync.js'
+import { createRosterImportHandler } from '../../src/handlers/roster-import.js'
 import { createFakeLogger } from '../helpers/fake-logger.js'
 import { FakeDiscordGuildServer } from '../helpers/fake-discord-guild-server.js'
 import { seedOrganizationWithBoundCourse } from '../helpers/seed.js'
@@ -29,6 +33,8 @@ const ADMINS = ['a1', 'a2', 'a3']
 const STUDENTS = ['s1', 's2', 's3']
 /** Staff channels: one the course lists as admins-only, one it does not list. */
 const LISTED_STAFF = 'staff-room'
+/** The listed category: named so that roster import fills it too. */
+const CATEGORY = 'Web STUDENTS 01'
 const STAFF_CHANNELS = [LISTED_STAFF, 'old-staff']
 
 let testDb: TestDatabase
@@ -69,22 +75,25 @@ function client(): DiscordRestClient {
   })
 }
 
-/** A client whose `nth` overwrite write fails with `status`. */
-function failing(nth: number, status: number): DiscordRestClient {
+/** A client that fails the overwrite writes `fails` picks, with `status`. */
+function failing(
+  fails: (nth: number, channelId: string) => boolean,
+  status: number
+): DiscordRestClient {
   const real = client()
   let count = 0
-  const check = () => {
-    if (++count === nth) throw new DiscordRequestError(status, {})
+  const check = (channelId: string) => {
+    if (fails(++count, channelId)) throw new DiscordRequestError(status, {})
   }
   return {
     ...real,
-    async putChannelPermissionOverwrite(...args) {
-      check()
-      await real.putChannelPermissionOverwrite(...args)
+    async putChannelPermissionOverwrite(token, channelId, overwrite) {
+      check(channelId)
+      await real.putChannelPermissionOverwrite(token, channelId, overwrite)
     },
-    async deleteChannelPermissionOverwrite(...args) {
-      check()
-      await real.deleteChannelPermissionOverwrite(...args)
+    async deleteChannelPermissionOverwrite(token, channelId, overwriteId) {
+      check(channelId)
+      await real.deleteChannelPermissionOverwrite(token, channelId, overwriteId)
     },
   }
 }
@@ -92,7 +101,7 @@ function failing(nth: number, status: number): DiscordRestClient {
 async function runSequence(seed: number): Promise<{ refusals: number }> {
   const rng = random(seed)
   const seeded = seedOrganizationWithBoundCourse(testDb.db, [
-    { name: 'Week 1', channels: [{ name: LISTED_STAFF, adminsOnly: true }] },
+    { name: CATEGORY, channels: [{ name: LISTED_STAFF, adminsOnly: true }] },
   ])
   const { organizationId, courseId, guildId } = seeded
   const read = () => courses.getCourse(organizationId, courseId, testDb.db)!
@@ -130,26 +139,49 @@ async function runSequence(seed: number): Promise<{ refusals: number }> {
     guildId,
     ['a1', 's1', 'bystander'].map((name) => ({ id: `id-${name}`, name }))
   )
-  const grant = (name: string) => ({
+  discordServer.setGuildMembers(guildId, [
+    { user: { id: 'u-ada', username: 'adahandle' } },
+  ])
+  const grant = (name: string, allow: string) => ({
     id: `id-${name}`,
     type: 0,
-    allow: '1024',
+    allow,
     deny: '0',
   })
   // Ids carry the seed: the fake finds a channel by id across every guild.
-  const channel = (name: string, type: number, names: string[]) => ({
-    id: `${name.replaceAll(' ', '-')}-${seed}`,
+  const categoryId = `cat-${seed}`
+  const channel = (name: string, names: string[], allow = '1024') => ({
+    id: `${name}-${seed}`,
     name,
-    type,
-    parent_id: type === 4 ? null : `Week-1-${seed}`,
-    permission_overwrites: names.map(grant),
+    type: 0,
+    parent_id: categoryId,
+    permission_overwrites: names.map((entry) => grant(entry, allow)),
   })
+  const onCategory = rng.chance(0.8)
+    ? ['a1', 's1', 'bystander']
+    : ['a1', 'bystander']
   discordServer.setGuildChannels(guildId, [
-    channel('Week 1', 4, ['a1', 's1', 'bystander']),
-    channel('old-staff', 0, ['a1', 'bystander']),
-    // Listed as admins-only, and set up by hand like the others.
-    channel('staff-room', 0, ['a1', 'bystander']),
-    channel('lounge', 0, ['s1', 'bystander']),
+    {
+      id: categoryId,
+      name: CATEGORY,
+      type: 4,
+      parent_id: null,
+      permission_overwrites: onCategory.map((name) => grant(name, '1024')),
+    },
+    // Bits of its own, so that Discord never carries the category's changes in.
+    channel('old-staff', ['a1', 'bystander'], '3072'),
+    // Listed as admins-only: of its own, synced with the category, differing
+    // only by the admins role, or with no overwrites at all.
+    channel(
+      LISTED_STAFF,
+      rng.pick([
+        ['a1', 'bystander'],
+        onCategory,
+        onCategory.filter((name) => name !== 'a1'),
+        [],
+      ])
+    ),
+    channel('lounge', ['s1', 'bystander']),
   ])
 
   /** The names of the roles with their own access, per channel. */
@@ -178,6 +210,29 @@ async function runSequence(seed: number): Promise<{ refusals: number }> {
   }
   const atStart = access()
 
+  /** The roles that can view the listed staff channel, inherited or its own. */
+  const viewersOfListedStaff = () => {
+    const list = discordServer.guildChannelsFor(guildId) as {
+      id: string
+      name: string
+      permission_overwrites?: DiscordPermissionOverwrite[]
+    }[]
+    const own = list.find((entry) => entry.name === LISTED_STAFF)!
+    const overwrites = own.permission_overwrites?.length
+      ? own.permission_overwrites
+      : list.find((entry) => entry.id === categoryId)!.permission_overwrites!
+    const roles = discordServer.guildRolesFor(guildId) as {
+      id: string
+      name: string
+    }[]
+    return overwrites
+      .filter(overwriteAllowsView)
+      .flatMap(
+        (entry) => roles.find((role) => role.id === entry.id)?.name ?? []
+      )
+  }
+  const viewedAtStart = new Set(viewersOfListedStaff())
+
   /** Names each role had when a job got as far as using it. */
   const usedAs = { admins: new Set<string>(), students: new Set<string>() }
   /** Roles a sync reported leaving on the category, for an admins-only channel. */
@@ -196,7 +251,7 @@ async function runSequence(seed: number): Promise<{ refusals: number }> {
 
   /** Runs one job. Returns the message it refused a taken name with. */
   async function run(
-    kind: 'sync' | 'scaffold',
+    kind: 'sync' | 'scaffold' | 'import',
     discordRestClient = client()
   ): Promise<{ failed: boolean; refusal?: string }> {
     const { adminsRole, studentsRole } = read()
@@ -205,17 +260,23 @@ async function runSequence(seed: number): Promise<{ refusals: number }> {
       studentsRole !== null &&
       STAFF_CHANNELS.some((name) => now.get(name)?.has(studentsRole))
     const deps = { discordRestClient, botToken: 'bot-token' }
-    const handler =
-      kind === 'sync'
-        ? createDiscordSyncHandler(deps)
-        : createDiscordScaffoldHandler(deps)
+    const handler = {
+      sync: createDiscordSyncHandler,
+      scaffold: createDiscordScaffoldHandler,
+      import: createRosterImportHandler,
+    }[kind](deps)
     let failed = false
     try {
-      const report = (await handler({ courseId }, context())) as {
-        roleTransfer?: { adminsOnlyCategories: string[] }
-      }
+      const report = (await handler(
+        {
+          courseId,
+          csvText:
+            'First,Last,Email,Discord,GitHub\nAda,Lovelace,ada@example.edu,adahandle,ada',
+        },
+        context()
+      )) as { roleTransfer?: { adminsOnlyCategories: string[] } }
       if (report.roleTransfer?.adminsOnlyCategories.length) {
-        for (const name of access().get('Week 1')!) leftOnCategory.add(name)
+        for (const name of access().get(CATEGORY)!) leftOnCategory.add(name)
       }
     } catch (error) {
       const { message } = error as Error
@@ -228,8 +289,11 @@ async function runSequence(seed: number): Promise<{ refusals: number }> {
     }
     log.push(`${kind}${failed ? ' failed' : ''}`)
     if (adminsRole !== null) usedAs.admins.add(adminsRole)
-    if (studentsRole !== null) usedAs.students.add(studentsRole)
-    staffGivenToStudents ||= holdsStaff
+    // Roster import grants the admins role only.
+    if (kind !== 'import') {
+      if (studentsRole !== null) usedAs.students.add(studentsRole)
+      staffGivenToStudents ||= holdsStaff
+    }
     return { failed }
   }
 
@@ -246,6 +310,13 @@ async function runSequence(seed: number): Promise<{ refusals: number }> {
           `${where}: ${name} lost ${channelName}`
         ).toBe(true)
       }
+    }
+    // No students role ever comes to view the listed admins-only channel.
+    for (const name of viewersOfListedStaff()) {
+      expect(
+        viewedAtStart.has(name) || usedAs.admins.has(name),
+        `${where}: ${name} came to view ${LISTED_STAFF}`
+      ).toBe(true)
     }
     // Students never gain staff access.
     for (const name of usedAs.students) {
@@ -282,7 +353,7 @@ async function runSequence(seed: number): Promise<{ refusals: number }> {
         for (const [channelName, names] of access()) {
           // An old students role is left where it may be a staff role.
           if (role === 'students' && channelName === LISTED_STAFF) continue
-          if (channelName === 'Week 1' && leftOnCategory.has(name)) continue
+          if (channelName === CATEGORY && leftOnCategory.has(name)) continue
           expect(
             names.has(name),
             `seed ${seed}: ${log.join(', ')}: old ${role} role ${name} keeps ${channelName}`
@@ -328,12 +399,18 @@ async function runSequence(seed: number): Promise<{ refusals: number }> {
       check()
       continue
     }
-    const kind = choice < 7 ? 'scaffold' : 'sync'
+    const kind = choice < 6 ? 'scaffold' : choice < 7 ? 'import' : 'sync'
     // Some syncs fail part way: refused for good, or to be retried.
-    const broken = kind === 'sync' && rng.chance(0.4)
+    const broken = kind === 'sync' && rng.chance(0.5)
+    const nth = 1 + rng.below(6)
+    const status = rng.pick([403, 500])
     const result = await run(
       kind,
-      broken ? failing(1 + rng.below(6), rng.pick([403, 500])) : client()
+      !broken
+        ? client()
+        : rng.chance(0.5)
+          ? failing((count) => count === nth, status)
+          : failing((_count, id) => id === `cat-${seed}`, status)
     )
     check()
     if (result.refusal) await followAdvice(result.refusal)

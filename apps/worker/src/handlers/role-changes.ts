@@ -31,8 +31,18 @@ export function refuseSwappedRoles(course: Course, job: string): void {
     )
   }
 
+  // A cleared role's waiting change never applies: there is no role to move to.
+  const cleared =
+    among(course.studentsRole, admins) && course.adminsRole === null
+      ? 'admins'
+      : among(course.adminsRole, students) && course.studentsRole === null
+        ? 'students'
+        : undefined
+
   let message: string
-  if (taken.length > 0) {
+  if (cleared) {
+    message = `${taken.join(', and ')}. The ${cleared} role is cleared, so that change cannot reach Discord. Give that role a different name and save. The old one can be used for it only after the ${cleared} role has a new name and a sync has run, or after Discord is turned off for this course and on again.`
+  } else if (taken.length > 0) {
     const which = taken.length > 1 ? 'each of those roles' : 'that role'
     message = `${taken.join(', and ')}, and that change has not reached Discord. Give ${which} a name neither role has had, for now (a temporary one, not an empty one), save and sync. Once nothing is waiting, set the name you want and sync again.`
   } else if (admins.some((name) => among(name, students))) {

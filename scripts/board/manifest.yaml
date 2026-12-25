@@ -5359,7 +5359,7 @@
   section: §21 Server Scaffolding on the Platform
   family: SRV
   phase: 56
-  status: Backlog
+  status: In review
   review: false
 - id: WEB-87
   title: The course editor shows a role change waiting for a sync, and what a sync
@@ -5377,5 +5377,5 @@
   section: §51 Courses Without Discord
   family: WEB
   phase: 56
-  status: Backlog
+  status: In review
   review: false

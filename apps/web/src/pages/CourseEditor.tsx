@@ -193,7 +193,10 @@ import {
   ErrorIcon,
   WarningIcon,
 } from '../icons.js'
-import { mergeDiscordStructure } from './discord-structure-merge.js'
+import {
+  foundInDiscord,
+  mergeDiscordStructure,
+} from './discord-structure-merge.js'
 import {
   pendingCourseWrite,
   trackCourseWrite,
@@ -970,7 +973,7 @@ export function CourseEditor({
       unconfirmedDeletion !== undefined,
     apply: (result, asked) => {
       const merge = (categories: EditableCategory[]) =>
-        mergeDiscordStructure(categories, asked, result.categories, newKey)
+        mergeDiscordStructure(categories, asked, foundInDiscord(result), newKey)
       // Another server's channels must not be listed for this one.
       if (
         resolveServerId(form) !== result.guildId ||

@@ -682,7 +682,7 @@ function insertCourseCategories(
   categories: NewCourseCategory[]
 ): CourseCategoryWithChannels[] {
   const now = Date.now()
-  return categories.map((category, categoryIndex) => {
+  return sharePrivacy(categories).map((category, categoryIndex) => {
     const categoryId = crypto.randomUUID()
     const categoryRow: CourseCategory = {
       id: categoryId,
@@ -713,18 +713,48 @@ function insertCourseCategories(
   })
 }
 
+/** SRV-16 — one channel name in one category, as Discord and scaffolding compare them. */
+function channelKey(categoryName: string, channelName: string): string {
+  return `${normalizeCategoryName(categoryName)}\n${normalizeChannelName(channelName)}`
+}
+
 /**
- * SRV-16 — a whole-list save carries no channel ids, so this finds the
- * incoming rows that stand for a stored private channel and keeps them
- * private. It only ever adds the flag: losing it would let a scaffold recreate
- * a team's channel open to the class.
+ * SRV-16 — every row of one name in a category shares the flag: an ordinary
+ * namesake of a private channel would have scaffolding create it, open to the
+ * category.
+ */
+function sharePrivacy(categories: NewCourseCategory[]): NewCourseCategory[] {
+  const secret = new Set(
+    categories.flatMap((category) =>
+      category.channels
+        .filter((channel) => channel.private)
+        .map((channel) => channelKey(category.name, channel.name))
+    )
+  )
+  return categories.map((category) => ({
+    name: category.name,
+    channels: category.channels.map((channel) => ({
+      ...channel,
+      private: secret.has(channelKey(category.name, channel.name)),
+    })),
+  }))
+}
+
+/**
+ * SRV-16 — a whole-list save carries no channel ids, so which incoming rows
+ * stand for a stored private channel is decided by name, over the whole
+ * course. It only ever adds the flag: losing it would let a scaffold recreate
+ * a team's channel open to the class, so where in doubt a row is private.
  *
- * A row is private when it says so, or:
- * - its category holds a private channel of the same name;
- * - its category is new and such a channel's category is gone (a rename);
- * - it says nothing either way (an older client), and it sits where a private
- *   channel whose name has disappeared was, in a list of the same length
- *   (a rename in place).
+ * A row that says it is private is. Otherwise:
+ * 1. a name stored in the same category keeps what it had there (unless it
+ *    says nothing and a private channel of the name has left its own
+ *    category, which may be this one, renumbered);
+ * 2. a name stored as private anywhere in the course is private;
+ * 3. a name new to the course, in a row that says nothing (an older client),
+ *    may be a rename: it is private if a private channel's name has gone from
+ *    the course, out of this category, or from anywhere when a category has
+ *    been removed or renamed too.
  *
  * Removing a row, saving, and adding it again is how the flag is dropped.
  */
@@ -732,49 +762,57 @@ function keepPrivateChannels(
   stored: CourseCategoryWithChannels[],
   incoming: NewCourseCategory[]
 ): NewCourseCategory[] {
-  const privateNames = (categories: CourseCategoryWithChannels[]) =>
-    new Set(
-      categories
-        .flatMap((category) => category.channels)
-        .filter((channel) => channel.private)
-        .map((channel) => normalizeChannelName(channel.name))
+  const rows = (categories: NewCourseCategory[]) =>
+    categories.flatMap((category) =>
+      category.channels.map((channel) => ({
+        category: normalizeCategoryName(category.name),
+        name: normalizeChannelName(channel.name),
+        key: channelKey(category.name, channel.name),
+        private: channel.private === true,
+      }))
     )
-  const incomingKeys = new Set(
+  const before = rows(stored)
+  const after = rows(incoming)
+  const storedKeys = new Set(before.map((row) => row.key))
+  const storedNames = new Set(before.map((row) => row.name))
+  const secret = before.filter((row) => row.private)
+  const secretKeys = new Set(secret.map((row) => row.key))
+  const secretNames = new Set(secret.map((row) => row.name))
+
+  const keysNow = new Set(after.map((row) => row.key))
+  const namesNow = new Set(after.map((row) => row.name))
+  const leftItsCategory = new Set(
+    secret.filter((row) => !keysNow.has(row.key)).map((row) => row.name)
+  )
+  const goneFromCourse = secret.filter((row) => !namesNow.has(row.name))
+  const categoriesNow = new Set(
     incoming.map((category) => normalizeCategoryName(category.name))
   )
-  const fromGoneCategories = privateNames(
-    stored.filter(
-      (category) => !incomingKeys.has(normalizeCategoryName(category.name))
-    )
+  const categoryGone = stored.some(
+    (category) => !categoriesNow.has(normalizeCategoryName(category.name))
   )
 
   return incoming.map((category) => {
-    const key = normalizeCategoryName(category.name)
-    const matches = stored.filter(
-      (entry) => normalizeCategoryName(entry.name) === key
-    )
-    const names =
-      matches.length > 0 ? privateNames(matches) : fromGoneCategories
-    const before = matches[0]?.channels ?? []
-    const namesNow = new Set(
-      category.channels.map((channel) => normalizeChannelName(channel.name))
+    const possibleRename = goneFromCourse.some(
+      (row) =>
+        categoryGone || row.category === normalizeCategoryName(category.name)
     )
     return {
       name: category.name,
-      channels: category.channels.map((channel, index) => {
-        const was = before[index]
-        const renamedInPlace =
-          channel.private === undefined &&
-          before.length === category.channels.length &&
-          was?.private === true &&
-          !namesNow.has(normalizeChannelName(was.name))
-        return {
-          ...channel,
-          private:
-            channel.private === true ||
-            names.has(normalizeChannelName(channel.name)) ||
-            renamedInPlace,
+      channels: category.channels.map((channel) => {
+        const name = normalizeChannelName(channel.name)
+        const key = channelKey(category.name, channel.name)
+        const saysNothing = channel.private === undefined
+        let isPrivate = channel.private === true
+        if (storedKeys.has(key)) {
+          isPrivate ||=
+            secretKeys.has(key) || (saysNothing && leftItsCategory.has(name))
+        } else {
+          isPrivate ||=
+            secretNames.has(name) ||
+            (saysNothing && !storedNames.has(name) && possibleRename)
         }
+        return { ...channel, private: isPrivate }
       }),
     }
   })
@@ -2062,17 +2100,51 @@ export function updateCourseChannel(
       .get()
   }
 
-  return db
-    .update(courseChannels)
-    .set(patch)
-    .where(
-      and(
-        eq(courseChannels.id, channelId),
-        eq(courseChannels.organizationId, organizationId)
+  return writeTransaction(db, (tx) => {
+    const updated = tx
+      .update(courseChannels)
+      .set(patch)
+      .where(
+        and(
+          eq(courseChannels.id, channelId),
+          eq(courseChannels.organizationId, organizationId)
+        )
       )
-    )
-    .returning()
-    .get()
+      .returning()
+      .get()
+    if (!updated || update.name === undefined) return updated
+
+    // SRV-16 — the new name may now match another row of the category, and
+    // the two must agree (`sharePrivacy`'s reason).
+    const namesakes = tx
+      .select()
+      .from(courseChannels)
+      .where(
+        and(
+          eq(courseChannels.categoryId, updated.categoryId),
+          eq(courseChannels.organizationId, organizationId)
+        )
+      )
+      .all()
+      .filter(
+        (row) =>
+          normalizeChannelName(row.name) === normalizeChannelName(updated.name)
+      )
+    if (!namesakes.some((row) => row.private)) return updated
+    tx.update(courseChannels)
+      .set({ private: true })
+      .where(
+        and(
+          eq(courseChannels.organizationId, organizationId),
+          inArray(
+            courseChannels.id,
+            namesakes.map((row) => row.id)
+          )
+        )
+      )
+      .run()
+    return { ...updated, private: true }
+  })
 }
 
 /**

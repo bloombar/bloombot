@@ -14861,7 +14861,7 @@ Save sent `null`. A slow network could do the same to a real owner.
 - **Pulled-in rows are not saved by the job.** A listed category is one the bot answers in as this course, so a
   person reviews and saves them. The job returns them in its result; the panel merges them into the form.
 - **To Discord is the scaffold**, one shared function (`runDiscordScaffold`). The sync passes on counts only:
-  the scaffold's `undeclaredChannels` can name a student's channel.
+  the scaffold's `undeclaredChannels` could name a student's channel (since D-159 it does not).
 - **A private channel** is one recorded in `roster_channel_assignments` or whose permissions (its own, else its
   category's) name a member other than the bot. This also leaves out a channel an instructor was added to by
   name; the cost of guessing the other way is a student's name in a job record.
@@ -14974,10 +14974,18 @@ holding a recorded one.
 - **One sentence for every count**, "may be private to a student": a student category can hold an ordinary
   channel, so calling each one a private student channel would not always be true.
 - **Counts, per listed category, never names.** They live in the job result only.
-- **The flag only ever goes on through a save.** `courses.save` carries no channel ids, so `updateCourse` keeps a
-  stored private channel private when the input names it in the same category, or in a renamed one, or (when the
-  input says nothing at all) renames it in place in a list of unchanged length. An explicit `false` does not clear
-  it: a client filling in defaults must not. Remove it, save, and add it again. The editor always sends the flag.
+- **The flag only ever goes on through a save.** `courses.save` carries no channel ids, so `updateCourse` decides
+  by name over the whole course (SRV-16's three rules), and where in doubt marks private. Position is not used:
+  moving, renumbering and reordering all defeated it. An explicit `false` does not clear a stored flag, since a
+  client filling in defaults must not; it does mean a new or renamed row is taken at its word. The editor always
+  sends the flag. Every row of one name in a category shares it, on save and through `updateChannel`, or
+  scaffolding would create the ordinary namesake.
+- **Private channels travel in their own result field** (`privateChannels`). A panel loaded before the deploy
+  copies what it reads in `categories` and saves it without the flag.
+- **The scaffold report does not name what may be private.** One classification (`channel-privacy.ts`) serves it
+  and the sync; the report counts the rest (`undeclaredPrivate`), including undeclared categories that name a
+  person. SRV-4's `temp` is still named.
+- **Restoring a deleted course keeps the flag:** soft delete and restore never rewrite channel rows.
 - **A category listing only private channels declares `temp`**, as a bare one does: with none of them on Discord
   it would otherwise be empty and hidden. Scaffold reports the skipped names in `privateNotCreated`.
 - **Copies leave private channels out**: project duplication and course export. An export records only their
@@ -14986,9 +14994,16 @@ holding a recorded one.
   before the field (its schema is strict).
 - **The private reading of `adminsOnly` is kept** as Discord reports it, though nothing shows or applies it.
 
-**Not covered.**
+**Not covered.** From a client that omits the flag (an older tab, an assistant), in one save:
 
-- A rename by a client that says nothing, combined with adding or removing rows in the same category (or renaming
-  the category too), loses the flag.
+- a private channel renamed to a name the course already holds as ordinary;
+- a private channel renamed and moved to another category at once, with no category removed or renamed;
+- two categories swapping names, where both hold a channel of the same name, one private.
+
+The reverse cost, accepted: such a client that removes a private channel and adds another in its place gets the
+new one marked private.
+
+And otherwise:
+
 - A channel already listed before this as ordinary stays ordinary.
 - A team category not named `… TEAMS NN` gets no channels that name people.

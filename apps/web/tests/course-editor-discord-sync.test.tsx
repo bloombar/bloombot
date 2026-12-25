@@ -248,10 +248,11 @@ describe('CourseEditor: Sync with Discord (WEB-84)', () => {
     mocks.getJobStatus.mockResolvedValue(
       job('succeeded', {
         ...FOUND,
-        categories: [
+        categories: [],
+        privateChannels: [
           {
             name: 'Week 1',
-            channels: [{ name: 'team-a', adminsOnly: true, private: true }],
+            channels: [{ name: 'team-a', adminsOnly: true }],
           },
         ],
       })

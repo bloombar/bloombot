@@ -2011,9 +2011,11 @@
   full: Creating structure is not the same operation as removing it. A category or
     channel the configuration no longer mentions is reported, never deleted — a
     student's messages live in those channels, and DATA-4's transcript is not a
-    substitute for them. This governs scaffolding, which never infers a deletion
-    from what a configuration leaves out. A person explicitly asking for one
-    named category or channel to be deleted is a different operation (SRV-13).
+    substitute for them. One that may be private to a person is not named in
+    that report, only counted (SRV-16). This governs scaffolding, which never
+    infers a deletion from what a configuration leaves out. A person explicitly
+    asking for one named category or channel to be deleted is a different
+    operation (SRV-13).
   section: §21 Server Scaffolding on the Platform
   family: SRV
   phase: 8
@@ -2042,7 +2044,7 @@
     runs as a job (JOB-1), because a large roster outlives a request. The file
     is parsed against a schema, and a row that does not parse is reported with
     its line rather than skipped in silence.
-  section: §22 Roster Import on the Platform
+  section: §21 Server Scaffolding on the Platform
   family: ROST
   phase: 9
   status: Done
@@ -2054,7 +2056,7 @@
     surface already proved (PPL-4's rule, and the reason a roster is
     corroboration rather than authority). A row whose handle matches nobody yet
     is kept, so the person is recognized when they first appear.
-  section: §22 Roster Import on the Platform
+  section: §21 Server Scaffolding on the Platform
   family: ROST
   phase: 9
   status: Done
@@ -2065,7 +2067,7 @@
     cap on channels per category, spilling into the next numbered category as
     the current one fills — the behavior ROST-4 describes for the Python tool,
     on the platform's own job runner.
-  section: §22 Roster Import on the Platform
+  section: §21 Server Scaffolding on the Platform
   family: ROST
   phase: 9
   status: Done
@@ -2076,7 +2078,7 @@
     could not be created: each is reported at the end of the run, with enough
     detail for an instructor to fix the roster and run it again. An import that
     silently half-worked is worse than one that refused."
-  section: §22 Roster Import on the Platform
+  section: §21 Server Scaffolding on the Platform
   family: ROST
   phase: 9
   status: Done

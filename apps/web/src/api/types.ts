@@ -506,8 +506,10 @@ export interface DiscordSyncResult {
   created: { categories: number; channels: number }
   categories: {
     name: string
-    channels: { name: string; adminsOnly: boolean; private?: boolean }[]
+    channels: { name: string; adminsOnly: boolean }[]
   }[]
+  /** SRV-16 — channels to list as private, apart so that an older panel sees none. */
+  privateChannels: DiscordSyncResult['categories']
   /** SRV-16 — channels of listed categories left out; counts, never names. */
   notListed: { category: string; count: number }[]
 }

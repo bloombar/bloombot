@@ -1426,7 +1426,8 @@ and the `@everyone` denial that makes the course private all survive it.
 
 Creating structure is not the same operation as removing it. A category or channel the
 configuration no longer mentions is reported, never deleted — a student's messages live in those
-channels, and DATA-4's transcript is not a substitute for them.
+channels, and DATA-4's transcript is not a substitute for them. One that may be private to a person is not named
+in that report, only counted (SRV-16).
 
 This governs scaffolding, which never infers a deletion from what a configuration leaves out. A person
 explicitly asking for one named category or channel to be deleted is a different operation (SRV-13).
@@ -1518,11 +1519,23 @@ effective permissions (its own, else its category's) name an individual member o
 For each listed category the result carries only the number of channels left out, never their names, which
 appear nowhere in the result or the logs.
 
-The flag is stored with the channel and survives any save that does not mention it, including a rename. It is
-dropped only by removing the channel and adding it again. Duplicating a course or project (PROJ-4) and exporting
-a course (PORT-1) leave private channels out.
+A sync's result lists private channels apart from the others, so a panel loaded before this shows and saves none
+of them. A scaffold's list of channels and categories no course declares (SRV-8) leaves out by name whatever the
+rules above would not return as ordinary, and any undeclared category whose permissions name a person, and
+reports only how many.
 
-### 22. Roster Import on the Platform
+The flag is stored with the channel. A row saved as private is private, and so is every row of the same name in
+its category. A save that does not mark a row private is judged by name, over the whole course:
+
+1. A name already stored in that category keeps the flag it had there. A row that omits the flag altogether
+   becomes private if a private channel of that name is no longer in its own category.
+2. Otherwise, a name stored as private anywhere in the course is private.
+3. Otherwise, a row omitting the flag, with a name new to the course, is private if a private channel's name has
+   gone from the course: from that category, or from anywhere when a category has been removed or renamed.
+
+These cannot follow every change from a client that omits the flag: D-159 lists what they miss. Renaming through
+`courseChannels.updateChannel` keeps the flag. To drop it, remove the channel, save, and add it again.
+Duplicating a course or project (PROJ-4) and exporting a course (PORT-1) leave private channels out.
 
 #### ROST-9 A roster is imported as a file, into a job
 

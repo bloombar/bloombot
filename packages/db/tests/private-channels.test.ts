@@ -116,6 +116,71 @@ describe('private course channels (SRV-16)', () => {
     ).toEqual(['team-b*', 'lounge'])
   })
 
+  it('keeps it through a rename that also reorders the rows', () => {
+    const id = seed(TEAMS)
+    expect(
+      save(id, [
+        { name: 'TEAMS 01', channels: [open('lounge'), open('team-z')] },
+      ])
+    ).toEqual(['lounge', 'team-z*'])
+  })
+
+  it('keeps it when the channel moves to another category', () => {
+    const id = seed([...TEAMS, { name: 'TEAMS 02', channels: [] }])
+    expect(
+      save(id, [
+        { name: 'TEAMS 01', channels: [open('lounge')] },
+        { name: 'TEAMS 02', channels: [open('Team A')] },
+      ])
+    ).toEqual(['lounge', 'Team A*'])
+  })
+
+  it('keeps it when the categories are renumbered', () => {
+    const id = seed([
+      { name: 'TEAMS 01', channels: [secret('team-a')] },
+      { name: 'TEAMS 02', channels: [secret('team-b'), secret('team-c')] },
+    ])
+    expect(
+      save(id, [
+        { name: 'TEAMS 02', channels: [open('team-a')] },
+        { name: 'TEAMS 03', channels: [open('team-b'), open('team-c')] },
+      ])
+    ).toEqual(['team-a*', 'team-b*', 'team-c*'])
+  })
+
+  it('keeps it when the categories are renumbered and a channel renamed at once', () => {
+    const id = seed([
+      { name: 'TEAMS 01', channels: [secret('team-a')] },
+      { name: 'TEAMS 02', channels: [secret('team-b')] },
+    ])
+    expect(
+      save(id, [
+        { name: 'TEAMS 02', channels: [open('team-z')] },
+        { name: 'TEAMS 03', channels: [open('team-b')] },
+      ])
+    ).toEqual(['team-z*', 'team-b*'])
+  })
+
+  it('keeps it when renumbering puts a private channel where an ordinary one of its name was', () => {
+    const id = seed([
+      { name: 'TEAMS 01', channels: [secret('chat')] },
+      { name: 'TEAMS 02', channels: [open('chat')] },
+    ])
+    expect(
+      save(id, [
+        { name: 'TEAMS 02', channels: [open('chat')] },
+        { name: 'TEAMS 03', channels: [open('chat')] },
+      ])
+    ).toEqual(['chat*', 'chat*'])
+  })
+
+  it('keeps it when the category and its channel are both renamed', () => {
+    const id = seed(TEAMS)
+    expect(
+      save(id, [{ name: 'Groups', channels: [open('lounge'), open('team-z')] }])
+    ).toEqual(['lounge', 'team-z*'])
+  })
+
   it('keeps it when the category is renamed', () => {
     const id = seed(TEAMS)
     expect(
@@ -123,8 +188,34 @@ describe('private course channels (SRV-16)', () => {
     ).toEqual(['lounge', 'Team A*'])
   })
 
-  it('does not mark a row that says it is new, or one in another category', () => {
-    const id = seed([...TEAMS, { name: 'Week 1', channels: [] }])
+  it('leaves a stored ordinary channel ordinary, though its name is private elsewhere', () => {
+    const categories = [
+      { name: 'TEAMS 01', channels: [secret('chat')] },
+      { name: 'Week 1', channels: [open('chat')] },
+    ]
+    const id = seed(categories)
+    expect(
+      save(id, [
+        { name: 'TEAMS 01', channels: [open('chat')] },
+        { name: 'Week 1', channels: [open('chat')] },
+      ])
+    ).toEqual(['chat*', 'chat'])
+  })
+
+  it('keeps an ordinary channel that says so when a private namesake is removed', () => {
+    const id = seed([
+      { name: 'TEAMS 01', channels: [secret('chat')] },
+      { name: 'Week 1', channels: [open('chat')] },
+    ])
+    expect(
+      save(id, [
+        { name: 'Week 1', channels: [{ ...open('chat'), private: false }] },
+      ])
+    ).toEqual(['chat'])
+  })
+
+  it('does not mark a new row that says it is not private', () => {
+    const id = seed(TEAMS)
     expect(
       save(id, [
         {
@@ -134,16 +225,73 @@ describe('private course channels (SRV-16)', () => {
             { ...open('lounge'), private: false },
           ],
         },
-        { name: 'Week 1', channels: [open('Team A')] },
       ])
-    ).toEqual(['office', 'lounge', 'Team A'])
+    ).toEqual(['office', 'lounge'])
   })
 
-  it('does not treat a removal and an unrelated addition elsewhere in a changed list as a rename', () => {
+  it('takes a new name beside a lost private one as a possible rename, when nothing says', () => {
     const id = seed(TEAMS)
     expect(
       save(id, [{ name: 'TEAMS 01', channels: [open('office')] }])
-    ).toEqual(['office'])
+    ).toEqual(['office*'])
+  })
+
+  it('gives every row of one name in a category the flag, on create and on save', () => {
+    const id = seed([
+      { name: 'TEAMS 01', channels: [open('Team A'), secret('team-a')] },
+    ])
+    const stored = courses.getCourse(organizationId, id, testDb.db)!
+    expect(stored.categories[0]!.channels.map((c) => c.private)).toEqual([
+      true,
+      true,
+    ])
+    expect(
+      save(id, [
+        {
+          name: 'TEAMS 01',
+          channels: [
+            { ...open('team-b'), private: true },
+            { ...open('Team B'), private: false },
+          ],
+        },
+      ])
+    ).toEqual(['team-b*', 'Team B*'])
+  })
+
+  it('keeps it through a course soft delete and restore', () => {
+    const id = seed(TEAMS)
+    const account = accounts.createAccount(
+      organizationId,
+      { email: 'o@example.edu', displayName: 'Owner', role: 'owner' },
+      testDb.db
+    )
+    courses.softDeleteCourse(organizationId, id, account.id, testDb.db)
+    courses.restoreCourse(organizationId, id, testDb.db)
+    expect(
+      courses.getCourse(organizationId, id, testDb.db)!.categories[0]!
+        .channels[0]
+    ).toMatchObject({ private: true })
+  })
+
+  it('gives the flag to a row renamed onto a private name, and to a namesake of a renamed private row', () => {
+    const id = seed([
+      { name: 'TEAMS 01', channels: [secret('team-a'), open('x'), open('y')] },
+    ])
+    const rows = () =>
+      courses.getCourse(organizationId, id, testDb.db)!.categories[0]!.channels
+    const rename = (index: number, name: string) =>
+      courses.updateCourseChannel(
+        organizationId,
+        rows()[index]!.id,
+        { name },
+        testDb.db
+      )
+
+    expect(rename(1, 'Team A')).toMatchObject({ private: true })
+
+    // The private row takes an ordinary row's name: both are private now.
+    rename(0, 'Y')
+    expect(rows().map((row) => row.private)).toEqual([true, true, true])
   })
 
   it('keeps it through updateCourseChannel, and gives a second row of the name the flag', () => {

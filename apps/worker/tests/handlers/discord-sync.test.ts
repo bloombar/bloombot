@@ -185,7 +185,9 @@ function saveFound(
         name: entry.name,
         channels: [
           ...entry.channels,
-          ...(found.find((other) => other.name === entry.name)?.channels ?? []),
+          ...(
+            found.find((other) => other.name === entry.name)?.channels ?? []
+          ).map((added) => ({ ...added, private: true })),
         ],
       })),
     },
@@ -250,14 +252,24 @@ describe('discordServers.sync: team and student channels (SRV-16)', () => {
     expect(report.categories).toEqual([
       {
         name: 'Web - TEAMS 01',
+        channels: [{ name: 'lounge', adminsOnly: false }],
+      },
+    ])
+    // A panel from before this reads `categories` alone, and would save what
+    // it found as ordinary channels: no private one may be there.
+    expect(report.privateChannels).toEqual([
+      {
+        name: 'Web - TEAMS 01',
         channels: [
-          { name: 'team-alpha', adminsOnly: true, private: true },
-          { name: 'team-beta', adminsOnly: false, private: true },
-          { name: 'team-gamma', adminsOnly: true, private: true },
-          { name: 'lounge', adminsOnly: false },
+          { name: 'team-alpha', adminsOnly: true },
+          { name: 'team-beta', adminsOnly: false },
+          { name: 'team-gamma', adminsOnly: true },
         ],
       },
     ])
+    expect(JSON.stringify(report.categories)).not.toMatch(
+      /team-(alpha|beta|gamma)/
+    )
     expect(report.notListed).toEqual([{ category: 'Web - TEAMS 01', count: 1 }])
     expect(everything).not.toContain('ada-lovelace')
   })
@@ -376,13 +388,14 @@ describe('discordServers.sync: team and student channels (SRV-16)', () => {
       }),
     ]
     discordServer.setGuildChannels(seeded.guildId, teams)
-    saveFound(seeded, (await sync(seeded)).categories)
+    saveFound(seeded, (await sync(seeded)).privateChannels)
     expect(storedCourse(seeded).categories[0]!.channels).toMatchObject([
       { name: 'team-alpha', private: true },
     ])
 
     const second = await sync(seeded)
     expect(second.categories).toEqual([])
+    expect(second.privateChannels).toEqual([])
     expect(second.notListed).toEqual([])
     expect(creates()).toEqual([])
 
@@ -457,6 +470,86 @@ describe('discordServers.sync: team and student channels (SRV-16)', () => {
   })
 })
 
+describe('the scaffold report never names a possibly private channel (SRV-16)', () => {
+  it('counts them instead, in the stored job row and the logs', async () => {
+    const seeded = seedOrganizationWithBoundCourse(testDb.db, [
+      { name: 'Web - STUDENTS 01', channels: [] },
+      { name: 'Web - TEAMS 01', channels: [] },
+      { name: 'Projects', channels: [] },
+    ])
+    discordServer.setGuildChannels(seeded.guildId, [
+      category('cat-1', 'Web - STUDENTS 01'),
+      channel('c-ada', 'ada-lovelace', 'cat-1'),
+      channel('c-voice', 'alan-turing', 'cat-1', { type: 2 }),
+      category('cat-2', 'Web - TEAMS 01'),
+      channel('c-team', 'team-hopper', 'cat-2', {
+        permission_overwrites: [member('u-g'), member('u-h')],
+      }),
+      channel('c-rec', 'katherine-johnson', 'cat-2'),
+      channel('c-lounge', 'lounge', 'cat-2'),
+      category('cat-3', 'Projects'),
+      channel('c-mine', 'edsger-dijkstra', 'cat-3', {
+        permission_overwrites: [member('u-e')],
+      }),
+      channel('c-hidden', 'mary-jackson', 'cat-3', {
+        permission_overwrites: [denyEveryone(seeded.guildId)],
+      }),
+      channel('c-old', 'old-stuff', 'cat-3'),
+      // Unlisted: one named for a person, one not.
+      category('cat-4', 'annie-easley', [member('u-a')]),
+      category('cat-5', 'Leftover'),
+    ])
+    recordStudentChannel(seeded, 'c-rec')
+
+    const job = jobs.enqueueJob(
+      seeded.organizationId,
+      {
+        kind: 'discordServers.scaffold',
+        payload: { courseId: seeded.courseId },
+        maxAttempts: 1,
+      },
+      testDb.db
+    )
+    const logger = createFakeLogger()
+    const handlers = new HandlerRegistry()
+    handlers.register(
+      'discordServers.scaffold',
+      createDiscordScaffoldHandler({
+        discordRestClient: client(),
+        botToken: 'bot-token',
+      })
+    )
+    await runNextJob({
+      db: testDb.db,
+      logger,
+      handlers,
+      owner: 'test-worker',
+      leaseMs: 60_000,
+      handlerTimeoutMs: 60_000,
+      retryPolicy: { baseDelayMs: 1000, backoffFactor: 2 },
+    })
+
+    const stored = jobs.getJob(seeded.organizationId, job.id, testDb.db)!
+    expect(stored.status).toBe('succeeded')
+    const report = JSON.parse(stored.result!) as ScaffoldReport
+    expect(report.undeclaredChannels).toEqual(['lounge', 'old-stuff'])
+    expect(report.undeclaredCategories).toEqual(['Leftover'])
+    expect(report.undeclaredPrivate).toBe(7)
+    const everything = JSON.stringify(stored) + JSON.stringify(logger)
+    for (const name of [
+      'ada-lovelace',
+      'alan-turing',
+      'team-hopper',
+      'katherine-johnson',
+      'edsger-dijkstra',
+      'mary-jackson',
+      'annie-easley',
+    ]) {
+      expect(everything).not.toContain(name)
+    }
+  })
+})
+
 describe('discordServers.sync handler (SRV-14)', () => {
   it('creates what Discord lacks, and reports what the course lacks without storing it', async () => {
     const seeded = seedOrganizationWithBoundCourse(testDb.db, [
@@ -486,6 +579,7 @@ describe('discordServers.sync handler (SRV-14)', () => {
       guildId: seeded.guildId,
       created: { categories: 0, channels: 1 },
       notListed: [],
+      privateChannels: [],
       categories: [
         {
           name: 'Week 1',

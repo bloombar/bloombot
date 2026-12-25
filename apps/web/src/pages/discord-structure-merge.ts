@@ -23,6 +23,27 @@ interface MergeCategory<Channel extends MergeChannel> {
   channels: Channel[]
 }
 
+/** SRV-16 — the sync's two lists as one, the private channels marked so. */
+export function foundInDiscord({
+  categories,
+  privateChannels,
+}: DiscordSyncResult): {
+  name: string
+  channels: { name: string; adminsOnly: boolean; private?: true }[]
+}[] {
+  return [
+    ...categories,
+    // `?? []` for a worker not yet restarted on this version.
+    ...(privateChannels ?? []).map((category) => ({
+      name: category.name,
+      channels: category.channels.map((channel) => ({
+        ...channel,
+        private: true as const,
+      })),
+    })),
+  ]
+}
+
 export function mergeDiscordStructure<
   Channel extends MergeChannel,
   Category extends MergeCategory<Channel>,
@@ -30,7 +51,7 @@ export function mergeDiscordStructure<
   current: Category[],
   /** The list as it was when the sync was asked for. */
   asked: Category[],
-  found: DiscordSyncResult['categories'],
+  found: ReturnType<typeof foundInDiscord>,
   newKey: () => string
 ): {
   categories: (Category | MergeCategory<Channel | MergeChannel>)[]

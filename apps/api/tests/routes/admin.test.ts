@@ -169,7 +169,10 @@ function seedCourseWithSettings(db: import('@bloombot/db').Database) {
       categories: [
         {
           name: 'Botany 101',
-          channels: [{ name: 'general', adminsOnly: false }],
+          channels: [
+            { name: 'general', adminsOnly: false },
+            { name: 'team-a', adminsOnly: true, private: true },
+          ],
         },
       ],
     },
@@ -1089,7 +1092,10 @@ describe('ADMIN-6 — a platform administrator reads a course’s settings, read
       categories: [
         {
           name: 'Botany 101',
-          channels: [{ name: 'general', adminsOnly: false }],
+          channels: [
+            { name: 'general', adminsOnly: false, private: false },
+            { name: 'team-a', adminsOnly: true, private: true },
+          ],
         },
       ],
       conversationScope: 'course',

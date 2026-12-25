@@ -36,7 +36,8 @@
  * `deleteGuildChannel`, is SRV-13's (`discord-delete.ts`) and is never called
  * from here, even for a guild holding a category or channel the course no
  * longer declares — `undeclaredCategories`/`undeclaredChannels` in
- * the report below are exactly that: named, never touched. Both are diffed
+ * the report below are exactly that: named (unless possibly private to a
+ * person, SRV-16, which are only counted), never touched. Both are diffed
  * against every course *this organization* declares, not only the one being
  * scaffolded (finding 2/3 of the rework) — a guild can host more than one
  * course at once (one Discord server binding per organization, courses
@@ -77,6 +78,7 @@ import {
   courses,
   discordServers,
   normalizeCategoryName,
+  rosterChannelAssignments,
   type Database,
 } from '@bloombot/db'
 import type { JobContext, JobHandler } from '@bloombot/jobs'
@@ -87,13 +89,18 @@ import {
   describeDiscordError,
   DiscordRequestError,
   normalizeChannelName,
-  overwriteAllowsView,
-  overwriteDeniesView,
   type DiscordChannel,
   type DiscordPermissionOverwrite,
   type DiscordRestClient,
   type UnresolvedRoleEntry,
 } from '@bloombot/discord-rest'
+
+import {
+  channelIsAdminsOnly,
+  everyoneIsDenied,
+  namesAPerson,
+  readCategory,
+} from './channel-privacy.js'
 
 type CourseWithCategories = NonNullable<ReturnType<typeof courses.getCourse>>
 type CourseCategoryWithChannels = CourseWithCategories['categories'][number]
@@ -187,6 +194,8 @@ export interface ScaffoldReport {
   undeclaredCategories: string[]
   /** A channel present in a *declared* category that no course in this organization declares (SRV-8, finding 3 of the rework) — a category the organization does not declare at all is already covered by naming the category itself, above; this only names a channel one level inside a category that is still recognised. Reported, never removed. */
   undeclaredChannels: string[]
+  /** SRV-16 — how many undeclared channels and categories are left out of the two lists above, since each may be private to a person and its name may say who. */
+  undeclaredPrivate: number
   /**
    * A course role name (`adminsRole`/`studentsRole`) this run could not end
    * up with an id for — before SRV-10, that meant "absent from the guild"
@@ -358,59 +367,6 @@ function loadOrganizationDeclaredNames(
   }
 
   return { categoryNames, channelNamesByCategory }
-}
-
-/**
- * Whether `@everyone` is actually denied view access on `overwrites` right
- * now, read directly rather than assumed (finding 4 of the SRV-6..8
- * rework). `overwrites` comes straight from Discord's own response
- * (`DiscordChannel.permissionOverwrites`) — `[]` when Discord did not carry
- * usable overwrites at all, which this correctly treats as "not denied"
- * (Discord's own default is that `@everyone` *can* see a channel unless
- * something says otherwise).
- */
-function everyoneIsDenied(
-  overwrites: DiscordPermissionOverwrite[],
-  guildId: string
-): boolean {
-  const everyoneOverwrite = overwrites.find((entry) => entry.id === guildId)
-  return (
-    everyoneOverwrite !== undefined && overwriteDeniesView(everyoneOverwrite)
-  )
-}
-
-/**
- * Whether a channel is actually admins-only right now (finding 4 of the
- * SRV-6..8 rework) — read from `channelOverwrites` (the channel's own) when
- * it has any, since an explicit overwrite for `@everyone`/the students role
- * on the channel itself always decides it regardless of its category.
- * A channel with none of its own (SRV-3's "omitted entirely... the channel
- * then inherits its category's" — `client.ts`'s own `createGuildChannel` doc
- * comment) falls back to `categoryOverwrites` — the same cascade Discord
- * itself applies, one level deep, which is as deep as this platform's own
- * category/channel nesting ever goes.
- */
-export function channelIsAdminsOnly(
-  channelOverwrites: DiscordPermissionOverwrite[],
-  categoryOverwrites: DiscordPermissionOverwrite[],
-  studentsRoleId: string | undefined,
-  guildId: string
-): boolean {
-  const overwrites =
-    channelOverwrites.length > 0 ? channelOverwrites : categoryOverwrites
-
-  // The students role, explicitly granted or denied view on `overwrites`,
-  // always settles it — an admin-only channel/category never grants it.
-  if (studentsRoleId) {
-    const studentOverwrite = overwrites.find(
-      (entry) => entry.id === studentsRoleId
-    )
-    if (studentOverwrite) return !overwriteAllowsView(studentOverwrite)
-  }
-
-  // No resolved students role, or no overwrite naming it: whether
-  // `@everyone` itself is denied is the only signal left.
-  return everyoneIsDenied(overwrites, guildId)
 }
 
 /**
@@ -890,41 +846,66 @@ export async function runDiscordScaffold(
   // SRV-8, finding 2/3 of the rework: named, never removed, diffed against
   // every course this organization declares — not only the one being
   // scaffolded. See this file's own module comment and
-  // `loadOrganizationDeclaredNames` for why.
+  // `loadOrganizationDeclaredNames` for why. SRV-16: what may be private to a
+  // person is counted instead, since the job's result is stored and readable.
   const declaredNames = loadOrganizationDeclaredNames(
     context.organizationId,
     context.db
   )
-  const undeclaredCategories = guildCategories
-    .filter(
-      (channel) =>
-        !declaredNames.categoryNames.has(normalizeCategoryName(channel.name))
+  const assigned = new Set(
+    rosterChannelAssignments.listAssignedDiscordChannelIds(
+      context.organizationId,
+      context.db
     )
-    .map((channel) => channel.name)
-
-  // Finding 3 of the rework: a channel inside a category the organization
-  // *does* declare, whose own name no course lists any more. Scoped to
-  // declared categories only — an undeclared category's own channels are
-  // already covered by naming the category itself, above; naming them too
-  // would just be noise on top of a category a human is already looking
-  // at.
-  const undeclaredChannels = guildCategories
-    .filter((category) =>
-      declaredNames.categoryNames.has(normalizeCategoryName(category.name))
+  )
+  const undeclaredCategories: string[] = []
+  const undeclaredChannels: string[] = []
+  let undeclaredPrivate = 0
+  for (const category of guildCategories) {
+    const declared = declaredNames.categoryNames.has(
+      normalizeCategoryName(category.name)
     )
-    .flatMap((category) => {
-      const declaredChannelNames =
-        declaredNames.channelNamesByCategory.get(
-          normalizeCategoryName(category.name)
-        ) ?? new Set<string>()
-      return guildChannels
-        .filter((channel) => channel.parentId === category.id)
-        .filter(
-          (channel) =>
-            !declaredChannelNames.has(normalizeChannelName(channel.name))
-        )
-        .map((channel) => channel.name)
+    if (!declared) {
+      // A category that names a person may be named after them.
+      if (namesAPerson(category.permissionOverwrites ?? [], botUserId)) {
+        undeclaredPrivate += 1
+      } else {
+        undeclaredCategories.push(category.name)
+      }
+      continue
+    }
+    // Finding 3 of the rework: a channel inside a category the organization
+    // *does* declare, whose own name no course lists any more. An undeclared
+    // category's channels are covered by naming the category.
+    const declaredChannelNames =
+      declaredNames.channelNamesByCategory.get(
+        normalizeCategoryName(category.name)
+      ) ?? new Set<string>()
+    const children = guildChannels.filter(
+      (channel) => channel.parentId === category.id
+    )
+    const reading = readCategory({
+      category,
+      children,
+      assigned,
+      studentsRoleId,
+      guildId,
+      botUserId,
     })
+    for (const channel of children) {
+      const name = normalizeChannelName(channel.name)
+      if (declaredChannelNames.has(name)) continue
+      // SRV-4's own placeholder is nobody's.
+      if (
+        name !== PLACEHOLDER_CHANNEL_NAME &&
+        reading.classify(channel) !== 'ordinary'
+      ) {
+        undeclaredPrivate += 1
+      } else {
+        undeclaredChannels.push(channel.name)
+      }
+    }
+  }
 
   return {
     report: {
@@ -933,6 +914,7 @@ export async function runDiscordScaffold(
       categories: categoryReports,
       undeclaredCategories,
       undeclaredChannels,
+      undeclaredPrivate,
       unresolvedRoles,
       rolesCreated,
     },

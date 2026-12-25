@@ -202,7 +202,7 @@ test('syncing creates what Discord lacks, pulls in what the course lacks to be s
     await runSyncJob(email, discordServer)
     await expect(
       page.getByText(
-        `Created 1 category and 1 channel on Discord. Added 1 category and 3 channels from Discord. Review them, then save. “${students}”: 1 private student channel in Discord, not listed.`
+        `Created 1 category and 1 channel on Discord. Added 1 category and 3 channels from Discord. Review them, then save. “${students}”: 1 channel in Discord, not listed because it may be private to a student.`
       )
     ).toBeVisible({ timeout: 10_000 })
     // To Discord: the category it lacked, with its channel.
@@ -245,7 +245,7 @@ test('syncing creates what Discord lacks, pulls in what the course lacks to be s
     await runSyncJob(email, discordServer)
     await expect(
       page.getByText(
-        `Created 1 channel on Discord. “${students}”: 1 private student channel in Discord, not listed.`
+        `Created 1 channel on Discord. “${students}”: 1 channel in Discord, not listed because it may be private to a student.`
       )
     ).toBeVisible({ timeout: 10_000 })
     // Only the placeholder of the emptied category.

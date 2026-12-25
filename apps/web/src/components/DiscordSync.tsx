@@ -55,10 +55,12 @@ function counted(categories: number, channels: number): string {
 function notListedSentence({
   category,
   count,
-  kind,
 }: DiscordSyncOutcome['notListed'][number]): string {
-  const what = kind === 'student' ? 'private student' : 'private'
-  return `“${category}”: ${count} ${what} ${count === 1 ? 'channel' : 'channels'} in Discord, not listed.`
+  const what =
+    count === 1
+      ? 'channel in Discord, not listed because it'
+      : 'channels in Discord, not listed because they'
+  return `“${category}”: ${count} ${what} may be private to a student.`
 }
 
 /**

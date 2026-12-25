@@ -5334,9 +5334,9 @@
     Discord, and offers no admins-only control. There is no control to make a
     channel private or not. Renaming it keeps it private, and removing it works
     as for any channel. After a sync the status line gives each listed
-    category's number of channels left out, such as "38 private student channels
-    in Discord, not listed". The numbers are not stored, so they are gone after
-    a reload.
+    category's number of channels left out, such as "38 channels in Discord, not
+    listed because they may be private to a student". The numbers are not
+    stored, so they are gone after a reload.
   section: §51 Courses Without Discord
   family: WEB
   phase: 55

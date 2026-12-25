@@ -258,9 +258,7 @@ describe('discordServers.sync: team and student channels (SRV-16)', () => {
         ],
       },
     ])
-    expect(report.notListed).toEqual([
-      { category: 'Web - TEAMS 01', count: 1, kind: 'student' },
-    ])
+    expect(report.notListed).toEqual([{ category: 'Web - TEAMS 01', count: 1 }])
     expect(everything).not.toContain('ada-lovelace')
   })
 
@@ -323,21 +321,22 @@ describe('discordServers.sync: team and student channels (SRV-16)', () => {
     const report = JSON.parse(stored.result!) as DiscordSyncReport
     expect(report.categories).toEqual([])
     expect(report.notListed).toEqual([
-      { category: 'Web - STUDENTS 01', count: 2, kind: 'student' },
-      { category: 'Web - STUDENTS 02', count: 1, kind: 'student' },
+      { category: 'Web - STUDENTS 01', count: 2 },
+      { category: 'Web - STUDENTS 02', count: 1 },
     ])
     for (const name of ['ada-lovelace', 'alan-turing', 'grace-hopper']) {
       expect(everything).not.toContain(name)
     }
   })
 
-  it('in any other listed category, imports a channel of two people as private and leaves out one of a single person', async () => {
+  // A student's channel with a tutor added names two people.
+  it('in any other listed category, leaves out every channel naming people, however many', async () => {
     const seeded = seedOrganizationWithBoundCourse(testDb.db, [
       { name: 'Projects', channels: [] },
     ])
     discordServer.setGuildChannels(seeded.guildId, [
       category('cat-1', 'Projects'),
-      channel('c-pair', 'pair-room', 'cat-1', {
+      channel('c-pair', 'grace-hopper', 'cat-1', {
         permission_overwrites: [
           member(FAKE_BOT_USER_ID),
           member('u-1'),
@@ -358,12 +357,10 @@ describe('discordServers.sync: team and student channels (SRV-16)', () => {
 
     const report = JSON.parse(stored.result!) as DiscordSyncReport
     expect(report.categories[0]?.channels).toEqual([
-      { name: 'pair-room', adminsOnly: false, private: true },
       { name: 'open-room', adminsOnly: false },
     ])
-    expect(report.notListed).toEqual([
-      { category: 'Projects', count: 2, kind: 'private' },
-    ])
+    expect(report.notListed).toEqual([{ category: 'Projects', count: 3 }])
+    expect(everything).not.toContain('grace-hopper')
     expect(everything).not.toContain('ada-lovelace')
     expect(everything).not.toContain('hidden-room')
   })
@@ -892,9 +889,7 @@ describe('discordServers.sync handler (SRV-14)', () => {
     expect(report.categories).toEqual([
       { name: 'Week 1', channels: [{ name: 'office', adminsOnly: false }] },
     ])
-    expect(report.notListed).toEqual([
-      { category: 'Week 1', count: 1, kind: 'private' },
-    ])
+    expect(report.notListed).toEqual([{ category: 'Week 1', count: 1 }])
     expect(JSON.stringify(report)).not.toContain('ta-desk')
   })
 
@@ -960,9 +955,7 @@ describe('discordServers.sync handler (SRV-14)', () => {
           channels: [{ name: 'welcome', adminsOnly: false }],
         },
       ])
-      expect(report.notListed).toEqual([
-        { category: 'Web Rooms 01', count: 2, kind: 'private' },
-      ])
+      expect(report.notListed).toEqual([{ category: 'Web Rooms 01', count: 2 }])
       expect(JSON.stringify(report)).not.toContain('adalovelace')
       expect(JSON.stringify(report)).not.toContain('gracehopper')
     }

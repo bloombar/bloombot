@@ -14969,7 +14969,10 @@ holding a recorded one.
 - **The rules apply only to listed categories.** Unlisted ones behave as under D-156.
 - **Team categories** are recognised by name, as student ones are. A channel on record is one student's and is
   counted; any other is imported, private if it names anyone, or is admins-only beside one that does.
-- **Elsewhere, two named members make a channel private**; one does not, since it may be a student's own.
+- **Elsewhere, a channel naming anyone stays out**, as under D-156, however many it names: a student's channel
+  with a tutor added names two. Private import happens only in `… TEAMS NN` categories.
+- **One sentence for every count**, "may be private to a student": a student category can hold an ordinary
+  channel, so calling each one a private student channel would not always be true.
 - **Counts, per listed category, never names.** They live in the job result only.
 - **The flag only ever goes on through a save.** `courses.save` carries no channel ids, so `updateCourse` keeps a
   stored private channel private when the input names it in the same category, or in a renamed one, or (when the
@@ -14988,5 +14991,4 @@ holding a recorded one.
 - A rename by a client that says nothing, combined with adding or removing rows in the same category (or renaming
   the category too), loses the flag.
 - A channel already listed before this as ordinary stays ordinary.
-- Outside a student or team category, a student's own channel with no record that also names a second person (a
-  tutor added by name) is imported by name.
+- A team category not named `… TEAMS NN` gets no channels that name people.

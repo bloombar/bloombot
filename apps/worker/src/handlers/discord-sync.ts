@@ -20,10 +20,9 @@
  *   record and not named for teams) offers nothing;
  * - a `… TEAMS NN` category offers every channel without a record, marked
  *   private when it names a person, or is admins-only beside one that does;
- * - in any other, a channel naming two or more people is offered as private;
- *   one naming a single person, and the admins-only ones beside a channel that
- *   names anyone (the shape roster import gives a student whose handle did not
- *   resolve), are left out.
+ * - in any other, a channel naming a person is left out, along with the
+ *   admins-only ones beside it (the shape roster import gives a student whose
+ *   handle did not resolve).
  * An unlisted student category, or one holding any person's channel, is left
  * out whole.
  */
@@ -80,8 +79,6 @@ export interface NotListed {
   /** The course's own spelling. */
   category: string
   count: number
-  /** `student`: known or presumed to be students' own. `private`: restricted to a person. */
-  kind: 'student' | 'private'
 }
 
 /** A category to add, or new channels for one the course already lists (under the course's own spelling). */
@@ -112,16 +109,12 @@ function countCreated(report: ScaffoldReport): DiscordSyncReport['created'] {
   }
 }
 
-/** The people (`type: 1` overwrites) named, other than the bot. */
-function peopleNamed(
+/** An overwrite naming one person (`type: 1`) who is not the bot. */
+function namesAPerson(
   overwrites: DiscordPermissionOverwrite[],
   botUserId: string
-): number {
-  return new Set(
-    overwrites
-      .filter((entry) => entry.type === 1 && entry.id !== botUserId)
-      .map((entry) => entry.id)
-  ).size
+): boolean {
+  return overwrites.some((entry) => entry.type === 1 && entry.id !== botUserId)
 }
 
 export function createDiscordSyncHandler(
@@ -211,9 +204,12 @@ export function createDiscordSyncHandler(
 
       const categoryOverwrites = category.permissionOverwrites ?? []
       // A channel with no overwrites of its own has its category's.
-      const peopleIn = (channel: DiscordChannel): number => {
+      const namesSomeone = (channel: DiscordChannel): boolean => {
         const own = channel.permissionOverwrites ?? []
-        return peopleNamed(own.length > 0 ? own : categoryOverwrites, botUserId)
+        return namesAPerson(
+          own.length > 0 ? own : categoryOverwrites,
+          botUserId
+        )
       }
 
       const children = guild.filter((entry) => entry.parentId === category.id)
@@ -223,13 +219,13 @@ export function createDiscordSyncHandler(
       const studentNamed = studentCategoryNumber(category.name) !== undefined
       const teamNamed = teamCategoryNumber(category.name) !== undefined
       const recorded = children.some((entry) => assigned.has(entry.id))
-      const holdsNamed = children.some((entry) => peopleIn(entry) > 0)
+      const holdsNamed = children.some(namesSomeone)
       if (
         !listed &&
         (studentNamed ||
           recorded ||
           holdsNamed ||
-          peopleNamed(categoryOverwrites, botUserId) > 0 ||
+          namesAPerson(categoryOverwrites, botUserId) ||
           // Only voice, forum and the like: nothing a course could list.
           (children.length > 0 &&
             !children.some((entry) =>
@@ -260,7 +256,6 @@ export function createDiscordSyncHandler(
         // this applies to it.
         let isPrivate = false
         if (listed) {
-          const people = peopleIn(channel)
           if (studentCategory) {
             leftOut += 1
             continue
@@ -271,12 +266,11 @@ export function createDiscordSyncHandler(
               leftOut += 1
               continue
             }
-            isPrivate = people > 0 || (adminsOnly && holdsNamed)
-          } else if (people >= 2) {
-            isPrivate = true
-          } else if (holdsNamed && (people === 1 || adminsOnly)) {
-            // May be a student's own; beside a person's channel, an
-            // admins-only one may be a student's who was never resolved.
+            isPrivate = namesSomeone(channel) || (adminsOnly && holdsNamed)
+          } else if (holdsNamed && (namesSomeone(channel) || adminsOnly)) {
+            // May be a student's own, a tutor added or not; beside a person's
+            // channel, an admins-only one may be a student's who was never
+            // resolved.
             leftOut += 1
             continue
           }
@@ -290,11 +284,7 @@ export function createDiscordSyncHandler(
       }
 
       if (listed && leftOut > 0) {
-        notListed.push({
-          category: listed.name,
-          count: leftOut,
-          kind: studentCategory || teamNamed ? 'student' : 'private',
-        })
+        notListed.push({ category: listed.name, count: leftOut })
       }
       if (listed && channels.length === 0) continue
       categories.push({ name: listed?.name ?? category.name, channels })

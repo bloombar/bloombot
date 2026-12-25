@@ -226,8 +226,8 @@ describe('CourseEditor: Sync with Discord (WEB-84)', () => {
         ...FOUND,
         categories: [],
         notListed: [
-          { category: 'Week 1', count: 1, kind: 'private' },
-          { category: 'Web - STUDENTS 01', count: 38, kind: 'student' },
+          { category: 'Week 1', count: 1 },
+          { category: 'Web - STUDENTS 01', count: 38 },
         ],
       })
     )
@@ -235,7 +235,7 @@ describe('CourseEditor: Sync with Discord (WEB-84)', () => {
 
     expect(
       await screen.findByText(
-        '“Week 1”: 1 private channel in Discord, not listed. “Web - STUDENTS 01”: 38 private student channels in Discord, not listed.'
+        '“Week 1”: 1 channel in Discord, not listed because it may be private to a student. “Web - STUDENTS 01”: 38 channels in Discord, not listed because they may be private to a student.'
       )
     ).toBeInTheDocument()
     expect(screen.queryByText(/Nothing to add/)).not.toBeInTheDocument()

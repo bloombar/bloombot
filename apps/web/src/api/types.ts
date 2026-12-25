@@ -509,11 +509,7 @@ export interface DiscordSyncResult {
     channels: { name: string; adminsOnly: boolean; private?: boolean }[]
   }[]
   /** SRV-16 — channels of listed categories left out; counts, never names. */
-  notListed: {
-    category: string
-    count: number
-    kind: 'student' | 'private'
-  }[]
+  notListed: { category: string; count: number }[]
 }
 
 /**

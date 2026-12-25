@@ -622,6 +622,6 @@ whether to delete them too, wherever one course is deleted.
 
 A sync of a course listing student and team categories brought in none of their channels and said nothing about
 it. This phase imports team channels as private, so Bloombot never creates them on Discord, and reports how many
-student channels it left unlisted in each category.
+channels it left unlisted in each category.
 
 **In scope:** SRV-16, WEB-86

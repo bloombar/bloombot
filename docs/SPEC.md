@@ -1512,8 +1512,8 @@ effective permissions (its own, else its category's) name an individual member o
   a team category): nothing is returned.
 - **Team category** (named `… TEAMS NN`, matched as tolerantly): a recorded channel is left out. Every other
   channel is returned, as private when it names a person, or is admins-only while another channel there does.
-- **Any other**: a channel naming two or more people is returned as private. One naming a single person, and
-  admins-only ones beside any channel that names a person, may be a student's own and are left out.
+- **Any other**: a channel naming a person, however many it names, and admins-only ones beside it, may be a
+  student's own (a tutor may have been added) and are left out. Nothing here is returned as private.
 
 For each listed category the result carries only the number of channels left out, never their names, which
 appear nowhere in the result or the logs.
@@ -3948,5 +3948,5 @@ check before trying again.
 A private channel (SRV-16), whether just synced or saved, is marked "Private" with a short explanation that
 Bloombot will not create it on Discord, and offers no admins-only control. There is no control to make a channel
 private or not. Renaming it keeps it private, and removing it works as for any channel. After a sync the status
-line gives each listed category's number of channels left out, such as "38 private student channels in Discord,
-not listed". The numbers are not stored, so they are gone after a reload.
+line gives each listed category's number of channels left out, such as "38 channels in Discord, not listed
+because they may be private to a student". The numbers are not stored, so they are gone after a reload.

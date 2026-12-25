@@ -5258,9 +5258,9 @@
     server, is unfinished. The job checks that again before it creates anything
     and before it reports, and then fails without retrying. Nothing is deleted,
     renamed or reordered on either side, and a listed category or channel with
-    no counterpart in Discord is kept without comment. A sync only adds, with
-    one exception: when the course's admins or students role has changed, it
-    also moves that role's…"
+    no counterpart in Discord is kept without comment. A channel the bot cannot
+    view is not listed by Discord, so it is not returned. A sync only adds, with
+    one exception: when…"
   section: §21 Server Scaffolding on the Platform
   family: SRV
   phase: 53
@@ -5352,20 +5352,20 @@
   review: false
 - id: SRV-17
   title: A sync carries a changed admins or students role to Discord
-  full: When a save changes a course's admins or students role, by any route, the
-    name the role had is remembered until a sync has applied the change. Names
-    that differ only by case or surrounding space are the same. A new,
-    duplicated or imported course has none. Each role keeps every earlier name
-    that may still have access to move. Before its first write for a role, a
-    sync records that it has begun giving the current name that access, only if
-    both names are still the ones it read. A name so recorded, or one that was
-    itself an earlier name, is remembered when the role changes again; any other
-    name saved in between is not, since no sync ever gave it that access.
-    Changing back to an earlier name…
+  full: "When a save changes a course's admins or students role, by any route, the
+    name the role had is remembered, if it was used (below), until a sync has
+    applied the change. Names that differ only by case or surrounding space are
+    the same. A new, duplicated or imported course has none. A job uses a role
+    when it is about to give the role's current name access on Discord for the
+    course: a scaffold or a sync uses both roles, and roster import the admins
+    role, whether or not a permission then needs writing (a role already set up
+    by hand counts). It is recorded before the first write that could grant the
+    role, only if the name and the course's server are still the ones the job
+    read; otherwise the job…"
   section: §21 Server Scaffolding on the Platform
   family: SRV
   phase: 56
-  status: Backlog
+  status: In review
   review: false
 - id: WEB-87
   title: The course editor shows a role change waiting for a sync, and what a sync
@@ -5383,7 +5383,7 @@
   section: §51 Courses Without Discord
   family: WEB
   phase: 56
-  status: Backlog
+  status: In review
   review: false
 - id: PORT-9
   title: A course file carries channel permissions

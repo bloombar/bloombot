@@ -213,7 +213,7 @@ describe('CourseEditor: Sync with Discord (WEB-84)', () => {
 
     expect(
       await screen.findByText(
-        'Nothing to add here or on Discord. A sync leaves out channels private to one person and other courses’ categories.'
+        'Nothing to add here or on Discord. A sync leaves out channels private to one person, other courses’ categories and channels Bloombot can’t see.'
       )
     ).toBeInTheDocument()
     expect(saveButton()).toBeDisabled()
@@ -720,6 +720,10 @@ describe('CourseEditor: a changed role (WEB-87)', () => {
     newRoleMissing: [],
     stopped: false,
     pending: false,
+    checked: false,
+    unreachableChannels: 0,
+    adminsOnlyChannels: 0,
+    adminsOnlyCategories: [],
     ...overrides,
   })
 
@@ -818,6 +822,71 @@ describe('CourseEditor: a changed role (WEB-87)', () => {
 
     expect(line).toBe(
       'The old students role is not in Discord, so it had no access to move.'
+    )
+  })
+
+  const UNSEEN =
+    'Channels Bloombot can’t see in Discord were not changed, and the old role may still have access there.'
+
+  it.each([
+    ['moved something', { moved: { categories: 1, channels: 0 } }],
+    ['found nothing holding the old role', {}],
+  ])('warns of unseen channels after a sync that %s', async (_case, more) => {
+    await open()
+
+    const line = await syncedStatus(transfer({ checked: true, ...more }))
+
+    expect(line).toContain(UNSEEN)
+  })
+
+  it('gives no such warning when no channel was looked at', async () => {
+    await open()
+
+    const line = await syncedStatus(
+      transfer({ checked: false, oldRoleMissing: ['students'] })
+    )
+
+    expect(line).not.toContain(UNSEEN)
+  })
+
+  it.each([
+    [1, '1 channel recorded as a student’s could not be found in Discord'],
+    [3, '3 channels recorded as a student’s could not be found in Discord'],
+  ])('reports %i recorded channels not found', async (count, sentence) => {
+    await open()
+
+    const line = await syncedStatus(
+      transfer({ checked: true, unreachableChannels: count })
+    )
+
+    expect(line).toContain(`${sentence}: deleted, or hidden from Bloombot.`)
+  })
+
+  it.each([
+    [1, '1 admins-only channel was'],
+    [2, '2 admins-only channels were'],
+  ])(
+    'says %i admins-only channels were left, and why',
+    async (count, start) => {
+      await open()
+
+      const line = await syncedStatus(transfer({ adminsOnlyChannels: count }))
+
+      expect(line).toContain(
+        `${start} left unchanged for the students role: the old role can view there and may be a staff role. If students should see them, set that in Discord.`
+      )
+    }
+  )
+
+  it('names a category left for the same reason', async () => {
+    await open()
+
+    const line = await syncedStatus(
+      transfer({ adminsOnlyCategories: ['Week 1'] })
+    )
+
+    expect(line).toContain(
+      'The students role’s access to the category “Week 1” was not changed: an admins-only channel there takes its access from it. Set it in Discord.'
     )
   })
 

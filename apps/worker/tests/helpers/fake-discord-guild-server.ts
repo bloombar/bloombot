@@ -31,7 +31,8 @@
  * `name`/`parent_id`/anything else. `failNextChannelCreate`/
  * `failNextPermissionPut` let a test prove this handler catches and reports
  * a failed write per row (rework findings 4/5) rather than throwing out of
- * the whole run.
+ * the whole run. A change to a category's overwrites reaches the children
+ * synced with it, as on Discord.
  *
  * `POST /guilds/{id}/roles` (SRV-10) is stateful the same way `POST
  * /guilds/{id}/channels` is: the created role is appended to this guild's
@@ -123,6 +124,8 @@ export class FakeDiscordGuildServer {
 
   private overwriteDeleteFailureQueue: { status: number; body: unknown }[] = []
 
+  private hiddenChannelIds = new Set<string>()
+
   private constructor(server: Server) {
     this.server = server
   }
@@ -157,6 +160,82 @@ export class FakeDiscordGuildServer {
   /** Seed `guildId`'s existing channels/categories (Discord's own raw shape — `parent_id`, not `parentId`). */
   setGuildChannels(guildId: string, channels: unknown[]): void {
     this.guildChannels.set(guildId, [...channels])
+  }
+
+  /**
+   * Opt-in: channels the bot cannot view. As Discord does, the channel listing
+   * then omits them, without any error; a category stays listed while any
+   * channel in it is visible.
+   */
+  hideFromBot(...channelIds: string[]): void {
+    for (const id of channelIds) this.hiddenChannelIds.add(id)
+  }
+
+  private visibleChannels(guildId: string): unknown[] {
+    const all = (this.guildChannels.get(guildId) ?? []) as {
+      id?: string
+      type?: number
+      parent_id?: string | null
+    }[]
+    const hidden = (id: string | undefined) =>
+      id !== undefined && this.hiddenChannelIds.has(id)
+    return all.filter(
+      (channel) =>
+        !hidden(channel.id) ||
+        (channel.type === 4 &&
+          all.some(
+            (child) => child.parent_id === channel.id && !hidden(child.id)
+          ))
+    )
+  }
+
+  /**
+   * Changes one channel's overwrites. As Discord does for a category, the
+   * children whose overwrites equal the category's (those "synced" with it)
+   * are changed with it.
+   */
+  private changeOverwrites(
+    channelId: string,
+    change: (entries: { id?: string }[]) => unknown[]
+  ): void {
+    type Entry = { id?: string; type?: number; parent_id?: string | null } & {
+      permission_overwrites?: { id?: string }[]
+    }
+    const key = (channel: Entry) =>
+      (channel.permission_overwrites ?? [])
+        .map((entry) => {
+          const { id, type, allow, deny } = entry as Record<string, unknown>
+          return [id, type, allow, deny].join(':')
+        })
+        .sort()
+        .join()
+    for (const [guildId, channels] of this.guildChannels) {
+      const list = channels as Entry[]
+      const target = list.find((channel) => channel.id === channelId)
+      if (!target) continue
+      const synced =
+        target.type === 4
+          ? list.filter(
+              (channel) =>
+                channel.parent_id === channelId && key(channel) === key(target)
+            )
+          : []
+      const changed = new Set([target, ...synced])
+      this.guildChannels.set(
+        guildId,
+        list.map((channel) =>
+          changed.has(channel)
+            ? {
+                ...channel,
+                permission_overwrites: change(
+                  channel.permission_overwrites ?? []
+                ),
+              }
+            : channel
+        )
+      )
+      return
+    }
   }
 
   /** Seed `guildId`'s roles (Discord's own raw shape — `{ id, name, ... }`). */
@@ -256,7 +335,7 @@ export class FakeDiscordGuildServer {
     if (channelsMatch) {
       const guildId = channelsMatch[1] ?? ''
       if (req.method === 'GET') {
-        this.respondJson(res, 200, this.guildChannels.get(guildId) ?? [])
+        this.respondJson(res, 200, this.visibleChannels(guildId))
         return
       }
       if (req.method === 'POST') {
@@ -427,28 +506,10 @@ export class FakeDiscordGuildServer {
         allow: parsedBody?.['allow'],
         deny: parsedBody?.['deny'],
       }
-      for (const [guildId, channels] of this.guildChannels) {
-        const index = channels.findIndex(
-          (channel) => (channel as { id?: string }).id === channelId
-        )
-        if (index === -1) continue
-        const channel = channels[index] as Record<string, unknown>
-        const existingOverwrites = Array.isArray(
-          channel['permission_overwrites']
-        )
-          ? (channel['permission_overwrites'] as unknown[])
-          : []
-        const withoutTarget = existingOverwrites.filter(
-          (entry) => (entry as { id?: string }).id !== targetId
-        )
-        const updatedChannels = [...channels]
-        updatedChannels[index] = {
-          ...channel,
-          permission_overwrites: [...withoutTarget, overwrite],
-        }
-        this.guildChannels.set(guildId, updatedChannels)
-        break
-      }
+      this.changeOverwrites(channelId, (entries) => [
+        ...entries.filter((entry) => entry.id !== targetId),
+        overwrite,
+      ])
       res.writeHead(204)
       res.end()
       return
@@ -463,16 +524,9 @@ export class FakeDiscordGuildServer {
         return
       }
       const [, channelId, targetId] = permissionOverwriteMatch
-      for (const channels of this.guildChannels.values()) {
-        const channel = channels.find(
-          (entry) => (entry as { id?: string }).id === channelId
-        ) as { permission_overwrites?: { id: string }[] } | undefined
-        if (!channel) continue
-        channel.permission_overwrites = (
-          channel.permission_overwrites ?? []
-        ).filter((entry) => entry.id !== targetId)
-        break
-      }
+      this.changeOverwrites(channelId ?? '', (entries) =>
+        entries.filter((entry) => entry.id !== targetId)
+      )
       res.writeHead(204)
       res.end()
       return

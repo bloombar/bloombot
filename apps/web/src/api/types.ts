@@ -563,6 +563,11 @@ export interface DiscordSyncResult {
     newRoleMissing: ('admins' | 'students')[]
     stopped: boolean
     pending: boolean
+    /** Absent from a result stored by an earlier version. */
+    checked?: boolean
+    unreachableChannels?: number
+    adminsOnlyChannels?: number
+    adminsOnlyCategories?: string[]
   }
 }
 

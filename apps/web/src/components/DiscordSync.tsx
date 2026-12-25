@@ -120,6 +120,10 @@ function roleSentences({
   newRoleMissing,
   stopped,
   pending,
+  checked,
+  unreachableChannels = 0,
+  adminsOnlyChannels = 0,
+  adminsOnlyCategories = [],
 }: NonNullable<DiscordSyncOutcome['roleTransfer']>): string[] {
   const sentences: string[] = []
   const anyMoved = moved.categories + moved.channels > 0
@@ -141,6 +145,17 @@ function roleSentences({
   if (refused.categories + refused.channels > 0) {
     sentences.push(
       `Discord refused the change in ${counted(refused.categories, refused.channels)}. Check the bot’s permissions there, then sync again.`
+    )
+  }
+  if (adminsOnlyChannels > 0) {
+    const were = adminsOnlyChannels === 1 ? 'channel was' : 'channels were'
+    sentences.push(
+      `${adminsOnlyChannels} admins-only ${were} left unchanged for the students role: the old role can view there and may be a staff role. If students should see them, set that in Discord.`
+    )
+  }
+  for (const category of adminsOnlyCategories) {
+    sentences.push(
+      `The students role’s access to the category “${category}” was not changed: an admins-only channel there takes its access from it. Set it in Discord.`
     )
   }
   for (const role of newRoleMissing) {
@@ -174,9 +189,22 @@ function roleSentences({
       `People who have only the old ${other} role need the new one in Discord to keep access.`
     )
   }
-  return sentences.length > 0
-    ? sentences
-    : ['No channel needed its access moved to the new role.']
+  if (sentences.length === 0) {
+    sentences.push('No channel needed its access moved to the new role.')
+  }
+  if (unreachableChannels > 0) {
+    sentences.push(
+      `${counted(0, unreachableChannels)} recorded as a student’s could not be found in Discord: deleted, or hidden from Bloombot.`
+    )
+  }
+  // Said every time: Discord lists no channel the bot cannot view, so a sync
+  // cannot tell whether there is one.
+  if (checked) {
+    sentences.push(
+      'Channels Bloombot can’t see in Discord were not changed, and the old role may still have access there.'
+    )
+  }
+  return sentences
 }
 
 /**
@@ -220,7 +248,7 @@ function outcomeSentence({
   sentences.push(...notListed.map(notListedSentence))
   return sentences.length > 0
     ? sentences.join(' ')
-    : 'Nothing to add here or on Discord. A sync leaves out channels private to one person and other courses’ categories.'
+    : 'Nothing to add here or on Discord. A sync leaves out channels private to one person, other courses’ categories and channels Bloombot can’t see.'
 }
 
 export function DiscordSyncStatus({

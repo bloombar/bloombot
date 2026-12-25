@@ -15022,12 +15022,13 @@ channels kept the old role's permissions.
   earliest remembered first), by the two repository writers of an existing course, so every route records them. A
   change of Discord server (off and on included) forgets them. Naming the only server where none was named is not
   a change. The columns are read like any other, so `courses.get` returns them.
-- **One flag per role says a transfer has begun** (`…_role_transfer_begun`), set by compare-and-set before the
-  role's first write. Without it a change after a partial move would strand the middle name's access; with every
-  saved name remembered instead, a typo naming an unrelated role would have that role's own access taken. A save
-  remembers the name it replaces if the list is empty or the flag is set. A name that was on the list and becomes
-  current keeps the flag set, since it still holds what was never moved. A refused or failed first write still
-  counts as begun.
+- **One flag per role says its current name has been used** (`…_role_used`): set by compare-and-set on the name
+  and server before the first write that could grant the role, by the scaffold (so also a sync) and roster import.
+  A save remembers the name it replaces only if the flag is set, and a new name starts unset. Remembering every
+  saved name would move the access of a role named by mistake. A job that only matches an existing role, writing
+  nothing, still sets it: a server set up by hand is otherwise never moved. A name returned to from the list is
+  set, since it was used before.
+- **Existing rows count as used** where they name a role: the migration cannot know.
 - **The sync moves overwrites, not members or roles.** Grant first, remove after. Channels go before their
   categories, because Discord carries a category's permission change into channels still synced with it.
 - **Every category of a listed name is moved**, as the bot answers in each of them.
@@ -15035,9 +15036,22 @@ channels kept the old role's permissions.
   last term's channels. A skipped category does not keep the change pending.
 - **Where several old roles have access in one place**, the new role copies the earliest remembered one and all
   are removed. Bits are not merged.
-- **A swapped name is refused**, since moving it would take one group's access or give it to the other: any
-  remembered name of one role against the other's current and remembered names. The advice is to change back, then
-  one role at a time, through a temporary name to swap; clearing a role would keep its old name waiting.
+- **A name one role had and the other now has is refused**, by the sync, the scaffold and roster import, before
+  anything is written. Because nothing uses it in that state, the name is never remembered for both roles, and
+  giving the taking role any other name always lifts the refusal. Clearing works too for one role; for a swap a
+  temporary name is advised, as cleared roles give the sync nothing to move to.
+- **The students' move never opens a listed admins-only channel** (SRV-17). A mistaken students role that a job
+  ran with cannot be told from a real one, so where an old students role can view such a channel, both the grant
+  and the removal are left out: the old role may be staff. A category that a listed admins-only channel inherits
+  from (no overwrites of its own, or identical ones, which Discord keeps in step) is left the same way. The
+  comparison sets aside every old and current admins role and the bot: the admins move, in this job or one that
+  failed part way, or the SRV-9 repair, can make two that differ only there equal just before the students grant.
+  Students roles are not set aside: the move never gives a kept channel one it lacks, and an ordinary category
+  differs from its admins-only channels by exactly that, so it would always be left. The
+  alternative, writing the channel its own overwrites first, would change the very channel to be left alone. The
+  cost falls on the category's other inheriting channels, which the new students role does not get until someone
+  sets it by hand. Neither is held pending, as no later sync would do more. Unlisted channels, and listed ones
+  not marked admins-only, are still moved.
 - **A name two Discord roles share is refused** for a changed role (old or new), before anything is created: the
   first listed may not be the one with the access, and moving it would report success and forget the change.
 - **While a students change is pending, its old roles count as students** when a sync reads whether a channel is
@@ -15053,21 +15067,33 @@ channels kept the old role's permissions.
 **Not covered.**
 
 - **Roles changed before this shipped** have no stored old name. Workaround: save the old name, then save the new
-  one, then sync.
+  one, syncing after each save.
 - **A skipped category is not retried** once the change is forgotten. After the other course is deleted: save the
-  old name, save the new one, sync.
+  old name, sync, save the new one, sync.
+- **A student category roster import made, which the course does not list, keeps the old admins role on the category
+  itself.** Its students' channels are moved, having permissions of their own. A channel added there by hand later
+  would copy the category's, so list the category on the course before syncing.
 - **A role still holding access in a skipped shared category keeps it**, so giving that role's name to the
   students role later would open those channels to them.
-- **A place the bot cannot see** (an unlisted private channel, say) is refused on every sync, so the change stays
-  pending until somebody gives the bot access there.
+- **A channel the bot cannot view keeps the old role's access, unreported.** Discord's channel listing omits it
+  (a category is listed while any channel in it is viewable), so nothing is refused and the change is forgotten.
+  The outcome therefore always says so after looking. Give the bot access, then change back, sync, change again
+  and sync. Detecting such channels through the gateway was left out of this slice.
+- **Recorded student channels missing from the listing are counted, not waited for**: a deleted one looks the
+  same, and would keep the change pending for good. The count can include one in a server the course has left.
 - **A new role's existing permissions are not widened**: where it already has its own (from roster import, say),
   whatever more the old role had there is dropped with it.
 - **A failure while scaffolding stops the sync before any access moves**, a permanent one (a full category)
   included.
-- **A role that only scaffolding or roster import used keeps what they gave it** if the role changes again before
-  a sync has begun a transfer to it.
-- **Once a transfer to a role has begun, a later change moves all of that role's access on the course's
-  channels**, including what it had there before.
+- **Once a job has used a role, a later change moves all of that role's access on the course's channels**,
+  including what it had there before, so a mistaken name that a job ran with is moved like any other. Listed
+  admins-only channels are the exception for the students role (above).
+- **A new course over a server set up by hand has used nothing** until a job runs (the legacy importer's courses
+  included): change a role then and the old one keeps its access. Before changing a role there, check that the
+  saved one is right and sync once. A wrong one should be corrected first: a sync would record it as used.
+- **A server reconnected under a course that names none** keeps the flags it had.
+- **A cleared role's old access cannot be given to the other role** until it has a new name and a sync has run, or
+  Discord is turned off for the course and on again.
 - Channel permissions are not recorded or exported, declared admins-only is not applied to existing channels, and
   no role is renamed.
 
@@ -15114,6 +15140,11 @@ could read but not post in came back writable.
   category lets `@everyone`, admins or students do anything the record would not; otherwise it inherits. A file
   writes a synced channel as no permissions at all, so a channel with no record is treated the same way. Existing
   categories and channels are still never edited.
+- **With a change of role waiting (D-160).** A role is marked as used before any create grants it. Where the move
+  leaves a channel or category as it was, an old role still has an overwrite, so that sync keeps the stored value.
+  Once the change is forgotten, a later sync records what the new role has and counts the old one as another role.
+- **Administrator passes an overwrite's deny**, which is still recorded as written, so the place is recreated more
+  closed for that role.
 - **Management ALLOWs** are dropped for `everyone` and `students` (the list is in `permission-names.ts`),
   including `priority_speaker`, `create_events`, `pin_messages` and `bypass_slowmode`. `create_instant_invite`
   is not treated as one. Denies are kept. The same function runs when a sync records, when a save or an import

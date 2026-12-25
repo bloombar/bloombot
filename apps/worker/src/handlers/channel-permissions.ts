@@ -139,7 +139,8 @@ function stateAccess(
       say(subject, own.view ? 'allow' : 'deny', 'view_channel')
     }
     if (own.view && !own.send) say(subject, 'deny', 'send_messages')
-    else if (own.send && everyone.view && !everyone.send) {
+    else if (own.send && seen.everyone?.deny.includes('send_messages')) {
+      // Also where `@everyone` cannot view: Administrator passes that deny.
       say(subject, 'allow', 'send_messages')
     }
   }

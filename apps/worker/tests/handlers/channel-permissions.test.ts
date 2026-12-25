@@ -151,6 +151,21 @@ async function runAsJob(seeded: Seeded, maxAttempts = 1) {
   }
 }
 
+/** As after a run that gave the students role access. */
+function markUsed(seeded: Seeded) {
+  const course = storedCourse(seeded)
+  courses.markRoleUsed(
+    seeded.organizationId,
+    seeded.courseId,
+    'students',
+    {
+      name: course.studentsRole!,
+      discordServerId: course.discordServerId,
+    },
+    testDb.db
+  )
+}
+
 const storedCourse = (seeded: Seeded) =>
   courses.getCourse(seeded.organizationId, seeded.courseId, testDb.db)!
 
@@ -422,6 +437,7 @@ describe('a sync records permissions (SRV-18)', () => {
 
   it('records the new role after a role transfer', async () => {
     const seeded = seedSource()
+    markUsed(seeded)
     const course = storedCourse(seeded)
     courses.updateCourse(
       seeded.organizationId,
@@ -1529,6 +1545,7 @@ describe('what a sync carries across attempts and reads (SRV-18)', () => {
         permission_overwrites: before,
       },
     ])
+    markUsed(seeded)
     courses.updateCourse(
       seeded.organizationId,
       seeded.courseId,
@@ -1596,6 +1613,19 @@ describe('what a sync carries across attempts and reads (SRV-18)', () => {
     )
   })
 
+  it('records the posting Administrator keeps past a deny on a hidden channel', async () => {
+    const closed = [over('G', [], ['view_channel', 'send_messages'])]
+    const seeded = seedServer([open('chat')], {
+      students: ['administrator'],
+      category: closed,
+      own: { chat: closed },
+    })
+
+    await sync(seeded)
+
+    expect(recorded(seeded)[CATEGORY]?.students).toEqual(entry(VIEW_SEND))
+  })
+
   it('checks an admins-only channel’s forced deny before creating anything', async () => {
     const seeded = seedOrganizationWithBoundCourse(testDb.db, [
       {
@@ -1629,6 +1659,53 @@ describe('what a sync carries across attempts and reads (SRV-18)', () => {
     await sync(seeded)
 
     expect(recorded(seeded)[`${CATEGORY}/staff`]).not.toHaveProperty('dropped')
+  })
+})
+
+describe('with a change of role waiting (SRV-17, SRV-18)', () => {
+  const rename = (seeded: Seeded, studentsRole: string) =>
+    courses.updateCourse(
+      seeded.organizationId,
+      seeded.courseId,
+      { ...storedCourse(seeded), studentsRole },
+      testDb.db
+    )
+
+  it('keeps the record of an admins-only channel the role move leaves alone', async () => {
+    const seeded = seedServer([{ name: 'staff', adminsOnly: true }], {
+      category: [over('G', [], ['view_channel'])],
+      own: {
+        staff: [
+          over('G', [], ['view_channel']),
+          over('rs', ['view_channel'], ['send_messages']),
+        ],
+      },
+    })
+    await sync(seeded)
+    const before = recorded(seeded)[`${CATEGORY}/staff`]
+    rename(seeded, 'class-sp27')
+
+    const report = await sync(seeded)
+
+    expect(report.roleTransfer?.adminsOnlyChannels).toBe(1)
+    expect(recorded(seeded)[`${CATEGORY}/staff`]).toEqual(before)
+  })
+
+  it('has marked a role as used before recorded permissions grant it', async () => {
+    const seeded = seedRecorded(
+      { name: 'chat', adminsOnly: false },
+      { everyone: entry([], ['view_channel']), students: entry(VIEW_SEND) }
+    )
+    // The first create fails: nothing has been granted yet.
+    discordServer.failNextChannelCreate(403, { code: 50013 })
+    await expect(scaffold(seeded)).rejects.toThrow(/Could not create/)
+
+    rename(seeded, 'class-sp27')
+
+    // Only a used role's old name is remembered.
+    expect(storedCourse(seeded).pendingStudentsRoles).toEqual([
+      'course-students',
+    ])
   })
 })
 
@@ -1713,6 +1790,7 @@ describe('a recreated place is never more open (SRV-18, random round trips)', ()
       retried: 0,
       refused: 0,
       unnamed: 0,
+      hidden: 0,
     }
 
     for (let round = 0; round < 250 && problems.length === 0; round++) {
@@ -1788,7 +1866,7 @@ describe('a recreated place is never more open (SRV-18, random round trips)', ()
           permission_overwrites: category,
         },
         ...(['x', 'y'] as const).map((name) => ({
-          id: name,
+          id: `${name}-${round}`,
           type: 0,
           name,
           parent_id: 'cat',
@@ -1817,8 +1895,35 @@ describe('a recreated place is never more open (SRV-18, random round trips)', ()
           ),
         ])
       ) as Was
+      // A role with Administrator passes its own overwrite's deny, which is
+      // still recorded: more closed, so not equal there.
+      const passedDeny = (name: string, subject: Subject) => {
+        if (subject === 'everyone' || !there[subject]) return false
+        const role = (
+          rolesIn(g) as { id: string; permissions?: string }[]
+        ).find((item) => item.id === `r-${subject}`)!
+        const deny = source[name]!.find((item) => item.id === role.id)?.deny
+        return (
+          (BigInt(role.permissions ?? '0') &
+            BigInt(permissionBits(['administrator']))) !==
+            0n &&
+          (BigInt(deny ?? '0') & BigInt(permissionBits(VIEW_SEND))) !== 0n
+        )
+      }
       // The source course may stop naming a role after it was read.
       await sync(seeded)
+      // The bot loses sight of a channel: the next sync takes it for gone
+      // and makes another from what is recorded.
+      if (chance(0.3)) {
+        seen.hidden += 1
+        discordServer.hideFromBot(`${chance(0.5) ? 'x' : 'y'}-${round}`)
+        for (const subject of ['admins', 'students'] as const) {
+          if (!there[subject]) {
+            discordServer.failNextRoleCreate(403, { code: 50013 })
+          }
+        }
+        await sync(seeded)
+      }
       const course = storedCourse(seeded)
       courses.updateCourse(
         seeded.organizationId,
@@ -1906,7 +2011,8 @@ describe('a recreated place is never more open (SRV-18, random round trips)', ()
               named.admins &&
               named.students &&
               !adopted &&
-              !forced
+              !forced &&
+              !passedDeny(name, subject)
             if (exact) seen.exact += 1
             if (
               (subject !== 'admins' && wider) ||

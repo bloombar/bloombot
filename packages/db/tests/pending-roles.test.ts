@@ -65,14 +65,35 @@ const base = (
   ...overrides,
 })
 
-function seed(overrides: Partial<courses.NewCourse> = {}): string {
+/** What a job records before it gives a role's current name access. */
+function use(courseId: string, role: 'admins' | 'students' = 'admins'): void {
+  const course = courses.getCourse(organizationId, courseId, testDb.db)!
+  expect(
+    courses.markRoleUsed(
+      organizationId,
+      courseId,
+      role,
+      {
+        name: (role === 'admins' ? course.adminsRole : course.studentsRole)!,
+        discordServerId: course.discordServerId,
+      },
+      testDb.db
+    )
+  ).toBe(true)
+}
+
+/** A course a sync has run for, unless `used` says not. */
+function seed(overrides: Partial<courses.NewCourse> = {}, used = true): string {
   const result = courses.createCourse(
     organizationId,
     base(overrides),
     testDb.db
   )
   if (!result.ok) throw new Error(result.conflict.message)
-  return result.course.id
+  const { id, adminsRole, studentsRole } = result.course
+  if (used && adminsRole !== null) use(id, 'admins')
+  if (used && studentsRole !== null) use(id, 'students')
+  return id
 }
 
 type Path = 'save' | 'settings'
@@ -190,29 +211,15 @@ describe.each<Path>(['save', 'settings'])('pending roles by %s', (path) => {
   })
 })
 
-/** What a sync records just before it first writes for the admins role. */
-function begin(courseId: string): void {
-  const course = courses.getCourse(organizationId, courseId, testDb.db)!
-  expect(
-    courses.markRoleTransferBegun(
-      organizationId,
-      courseId,
-      'admins',
-      { pending: course.pendingAdminsRoles!, current: course.adminsRole },
-      testDb.db
-    )
-  ).toBe(true)
-}
-
 const admins = (courseId: string) => pending(courseId)[0]
 
 describe.each<Path>(['save', 'settings'])(
-  'roles a sync had begun to give access to, by %s',
+  'roles used on Discord, by %s',
   (path) => {
     const to = (id: string, adminsRole: string | null) =>
       change(path, id, { adminsRole })
 
-    it('never counts a name no transfer began for', () => {
+    it('never counts a name that was not used', () => {
       const id = seed()
       to(id, 'B')
       to(id, 'C')
@@ -224,12 +231,12 @@ describe.each<Path>(['save', 'settings'])(
     it('remembers it too once the role moves on', () => {
       const id = seed()
       to(id, 'B')
-      begin(id)
+      use(id)
       // Nothing changes until the role does.
       expect(admins(id)).toEqual(['Staff'])
       to(id, 'C')
       expect(admins(id)).toEqual(['Staff', 'B'])
-      // No transfer to C began.
+      // C was never used.
       to(id, 'D')
       expect(admins(id)).toEqual(['Staff', 'B'])
     })
@@ -237,7 +244,7 @@ describe.each<Path>(['save', 'settings'])(
     it('leaves it to be moved back on changing back', () => {
       const id = seed()
       to(id, 'B')
-      begin(id)
+      use(id)
       to(id, 'staff')
       expect(admins(id)).toEqual(['B'])
       // Staff still has whatever was never moved, so it is remembered again.
@@ -248,9 +255,9 @@ describe.each<Path>(['save', 'settings'])(
     it('holds for any number of changes', () => {
       const id = seed()
       to(id, 'B')
-      begin(id)
+      use(id)
       to(id, 'C')
-      begin(id)
+      use(id)
       to(id, 'D')
       expect(admins(id)).toEqual(['Staff', 'B', 'C'])
       to(id, 'b')
@@ -259,10 +266,26 @@ describe.each<Path>(['save', 'settings'])(
       expect(admins(id)).toEqual(['Staff', 'C', 'b'])
     })
 
+    it('remembers nothing for a course no job has run for', () => {
+      const id = seed({}, false)
+      to(id, 'B')
+      expect(admins(id)).toBeNull()
+    })
+
+    it('remembers a name returned to from the list', () => {
+      const id = seed()
+      to(id, 'B')
+      to(id, 'Staff')
+      expect(admins(id)).toBeNull()
+      // It was used before, so moving on again remembers it.
+      to(id, 'C')
+      expect(admins(id)).toEqual(['Staff'])
+    })
+
     it('keeps them while the role is cleared', () => {
       const id = seed()
       to(id, 'B')
-      begin(id)
+      use(id)
       to(id, null)
       to(id, 'C')
       expect(admins(id)).toEqual(['Staff', 'B'])
@@ -273,81 +296,83 @@ describe.each<Path>(['save', 'settings'])(
       bind('guild-2')
       const id = seed({ discordServerId: 'guild-1' })
       to(id, 'B')
-      begin(id)
+      use(id)
       change(path, id, { discordServerId: 'guild-2' })
       expect(admins(id)).toBeNull()
       to(id, 'C')
+      expect(admins(id)).toBeNull()
+      use(id)
       to(id, 'D')
-      expect(admins(id)).toEqual(['B'])
+      expect(admins(id)).toEqual(['C'])
     })
   }
 )
 
-describe('markRoleTransferBegun and clearPendingRole', () => {
-  const read = (current: string | null) => ({ pending: ['Staff'], current })
-  const mark = (courseId: string, current: string | null, org?: string) =>
-    courses.markRoleTransferBegun(
-      org ?? organizationId,
-      courseId,
-      'admins',
-      read(current),
-      testDb.db
-    )
-  const clear = (courseId: string, current: string | null, org?: string) =>
-    courses.clearPendingRole(
-      org ?? organizationId,
-      courseId,
-      'admins',
-      read(current),
-      testDb.db
-    )
+describe('markRoleUsed', () => {
+  const flag = (courseId: string) =>
+    courses.getCourse(organizationId, courseId, testDb.db)!.adminsRoleUsed
 
   it.each([
-    ['mark', mark],
-    ['clear', clear],
-  ])('%s only while both names are the ones read', (_name, act) => {
-    const id = seed()
-    change('save', id, { adminsRole: 'Tutors' })
-
-    expect(act(id, 'Mentors')).toBe(false)
-    expect(act(id, null)).toBe(false)
-    expect(act(id, 'Tutors', randomUUID())).toBe(false)
-    expect(courses.getCourse(organizationId, id, testDb.db)).toMatchObject({
-      pendingAdminsRoles: ['Staff'],
-      adminsRoleTransferBegun: false,
-    })
-    expect(act(id, 'Tutors')).toBe(true)
-  })
-
-  it.each([
-    ['mark', courses.markRoleTransferBegun],
-    ['clear', courses.clearPendingRole],
-  ])('%s only while the remembered names are the ones read', (_name, act) => {
-    const id = seed()
-    change('save', id, { adminsRole: 'Tutors' })
+    ['name', { name: 'Tutors', discordServerId: 'guild-1' }, undefined],
+    ['server', { name: 'Staff', discordServerId: 'guild-2' }, undefined],
+    ['unnamed server', { name: 'Staff', discordServerId: null }, undefined],
+    [
+      'organization',
+      { name: 'Staff', discordServerId: 'guild-1' },
+      randomUUID(),
+    ],
+  ])('writes nothing for another %s', (_case, read, org) => {
+    bind('guild-1')
+    const id = seed({ discordServerId: 'guild-1' }, false)
 
     expect(
-      act(
-        organizationId,
-        id,
-        'admins',
-        { pending: ['Staff', 'Other'], current: 'Tutors' },
-        testDb.db
-      )
+      courses.markRoleUsed(org ?? organizationId, id, 'admins', read, testDb.db)
     ).toBe(false)
-    expect(admins(id)).toEqual(['Staff'])
+    expect(flag(id)).toBe(false)
   })
 
-  it('a cleared change leaves nothing begun', () => {
+  it('is forgotten when the name changes, and by a new course', () => {
+    const id = seed({}, false)
+    expect(flag(id)).toBe(false)
+    use(id)
+    expect(flag(id)).toBe(true)
+
+    change('save', id, { adminsRole: 'Tutors' })
+
+    expect(flag(id)).toBe(false)
+  })
+})
+
+describe('clearPendingRole', () => {
+  const clear = (
+    courseId: string,
+    read: { pending: string[]; current: string | null },
+    org = organizationId
+  ) => courses.clearPendingRole(org, courseId, 'admins', read, testDb.db)
+
+  it('clears only while the names are the ones read', () => {
     const id = seed()
     change('save', id, { adminsRole: 'Tutors' })
-    mark(id, 'Tutors')
+    const read = { pending: ['Staff'], current: 'Tutors' }
 
-    clear(id, 'Tutors')
+    expect(clear(id, { ...read, current: 'Mentors' })).toBe(false)
+    expect(clear(id, { ...read, current: null })).toBe(false)
+    expect(clear(id, { ...read, pending: ['Staff', 'Other'] })).toBe(false)
+    expect(clear(id, read, randomUUID())).toBe(false)
+    expect(admins(id)).toEqual(['Staff'])
+    expect(clear(id, read)).toBe(true)
+    expect(admins(id)).toBeNull()
+  })
 
-    expect(courses.getCourse(organizationId, id, testDb.db)).toMatchObject({
-      pendingAdminsRoles: null,
-      adminsRoleTransferBegun: false,
-    })
+  it('leaves the current name used', () => {
+    const id = seed()
+    change('save', id, { adminsRole: 'Tutors' })
+    use(id)
+
+    clear(id, { pending: ['Staff'], current: 'Tutors' })
+
+    expect(
+      courses.getCourse(organizationId, id, testDb.db)!.adminsRoleUsed
+    ).toBe(true)
   })
 })

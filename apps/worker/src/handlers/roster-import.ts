@@ -198,6 +198,7 @@ import {
   type UnresolvedRoleEntry,
 } from '@bloombot/discord-rest'
 
+import { recordRoleUse, refuseSwappedRoles } from './role-changes.js'
 import { studentCategoryNumber } from './student-categories.js'
 
 type CourseWithCategories = NonNullable<ReturnType<typeof courses.getCourse>>
@@ -1534,6 +1535,8 @@ export function createRosterImportHandler(
       )
     }
     const guildId = serverResolution.binding.serverId
+    // SRV-17 — this run grants the admins role on student channels.
+    refuseSwappedRoles(course, 'roster.import')
 
     const { rows, parseErrors } = parseRosterRows(payload.csvText)
 
@@ -1596,6 +1599,10 @@ export function createRosterImportHandler(
           }
         }
       }
+    }
+    // SRV-17 — recorded before any write below can grant it.
+    if (adminsRoleId !== undefined) {
+      recordRoleUse(course, 'admins', context, 'roster.import')
     }
 
     const categoryStates = loadStudentCategoryStates(

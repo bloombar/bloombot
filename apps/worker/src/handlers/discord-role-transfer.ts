@@ -5,8 +5,8 @@
  * ones: a change not yet applied, or only partly, is remembered through later
  * changes (`repos/courses.ts#pendingRole`).
  *
- *  - Before the first write for a role, it is recorded that the new one may now
- *    hold that access.
+ *  - The scaffold, which runs first, has recorded the new role as used
+ *    (`role-changes.ts`), so a later change moves what this one gave it.
  *  - Only those roles' own overwrites on those channels are touched: never
  *    `@everyone`, a member, the bot or another role, and no role is deleted,
  *    renamed or given to anyone.
@@ -16,6 +16,8 @@
  *    where it stopped.
  *  - A category another course also lists is left alone, as is another
  *    course's student channel.
+ *  - The new students role is never let into a channel listed as admins-only:
+ *    an old students role may be a staff role, named there by mistake.
  *
  * The report and any error carry counts and the course's own category names,
  * never a channel's name: it may be a student's.
@@ -34,6 +36,7 @@ import {
   describeDiscordError,
   DiscordRequestError,
   normalizeChannelName,
+  overwriteAllowsView,
   type DiscordChannel,
 } from '@bloombot/discord-rest'
 import type { JobContext } from '@bloombot/jobs'
@@ -82,6 +85,20 @@ export interface RoleTransferReport {
   stopped: boolean
   /** A role change is still waiting for a sync. */
   pending: boolean
+  /**
+   * Whether the server's channels were searched for an old role. Only those the
+   * bot can see are listed, so any others were neither changed nor counted.
+   */
+  checked: boolean
+  /** Recorded student channels not listed: deleted, or hidden from the bot. */
+  unreachableChannels: number
+  /**
+   * Listed admins-only channels left unchanged for the students role, because
+   * an old students role can view there and may be a staff role.
+   */
+  adminsOnlyChannels: number
+  /** Categories left unchanged for the students role for the same reason. */
+  adminsOnlyCategories: string[]
 }
 
 interface RoleChange {
@@ -112,29 +129,6 @@ function pendingChanges(course: Course): RoleChange[] {
   return changes
 }
 
-/**
- * Refuses, for good, a change in which a name one role had is, or was, the
- * other's (swapped names, or the students' old role made the admins'): moving
- * it would take from one group what it should have, or hand it to the other.
- */
-export function refuseSwappedRoles(course: Course): void {
-  const admins = course.pendingAdminsRoles ?? []
-  const students = course.pendingStudentsRoles ?? []
-  const among = (name: string, others: (string | null)[]) =>
-    others.some((other) => other !== null && isSameRoleName(name, other))
-  if (
-    admins.some((name) => among(name, [course.studentsRole, ...students])) ||
-    students.some((name) => among(name, [course.adminsRole]))
-  ) {
-    throw Object.assign(
-      new Error(
-        'discordServers.sync: an old name of one role is, or was, the name of the other, so their access cannot be moved safely. Change the roles back to their earlier names and save. Then change one role at a time, syncing after each change; to swap two names, give one role a temporary name first, not an empty one, because clearing a role keeps its old name waiting.'
-      ),
-      { permanent: true }
-    )
-  }
-}
-
 /** Whether a changed role waits for a sync. */
 export function hasPendingRole(course: Course): boolean {
   return pendingChanges(course).length > 0
@@ -159,7 +153,7 @@ export function refuseAmbiguousRoles(
   if (ambiguous !== undefined) {
     throw Object.assign(
       new Error(
-        `discordServers.sync: more than one role in the Discord server is named “${ambiguous.trim()}”, so it is not clear whose access to move. Rename or delete one of them, then sync again.`
+        `discordServers.sync: more than one role in the Discord server is named “${ambiguous.trim()}”, so it is not clear whose access to move. Keep the one the course’s channels use, rename or delete the other, then sync again.`
       ),
       { permanent: true }
     )
@@ -192,28 +186,18 @@ class Overtaken extends Error {}
  * Moves the access of every changed role. `undefined` when no change is
  * pending. `finish` forgets the changes that are fully applied; the caller
  * calls it once nothing that follows can still fail.
- * `formerStudentsRoleIds` are the students' old roles, which may still have
- * access wherever it was not moved.
  */
 export async function transferRoleAccess(
   deps: RoleTransferDependencies,
   run: ScaffoldRun,
   rawPayload: unknown,
   context: JobContext
-): Promise<
-  | {
-      report: RoleTransferReport
-      finish: () => void
-      formerStudentsRoleIds: string[]
-    }
-  | undefined
-> {
+): Promise<{ report: RoleTransferReport; finish: () => void } | undefined> {
   const { course, guildId, roles } = run
   const { organizationId, db } = context
   const changes = pendingChanges(course)
   if (changes.length === 0) return undefined
-  // A save or a Discord role may have changed since the caller's checks.
-  refuseSwappedRoles(course)
+  // A Discord role may have changed since the caller's check.
   refuseAmbiguousRoles(course, roles)
 
   const report: RoleTransferReport = {
@@ -225,11 +209,15 @@ export async function transferRoleAccess(
     newRoleMissing: [],
     stopped: false,
     pending: true,
+    checked: false,
+    unreachableChannels: 0,
+    adminsOnlyChannels: 0,
+    adminsOnlyCategories: [],
   }
   /** Changes with nothing left to do once every write below has succeeded. */
   const settled: RoleChange[] = []
   /** `from` is earliest first: where several have access, the first is copied. */
-  const moves: { change: RoleChange; from: string[]; to: string }[] = []
+  const moves: { role: CourseRole; from: string[]; to: string }[] = []
   for (const change of changes) {
     const to = change.role === 'admins' ? run.adminsRoleId : run.studentsRoleId
     const found = change.pending.flatMap(
@@ -244,7 +232,7 @@ export async function transferRoleAccess(
         report.newRoleMissing.push(change.role)
         continue
       }
-      moves.push({ change, from, to })
+      moves.push({ role: change.role, from, to })
     }
     settled.push(change)
   }
@@ -317,23 +305,12 @@ export async function transferRoleAccess(
     }
   }
 
-  /** Records, before the first write for a role, that it may now hold access. */
-  const begun = new Set<CourseRole>()
-  const begin = (change: RoleChange) => {
-    if (begun.has(change.role)) return
-    if (
-      !courses.markRoleTransferBegun(
-        organizationId,
-        course.id,
-        change.role,
-        change,
-        db
-      )
-    ) {
-      throw new Overtaken()
-    }
-    begun.add(change.role)
-  }
+  /**
+   * Where moving the students role could open an admins-only channel: that
+   * channel itself, or a category one takes its access from. Filled once the
+   * server is read.
+   */
+  const keptFromStudents = new Set<string>()
 
   /** Every changed role's access on one category or channel. */
   const transferOne = async (target: DiscordChannel): Promise<void> => {
@@ -341,15 +318,33 @@ export async function transferRoleAccess(
     const overwrites = target.permissionOverwrites ?? []
     let changed = false
     let refused = false
-    for (const { change, from, to } of moves) {
+    for (const { role, from, to } of moves) {
       const held = from.flatMap(
         (id) =>
           overwrites.find((entry) => entry.type === 0 && entry.id === id) ?? []
       )
       const [first] = held
       if (!first) continue
+      // Neither granted nor removed, and not held pending: it would never end.
+      if (
+        role === 'students' &&
+        keptFromStudents.has(target.id) &&
+        held.some(overwriteAllowsView)
+      ) {
+        if (isCategory) {
+          // The course's own spelling, as for a skipped category.
+          const listed = course.categories.find(
+            (entry) =>
+              normalizeCategoryName(entry.name) ===
+              normalizeCategoryName(target.name)
+          )
+          report.adminsOnlyCategories.push(listed?.name ?? target.name)
+        } else {
+          report.adminsOnlyChannels += 1
+        }
+        continue
+      }
       requireUnchanged()
-      begin(change)
       // The new role's own overwrite, if it has one, is left as it is.
       if (!overwrites.some((entry) => entry.id === to)) {
         const granted = await write(() =>
@@ -442,6 +437,12 @@ export async function transferRoleAccess(
         db
       )
     )
+    report.checked = true
+    // Not held pending: a deleted channel would then never let it finish.
+    const listedIds = new Set(guild.map((channel) => channel.id))
+    report.unreachableChannels = [...recorded].filter(
+      (id) => !listedIds.has(id)
+    ).length
     const channels = guild.filter((channel) => {
       if (channel.type === CHANNEL_TYPE_GUILD_CATEGORY) return false
       if (recorded.has(channel.id)) return true
@@ -459,6 +460,59 @@ export async function transferRoleAccess(
       if (holdsOldRole(channel)) report.skippedChannels += 1
       return false
     })
+
+    /** Whether the course lists `channel` as admins-only in `category`. */
+    const listedAdminsOnly = (
+      category: DiscordChannel,
+      channel: DiscordChannel
+    ) =>
+      course.categories.some(
+        (listed) =>
+          normalizeCategoryName(listed.name) ===
+            normalizeCategoryName(category.name) &&
+          listed.channels.some(
+            (entry) =>
+              entry.adminsOnly &&
+              normalizeChannelName(entry.name) ===
+                normalizeChannelName(channel.name)
+          )
+      )
+    // Discord changes a category's synced children with it, and a channel that
+    // differs now may be equal by the time the category is written, after this
+    // job or an earlier one has moved the admins role on one of the two. So
+    // the admins roles are left out of the comparison, as is the bot's entry,
+    // which the scaffold repairs. The students roles are not: the move never
+    // gives a kept channel one it lacks, and every channel beside an ordinary
+    // category differs from it by exactly that.
+    const settling = new Set([
+      run.botUserId,
+      run.adminsRoleId,
+      ...(course.pendingAdminsRoles ?? []).map((name) =>
+        resolveRoleId(roles, name)
+      ),
+    ])
+    const access = (channel: DiscordChannel) =>
+      (channel.permissionOverwrites ?? [])
+        .filter((o) => !settling.has(o.id))
+        .map((o) => `${o.id}:${o.type}:${o.allow}:${o.deny}`)
+        .sort()
+        .join()
+    for (const category of guild) {
+      if (category.type !== CHANNEL_TYPE_GUILD_CATEGORY) continue
+      for (const channel of guild) {
+        if (channel.parentId !== category.id) continue
+        if (!listedAdminsOnly(category, channel)) continue
+        keptFromStudents.add(channel.id)
+        // With no overwrites of its own, or synced with its category or liable
+        // to become so, a change to the category reaches it.
+        if (
+          !channel.permissionOverwrites?.length ||
+          access(channel) === access(category)
+        ) {
+          keptFromStudents.add(category.id)
+        }
+      }
+    }
 
     try {
       // Categories last: Discord carries a category's change into the channels
@@ -504,8 +558,5 @@ export async function transferRoleAccess(
     )
   }
 
-  const formerStudentsRoleIds = (course.pendingStudentsRoles ?? []).flatMap(
-    (name) => resolveRoleId(roles, name) ?? []
-  )
-  return { report, finish, formerStudentsRoleIds }
+  return { report, finish }
 }

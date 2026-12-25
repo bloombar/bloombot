@@ -1,8 +1,8 @@
 {
   "version": "6",
   "dialect": "sqlite",
-  "id": "14b1c94b-e292-4a1f-82d6-d2156dc16a38",
-  "prevId": "80201477-f350-46a5-b18c-88ef95583624",
+  "id": "9fb2e47a-c79a-4b76-90db-b97f9aa5280c",
+  "prevId": "d46b6800-e591-40e1-b0b5-e58758a6f213",
   "tables": {
     "accounts": {
       "name": "accounts",
@@ -1661,16 +1661,16 @@
           "notNull": false,
           "autoincrement": false
         },
-        "admins_role_transfer_begun": {
-          "name": "admins_role_transfer_begun",
+        "admins_role_used": {
+          "name": "admins_role_used",
           "type": "integer",
           "primaryKey": false,
           "notNull": true,
           "autoincrement": false,
           "default": false
         },
-        "students_role_transfer_begun": {
-          "name": "students_role_transfer_begun",
+        "students_role_used": {
+          "name": "students_role_used",
           "type": "integer",
           "primaryKey": false,
           "notNull": true,

@@ -316,24 +316,21 @@ export const courses = sqliteTable(
     studentsRole: text('students_role'),
     // SRV-17 — per role, the earlier names whose channel access a Discord sync
     // has yet to move to the current one, earliest remembered first; `null`
-    // when there are none. `…TransferBegun` says the current name may already
-    // hold some of that access, so that it is remembered too if the role moves
-    // on again. Written by `repos/courses.ts` alone: a save adds names
-    // (`pendingRole`), a sync marks its start and clears.
+    // when there are none. Written by `repos/courses.ts` alone: a save adds
+    // names (`pendingRole`), jobs mark a role used and a sync clears.
     pendingAdminsRoles: text('pending_admins_roles', { mode: 'json' }).$type<
       string[]
     >(),
     pendingStudentsRoles: text('pending_students_roles', {
       mode: 'json',
     }).$type<string[]>(),
-    adminsRoleTransferBegun: integer('admins_role_transfer_begun', {
-      mode: 'boolean',
-    })
+    // Whether the role's current name has been, or is about to be, given access
+    // on Discord for this course. Only such a name is remembered when the role
+    // changes.
+    adminsRoleUsed: integer('admins_role_used', { mode: 'boolean' })
       .notNull()
       .default(false),
-    studentsRoleTransferBegun: integer('students_role_transfer_begun', {
-      mode: 'boolean',
-    })
+    studentsRoleUsed: integer('students_role_used', { mode: 'boolean' })
       .notNull()
       .default(false),
     // CFG-2 / D-3 — answering settings. All nullable, and nullable means "not

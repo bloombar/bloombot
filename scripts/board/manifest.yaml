@@ -5365,7 +5365,7 @@
   section: §21 Server Scaffolding on the Platform
   family: SRV
   phase: 56
-  status: In review
+  status: Done
   review: false
 - id: WEB-87
   title: The course editor shows a role change waiting for a sync, and what a sync
@@ -5383,7 +5383,7 @@
   section: §51 Courses Without Discord
   family: WEB
   phase: 56
-  status: In review
+  status: Done
   review: false
 - id: PORT-9
   title: A course file carries channel permissions

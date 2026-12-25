@@ -5346,16 +5346,16 @@
   review: false
 - id: SRV-17
   title: A sync carries a changed admins or students role to Discord
-  full: "When a save changes a course's admins or students role, by any route, the
-    name the role had is remembered until a sync has applied the change. A later
-    change before then keeps the first name; changing back to it forgets it, as
-    does a change of the course's Discord server. Names that differ only by case
-    or surrounding space are the same. A new, duplicated or imported course has
-    none. The next sync (SRV-14) then, for each category the course lists and
-    every channel in it (unlisted, private and students' channels included), and
-    for the course's recorded student channels elsewhere in the server: where
-    the old role has its own permissions, gives the new role the same allow and
-    deny, and only…"
+  full: When a save changes a course's admins or students role, by any route, the
+    name the role had is remembered until a sync has applied the change. Names
+    that differ only by case or surrounding space are the same. A new,
+    duplicated or imported course has none. Each role keeps every earlier name
+    that may still have access to move. Before its first write for a role, a
+    sync records that it has begun giving the current name that access, only if
+    both names are still the ones it read. A name so recorded, or one that was
+    itself an earlier name, is remembered when the role changes again; any other
+    name saved in between is not, since no sync ever gave it that access.
+    Changing back to an earlier name…
   section: §21 Server Scaffolding on the Platform
   family: SRV
   phase: 56

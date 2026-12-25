@@ -15018,17 +15018,25 @@ channels kept the old role's permissions.
 
 **Choice.**
 
-- **The old name is stored** (`courses.pending_admins_role`, `pending_students_role`), by the two repository
-  writers of an existing course, so every route records it. The first unapplied name is kept; changing back, or a
-  change of Discord server (off and on included), forgets it. Naming the only server where none was named is not
+- **The old names are stored** per role (`courses.pending_admins_roles`, `pending_students_roles`: JSON lists,
+  earliest remembered first), by the two repository writers of an existing course, so every route records them. A
+  change of Discord server (off and on included) forgets them. Naming the only server where none was named is not
   a change. The columns are read like any other, so `courses.get` returns them.
+- **One flag per role says a transfer has begun** (`…_role_transfer_begun`), set by compare-and-set before the
+  role's first write. Without it a change after a partial move would strand the middle name's access; with every
+  saved name remembered instead, a typo naming an unrelated role would have that role's own access taken. A save
+  remembers the name it replaces if the list is empty or the flag is set. A name that was on the list and becomes
+  current keeps the flag set, since it still holds what was never moved. A refused or failed first write still
+  counts as begun.
 - **The sync moves overwrites, not members or roles.** Grant first, remove after. Channels go before their
   categories, because Discord carries a category's permission change into channels still synced with it.
 - **Every category of a listed name is moved**, as the bot answers in each of them.
 - **Another course's category is left alone**, so a copy of last term's course with new roles does not take over
   last term's channels. A skipped category does not keep the change pending.
-- **A swapped name is refused**, since moving it would take one group's access or give it to the other. So is a
-  pair of roles that shared one old name (possible only for courses saved before SRV-11).
+- **Where several old roles have access in one place**, the new role copies the earliest remembered one and all
+  are removed. Bits are not merged.
+- **A swapped name is refused**, since moving it would take one group's access or give it to the other: any
+  remembered name of one role against the other's current and remembered names.
 - **The change is forgotten last**, by compare-and-set on the old and current names, after everything else in the
   job has succeeded. The places moved are kept in the job payload, so a retry's counts include them.
 - **A refusal keeps the change pending.** So does a missing new role. `401` is not counted as a refusal: it is
@@ -15041,10 +15049,17 @@ channels kept the old role's permissions.
 
 - **Roles changed before this shipped** have no stored old name. Workaround: save the old name, then save the new
   one, then sync.
-- **A second change after a sync that only partly finished** keeps the first name, so places already moved to the
-  middle name are not moved again; changing back to the first name forgets the change with places still on the new
-  one. Syncing before changing again, or saving each name in turn and syncing, avoids this.
-- **A skipped category is not retried** once the change is forgotten; the same workaround applies after the other
-  course is deleted.
+- **A skipped category is not retried** once the change is forgotten. After the other course is deleted: save the
+  old name, save the new one, sync.
+- **A place the bot cannot see** (an unlisted private channel, say) is refused on every sync, so the change stays
+  pending until somebody gives the bot access there.
+- **A new role's existing permissions are not widened**: where it already has its own (from roster import, say),
+  whatever more the old role had there is dropped with it.
+- **A failure while scaffolding stops the sync before any access moves**, a permanent one (a full category)
+  included.
+- **A role that only scaffolding or roster import used keeps what they gave it** if the role changes again before
+  a sync has begun a transfer to it.
+- **Once a transfer to a role has begun, a later change moves all of that role's access on the course's
+  channels**, including what it had there before.
 - Channel permissions are not recorded or exported, declared admins-only is not applied to existing channels, and
   no role is renamed.

@@ -86,7 +86,7 @@ function roleSentences({
   }
   for (const category of skippedCategories) {
     sentences.push(
-      `Access in “${category}” was left as it was, because another course lists that category too.`
+      `Access in “${category}” was not changed, because another course lists that category too.`
     )
   }
   if (skippedChannels > 0) {

@@ -1,7 +1,7 @@
 {
   "version": "6",
   "dialect": "sqlite",
-  "id": "600a78d9-3929-4653-b628-dc8f63081b5e",
+  "id": "80201477-f350-46a5-b18c-88ef95583624",
   "prevId": "6b36562d-a0ab-42f6-8719-5f7a5c54bf17",
   "tables": {
     "accounts": {
@@ -1633,19 +1633,35 @@
           "notNull": false,
           "autoincrement": false
         },
-        "pending_admins_role": {
-          "name": "pending_admins_role",
+        "pending_admins_roles": {
+          "name": "pending_admins_roles",
           "type": "text",
           "primaryKey": false,
           "notNull": false,
           "autoincrement": false
         },
-        "pending_students_role": {
-          "name": "pending_students_role",
+        "pending_students_roles": {
+          "name": "pending_students_roles",
           "type": "text",
           "primaryKey": false,
           "notNull": false,
           "autoincrement": false
+        },
+        "admins_role_transfer_begun": {
+          "name": "admins_role_transfer_begun",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false,
+          "default": false
+        },
+        "students_role_transfer_begun": {
+          "name": "students_role_transfer_begun",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false,
+          "default": false
         },
         "prompt_id": {
           "name": "prompt_id",

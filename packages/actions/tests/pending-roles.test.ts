@@ -56,7 +56,7 @@ async function changed() {
 }
 
 const pendingAdmins = (courseId: string) =>
-  courses.getCourse(organizationId, courseId, testDb.db)!.pendingAdminsRole
+  courses.getCourse(organizationId, courseId, testDb.db)!.pendingAdminsRoles
 
 describe('pending role changes', () => {
   it('are recorded by courses.save and reported by courses.get', async () => {
@@ -64,8 +64,8 @@ describe('pending role changes', () => {
 
     const read = await dispatch(getCourseAction, { courseId: id }, context())
 
-    expect(read.pendingAdminsRole).toBe('staff')
-    expect(read.pendingStudentsRole).toBeNull()
+    expect(read.pendingAdminsRoles).toEqual(['staff'])
+    expect(read.pendingStudentsRoles).toBeNull()
   })
 
   it('are recorded by courses.updateSettings', async () => {
@@ -80,8 +80,8 @@ describe('pending role changes', () => {
     expect(
       courses.getCourse(organizationId, created.id, testDb.db)
     ).toMatchObject({
-      pendingAdminsRole: null,
-      pendingStudentsRole: 'pupils',
+      pendingAdminsRoles: null,
+      pendingStudentsRoles: ['pupils'],
     })
   })
 

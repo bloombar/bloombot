@@ -1,9 +1,13 @@
 /**
  * SRV-17: when a course's admins or students role has been changed, the sync
  * gives the new role the access the old one has on the course's categories and
- * channels, then removes the old role's access there.
+ * channels, then removes the old role's access there. There may be several old
+ * ones: a change not yet applied, or only partly, is remembered through later
+ * changes (`repos/courses.ts#pendingRole`).
  *
- *  - Only the two roles' own overwrites on those channels are touched: never
+ *  - Before the first write for a role, it is recorded that the new one may now
+ *    hold that access.
+ *  - Only those roles' own overwrites on those channels are touched: never
  *    `@everyone`, a member, the bot or another role, and no role is deleted,
  *    renamed or given to anyone.
  *  - The new role is granted first and the old overwrite removed only once
@@ -82,7 +86,8 @@ export interface RoleTransferReport {
 
 interface RoleChange {
   role: CourseRole
-  pending: string
+  /** The earlier names, earliest remembered first. */
+  pending: string[]
   current: string | null
 }
 
@@ -90,17 +95,17 @@ type Course = ScaffoldRun['course']
 
 function pendingChanges(course: Course): RoleChange[] {
   const changes: RoleChange[] = []
-  if (course.pendingAdminsRole !== null) {
+  if (course.pendingAdminsRoles?.length) {
     changes.push({
       role: 'admins',
-      pending: course.pendingAdminsRole,
+      pending: course.pendingAdminsRoles,
       current: course.adminsRole,
     })
   }
-  if (course.pendingStudentsRole !== null) {
+  if (course.pendingStudentsRoles?.length) {
     changes.push({
       role: 'students',
-      pending: course.pendingStudentsRole,
+      pending: course.pendingStudentsRoles,
       current: course.studentsRole,
     })
   }
@@ -108,23 +113,22 @@ function pendingChanges(course: Course): RoleChange[] {
 }
 
 /**
- * Refuses, for good, a change in which one role's old name is the course's
- * other role (swapped names, or the students' old role made the admins'):
- * moving it would take from one group what it should have, or hand it to the
- * other. Two roles that shared their old name are refused too.
+ * Refuses, for good, a change in which a name one role had is, or was, the
+ * other's (swapped names, or the students' old role made the admins'): moving
+ * it would take from one group what it should have, or hand it to the other.
  */
 export function refuseSwappedRoles(course: Course): void {
-  const { pendingAdminsRole, pendingStudentsRole } = course
-  const same = (a: string | null, b: string | null) =>
-    a !== null && b !== null && isSameRoleName(a, b)
+  const admins = course.pendingAdminsRoles ?? []
+  const students = course.pendingStudentsRoles ?? []
+  const among = (name: string, others: (string | null)[]) =>
+    others.some((other) => other !== null && isSameRoleName(name, other))
   if (
-    same(pendingAdminsRole, course.studentsRole) ||
-    same(pendingStudentsRole, course.adminsRole) ||
-    same(pendingAdminsRole, pendingStudentsRole)
+    admins.some((name) => among(name, [course.studentsRole, ...students])) ||
+    students.some((name) => among(name, [course.adminsRole]))
   ) {
     throw Object.assign(
       new Error(
-        'discordServers.sync: the old name of one role is now used by the other, so their access cannot be moved safely. Change the roles back and save, then change one role at a time and sync in between.'
+        'discordServers.sync: an old name of one role is, or was, the name of the other, so their access cannot be moved safely. Change the roles back and save, then change one role at a time and sync in between.'
       ),
       { permanent: true }
     )
@@ -183,18 +187,22 @@ export async function transferRoleAccess(
   }
   /** Changes with nothing left to do once every write below has succeeded. */
   const settled: RoleChange[] = []
-  const moves: { from: string; to: string }[] = []
+  /** `from` is earliest first: where several have access, the first is copied. */
+  const moves: { change: RoleChange; from: string[]; to: string }[] = []
   for (const change of changes) {
-    const from = resolveRoleId(roles, change.pending)
     const to = change.role === 'admins' ? run.adminsRoleId : run.studentsRoleId
+    const found = change.pending.flatMap(
+      (name) => resolveRoleId(roles, name) ?? []
+    )
     // `@everyone` shares the guild's id and is never moved or removed.
-    if (from === undefined || from === guildId) {
+    const from = found.filter((id) => id !== guildId && id !== to)
+    if (from.length === 0) {
       report.oldRoleMissing.push(change.role)
     } else if (to === undefined) {
       report.newRoleMissing.push(change.role)
       continue
-    } else if (from !== to) {
-      moves.push({ from, to })
+    } else {
+      moves.push({ change, from, to })
     }
     settled.push(change)
   }
@@ -217,8 +225,10 @@ export async function transferRoleAccess(
       now.discordServerId !== course.discordServerId ||
       now.adminsRole !== course.adminsRole ||
       now.studentsRole !== course.studentsRole ||
-      now.pendingAdminsRole !== course.pendingAdminsRole ||
-      now.pendingStudentsRole !== course.pendingStudentsRole ||
+      JSON.stringify(now.pendingAdminsRoles) !==
+        JSON.stringify(course.pendingAdminsRoles) ||
+      JSON.stringify(now.pendingStudentsRoles) !==
+        JSON.stringify(course.pendingStudentsRoles) ||
       !discordServers.getActiveDiscordServerBinding(organizationId, guildId, db)
     ) {
       throw new Overtaken()
@@ -265,24 +275,46 @@ export async function transferRoleAccess(
     }
   }
 
+  /** Records, before the first write for a role, that it may now hold access. */
+  const begun = new Set<CourseRole>()
+  const begin = (change: RoleChange) => {
+    if (begun.has(change.role)) return
+    if (
+      !courses.markRoleTransferBegun(
+        organizationId,
+        course.id,
+        change.role,
+        change,
+        db
+      )
+    ) {
+      throw new Overtaken()
+    }
+    begun.add(change.role)
+  }
+
   /** Every changed role's access on one category or channel. */
   const transferOne = async (target: DiscordChannel): Promise<void> => {
     const isCategory = target.type === CHANNEL_TYPE_GUILD_CATEGORY
     const overwrites = target.permissionOverwrites ?? []
     let changed = false
     let refused = false
-    for (const { from, to } of moves) {
-      const old = overwrites.find(
-        (entry) => entry.type === 0 && entry.id === from
+    for (const { change, from, to } of moves) {
+      const held = from.flatMap(
+        (id) =>
+          overwrites.find((entry) => entry.type === 0 && entry.id === id) ?? []
       )
-      if (!old) continue
+      const [first] = held
+      if (!first) continue
+      requireUnchanged()
+      begin(change)
       // The new role's own overwrite, if it has one, is left as it is.
       if (!overwrites.some((entry) => entry.id === to)) {
         const granted = await write(() =>
           deps.discordRestClient.putChannelPermissionOverwrite(
             deps.botToken,
             target.id,
-            { id: to, type: 0, allow: old.allow, deny: old.deny }
+            { id: to, type: 0, allow: first.allow, deny: first.deny }
           )
         )
         if (granted === 'gone') return
@@ -291,15 +323,17 @@ export async function transferRoleAccess(
           continue
         }
       }
-      const removed = await write(() =>
-        deps.discordRestClient.deleteChannelPermissionOverwrite(
-          deps.botToken,
-          target.id,
-          from
+      for (const old of held) {
+        const removed = await write(() =>
+          deps.discordRestClient.deleteChannelPermissionOverwrite(
+            deps.botToken,
+            target.id,
+            old.id
+          )
         )
-      )
-      if (removed === 'refused') refused = true
-      else changed = true
+        if (removed === 'refused') refused = true
+        else changed = true
+      }
     }
     if (refused) report.refused[isCategory ? 'categories' : 'channels'] += 1
     if (changed) {
@@ -327,7 +361,7 @@ export async function transferRoleAccess(
     )
     const holdsOldRole = (channel: DiscordChannel) =>
       (channel.permissionOverwrites ?? []).some((entry) =>
-        moves.some(({ from }) => entry.type === 0 && entry.id === from)
+        moves.some(({ from }) => entry.type === 0 && from.includes(entry.id))
       )
 
     // A listed name covers every category of that name, as routing does.
@@ -420,8 +454,7 @@ export async function transferRoleAccess(
     }
     const now = courses.getCourse(organizationId, course.id, db)
     report.pending = Boolean(
-      now &&
-      (now.pendingAdminsRole !== null || now.pendingStudentsRole !== null)
+      now?.pendingAdminsRoles ?? now?.pendingStudentsRoles
     )
   }
 

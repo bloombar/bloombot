@@ -277,10 +277,10 @@ export interface CourseSummary {
   // does not attempt role-based identification for it.
   adminsRole: string | null
   studentsRole: string | null
-  // SRV-17 — a role's former name, while a saved change to it has not been
+  // SRV-17 — a role's earlier names, while a saved change to it has not been
   // applied to Discord by a sync. Absent from an API older than this.
-  pendingAdminsRole?: string | null
-  pendingStudentsRole?: string | null
+  pendingAdminsRoles?: string[] | null
+  pendingStudentsRoles?: string[] | null
   promptId: string | null
   instructions: string | null
   model: string | null

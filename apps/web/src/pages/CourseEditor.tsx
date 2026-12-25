@@ -496,7 +496,7 @@ function blankForm() {
 
 /** SRV-17 — whether either role's saved change still waits for a sync. */
 function isRolePending(course: Course): boolean {
-  return Boolean(course.pendingAdminsRole ?? course.pendingStudentsRole)
+  return Boolean(course.pendingAdminsRoles ?? course.pendingStudentsRoles)
 }
 
 function formFromCourse(course: Course) {

@@ -662,7 +662,7 @@ describe('CourseEditor: Sync with Discord (WEB-84)', () => {
 })
 
 describe('CourseEditor: a changed role (WEB-87)', () => {
-  const PENDING = { ...COURSE, pendingStudentsRole: 'pupils' }
+  const PENDING = { ...COURSE, pendingStudentsRoles: ['pupils'] }
   const note = () => screen.queryByText(/has not reached Discord yet/)
 
   const transfer = (overrides: Record<string, unknown> = {}) => ({
@@ -754,7 +754,7 @@ describe('CourseEditor: a changed role (WEB-87)', () => {
     )
 
     expect(line).toContain(
-      'Access in “Week 1” was left as it was, because another course lists that category too.'
+      'Access in “Week 1” was not changed, because another course lists that category too.'
     )
     expect(line).toContain('2 channels belonging to another course’s students.')
     expect(line).toContain('Discord refused the change in 1 channel.')

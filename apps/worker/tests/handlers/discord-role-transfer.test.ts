@@ -112,7 +112,7 @@ const stored = (seeded: Seeded) =>
 
 const pending = (seeded: Seeded) => {
   const course = stored(seeded)
-  return [course.pendingAdminsRole, course.pendingStudentsRole]
+  return [course.pendingAdminsRoles, course.pendingStudentsRoles]
 }
 
 /** Saves new role names, as the editor would. */
@@ -464,7 +464,7 @@ describe('discordServers.sync: a changed role (SRV-17)', () => {
     )
 
     expect(overwriteWrites()).toEqual([])
-    expect(pending(seeded)).toEqual([null, 'course-students'])
+    expect(pending(seeded)).toEqual([null, ['course-students']])
   })
 
   it("leaves a category another course also lists, but not this course's student channel in it", async () => {
@@ -564,16 +564,16 @@ describe('discordServers.sync: a changed role (SRV-17)', () => {
     })
 
     expect(discordServer.writeRequests()).toEqual([])
-    expect(pending(seeded)).toEqual(['course-admins', 'course-students'])
+    expect(pending(seeded)).toEqual([['course-admins'], ['course-students']])
   })
 
   it('refuses two roles that had one name', async () => {
     const seeded = seed()
     testDb.db.$client
       .prepare(
-        'update courses set pending_admins_role = ?, pending_students_role = ? where id = ?'
+        'update courses set pending_admins_roles = ?, pending_students_roles = ? where id = ?'
       )
-      .run('Staff', 'staff', seeded.courseId)
+      .run('["Staff"]', '["staff"]', seeded.courseId)
 
     await expect(sync(seeded)).rejects.toMatchObject({ permanent: true })
     expect(discordServer.writeRequests()).toEqual([])
@@ -633,7 +633,7 @@ describe('discordServers.sync: a changed role (SRV-17)', () => {
         newRoleMissing: ['students'],
         pending: true,
       })
-      expect(pending(seeded)).toEqual([null, 'course-students'])
+      expect(pending(seeded)).toEqual([null, ['course-students']])
     }
   )
 
@@ -658,7 +658,7 @@ describe('discordServers.sync: a changed role (SRV-17)', () => {
     expect(first.row.status).toBe('pending')
     expect(idsOf(seeded, 'c-2')).toContain(OLD_STUDENTS)
     expect(idsOf(seeded, 'cat')).toEqual([OLD_STUDENTS])
-    expect(pending(seeded)).toEqual([null, 'course-students'])
+    expect(pending(seeded)).toEqual([null, ['course-students']])
     expect(first.everything).not.toMatch(/ada-lovelace|grace-hopper/)
     const before = overwriteWrites().length
 
@@ -709,7 +709,7 @@ describe('discordServers.sync: a changed role (SRV-17)', () => {
           pending: true,
         },
       })
-      expect(pending(seeded)).toEqual([null, 'course-students'])
+      expect(pending(seeded)).toEqual([null, ['course-students']])
       expect(everything).not.toMatch(/ada-lovelace|grace-hopper/)
     }
   )
@@ -735,7 +735,7 @@ describe('discordServers.sync: a changed role (SRV-17)', () => {
     discordServer.failNextPermissionPut(429, { retry_after: 30 })
 
     await expect(sync(seeded)).rejects.toMatchObject({ permanent: false })
-    expect(pending(seeded)).toEqual([null, 'course-students'])
+    expect(pending(seeded)).toEqual([null, ['course-students']])
   })
 
   it('stops when a role is saved again while it runs, leaving it for the next sync', async () => {
@@ -753,7 +753,15 @@ describe('discordServers.sync: a changed role (SRV-17)', () => {
     // The removal already under way finishes; nothing starts after it.
     expect(overwriteWrites()).toHaveLength(2)
     expect(report.roleTransfer).toMatchObject({ stopped: true, pending: true })
-    expect(pending(seeded)).toEqual([null, 'course-students'])
+    // The move to `cohort` had begun, so it is now an old role too.
+    expect(pending(seeded)).toEqual([null, ['course-students', 'cohort']])
+
+    await sync(seeded)
+
+    for (const id of ['cat', 'c-1', 'c-2']) {
+      expect(idsOf(seeded, id)).toEqual([roleId(seeded, 'freshers')])
+    }
+    expect(pending(seeded)).toEqual([null, null])
   })
 
   it('removes nothing when the role is saved again between the grant and the removal', async () => {
@@ -771,5 +779,200 @@ describe('discordServers.sync: a changed role (SRV-17)', () => {
     expect(overwriteWrites()).toEqual([
       `PUT /channels/c-1/permissions/${roleId(seeded, 'cohort')}`,
     ])
+  })
+})
+
+describe('discordServers.sync: changed again before it finished (SRV-17)', () => {
+  /** A sync to `cohort` that Discord lets reach only the channel `c-1`. */
+  async function halfMoved(seeded: Seeded) {
+    simpleGuild(seeded)
+    rename(seeded, { studentsRole: 'cohort' })
+    await sync(
+      seeded,
+      hooked((_method, id) => {
+        if (id !== 'c-1') throw new DiscordRequestError(403, {})
+      })
+    )
+    const cohort = roleId(seeded, 'cohort')
+    expect(idsOf(seeded, 'c-1')).toEqual([cohort])
+    expect(idsOf(seeded, 'cat')).toEqual([OLD_STUDENTS])
+    return cohort
+  }
+
+  const places = ['cat', 'c-1', 'c-2']
+
+  it('moves both earlier roles to a third', async () => {
+    const seeded = seed()
+    await halfMoved(seeded)
+    rename(seeded, { studentsRole: 'freshers' })
+
+    const report = await sync(seeded)
+
+    const freshers = roleId(seeded, 'freshers')
+    for (const id of places) {
+      expect(idsOf(seeded, id)).toEqual([freshers])
+    }
+    expect(report.roleTransfer).toMatchObject({ pending: false })
+    expect(pending(seeded)).toEqual([null, null])
+  })
+
+  it('moves the half-given access back on changing back', async () => {
+    const seeded = seed()
+    await halfMoved(seeded)
+
+    rename(seeded, { studentsRole: 'course-students' })
+    expect(pending(seeded)).toEqual([null, ['cohort']])
+    await sync(seeded)
+
+    for (const id of places) {
+      expect(idsOf(seeded, id)).toEqual([OLD_STUDENTS])
+    }
+    expect(pending(seeded)).toEqual([null, null])
+  })
+
+  it('leaves alone a role that no sync ever gave access to', async () => {
+    const seeded = seed()
+    discordServer.setGuildChannels(seeded.guildId, [
+      category('cat', 'Week 1', [role(OLD_STUDENTS), role(OTHER, '64', '0')]),
+    ])
+    // A mistake, naming a role that has access of its own, saved and then put
+    // right before any sync.
+    rename(seeded, { studentsRole: 'alumni' })
+    rename(seeded, { studentsRole: 'cohort' })
+
+    await sync(seeded)
+
+    expect(
+      overwritesOf(seeded, 'cat').sort((a, b) => a.allow.localeCompare(b.allow))
+    ).toEqual([role(roleId(seeded, 'cohort')), role(OTHER, '64', '0')])
+  })
+
+  it('has recorded that it began before the first write for a role', async () => {
+    const seeded = seed()
+    simpleGuild(seeded)
+    rename(seeded, { studentsRole: 'cohort' })
+    const begun: boolean[][] = []
+
+    await sync(
+      seeded,
+      hooked((_method, _id, nth) => {
+        const course = stored(seeded)
+        if (nth === 1) {
+          begun.push([
+            course.adminsRoleTransferBegun,
+            course.studentsRoleTransferBegun,
+          ])
+        }
+      })
+    )
+
+    expect(begun).toEqual([[false, true]])
+  })
+
+  it('records nothing when a save overtakes it before its first write', async () => {
+    const seeded = seed()
+    simpleGuild(seeded)
+    rename(seeded, { studentsRole: 'cohort' })
+    const real = client()
+    let reads = 0
+
+    await sync(seeded, {
+      ...real,
+      // The scaffold's read is the first; the move's is the second.
+      async listGuildChannels(token, guildId) {
+        if (++reads === 2) rename(seeded, { studentsRole: 'freshers' })
+        return real.listGuildChannels(token, guildId)
+      },
+    })
+
+    expect(overwriteWrites()).toEqual([])
+    expect(stored(seeded).studentsRoleTransferBegun).toBe(false)
+    expect(pending(seeded)).toEqual([null, ['course-students']])
+  })
+
+  it('takes the access from the earliest role that has any, and removes them all', async () => {
+    const seeded = seed()
+    discordServer.setGuildRoles(seeded.guildId, [
+      { id: OLD_STUDENTS, name: 'course-students' },
+      { id: 'role-b', name: 'cohort' },
+      { id: 'role-c', name: 'freshers' },
+    ])
+    discordServer.setGuildChannels(seeded.guildId, [
+      category('cat', 'Week 1', [
+        role('role-b', '64', '0'),
+        role(OLD_STUDENTS, '3072', '2048'),
+      ]),
+      channel('c-1', 'reading', 'cat', [role('role-b', '64', '0')]),
+    ])
+    testDb.db.$client
+      .prepare('update courses set pending_students_roles = ? where id = ?')
+      .run('["course-students","cohort"]', seeded.courseId)
+    testDb.db.$client
+      .prepare('update courses set students_role = ? where id = ?')
+      .run('freshers', seeded.courseId)
+
+    await sync(seeded)
+
+    expect(overwritesOf(seeded, 'cat')).toEqual([
+      role('role-c', '3072', '2048'),
+    ])
+    expect(overwritesOf(seeded, 'c-1')).toEqual([role('role-c', '64', '0')])
+    expect(overwriteWrites().filter((line) => line.includes('/cat/'))).toEqual([
+      'PUT /channels/cat/permissions/role-c',
+      `DELETE /channels/cat/permissions/${OLD_STUDENTS}`,
+      'DELETE /channels/cat/permissions/role-b',
+    ])
+  })
+
+  it('removes none of the old roles when the grant is refused', async () => {
+    const seeded = seed()
+    await halfMoved(seeded)
+    rename(seeded, { studentsRole: 'freshers' })
+    const before = overwriteWrites().length
+
+    await sync(
+      seeded,
+      hooked((method) => {
+        if (method === 'put') throw new DiscordRequestError(403, {})
+      })
+    )
+
+    expect(overwriteWrites().slice(before)).toEqual([])
+  })
+
+  it.each([
+    ["the students' role taking one the admins' had begun to have", 'tutors'],
+    ["the students' role taking the admins' first name", 'course-admins'],
+  ])('refuses %s', async (_case, taken) => {
+    const seeded = seed()
+    discordServer.setGuildChannels(seeded.guildId, [
+      category('cat', 'Week 1', [role(OLD_ADMINS)]),
+      channel('c-1', 'reading', 'cat', [role(OLD_ADMINS)]),
+    ])
+    rename(seeded, { adminsRole: 'tutors' })
+    await sync(
+      seeded,
+      hooked((_method, id) => {
+        if (id === 'cat') throw new DiscordRequestError(403, {})
+      })
+    )
+    rename(seeded, { adminsRole: 'mentors' })
+    rename(seeded, { studentsRole: taken })
+    const before = discordServer.writeRequests().length
+
+    await expect(sync(seeded)).rejects.toMatchObject({ permanent: true })
+    expect(discordServer.writeRequests()).toHaveLength(before)
+  })
+
+  it('refuses two roles that remember one name', async () => {
+    const seeded = seed()
+    testDb.db.$client
+      .prepare(
+        'update courses set pending_admins_roles = ?, pending_students_roles = ? where id = ?'
+      )
+      .run('["a","shared"]', '["b","Shared"]', seeded.courseId)
+
+    await expect(sync(seeded)).rejects.toMatchObject({ permanent: true })
+    expect(discordServer.writeRequests()).toEqual([])
   })
 })

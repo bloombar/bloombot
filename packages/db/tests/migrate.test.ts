@@ -212,6 +212,7 @@ describe('runMigrations', () => {
     // ADMIN-16 — `ai_approval_denied_at` added by this slice.
     expect(schema.courses).toEqual([
       'admins_role',
+      'admins_role_transfer_begun',
       'ai_approval_decided_at',
       'ai_approval_denied_at',
       'ai_approved_at',
@@ -229,12 +230,13 @@ describe('runMigrations', () => {
       'max_requests_per_day',
       'model',
       'organization_id',
-      'pending_admins_role',
-      'pending_students_role',
+      'pending_admins_roles',
+      'pending_students_roles',
       'project_id',
       'prompt_id',
       'self_enrol_from_discord',
       'students_role',
+      'students_role_transfer_begun',
       'title',
       'vector_store_id',
     ])
@@ -1276,8 +1278,10 @@ describe('runMigrations', () => {
       db.$client.prepare('select * from courses where id = ?').get(courseId)
     ).toMatchObject({
       admins_role: 'admins-wd',
-      pending_admins_role: null,
-      pending_students_role: null,
+      pending_admins_roles: null,
+      pending_students_roles: null,
+      admins_role_transfer_begun: 0,
+      students_role_transfer_begun: 0,
     })
   })
 

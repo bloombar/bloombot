@@ -77,6 +77,36 @@ function leftOutSentence(
   return `Left out permissions the bot does not have in this server: ${each.join(', ')}.`
 }
 
+/** SRV-18 — what could not be applied or read as recorded. */
+function permissionSentences({
+  unresolvedRoles = [],
+  unnamedRoleDenies,
+  closedInCategory,
+  partlyRead,
+}: DiscordSyncOutcome['notes']): string[] {
+  const places = (count: number) =>
+    `${count} ${count === 1 ? 'place' : 'places'}`
+  const sentences = unresolvedRoles.map(
+    (role) => `The role “${role}” is not in Discord and could not be created.`
+  )
+  if (unnamedRoleDenies) {
+    sentences.push(
+      `Permissions denied to a role this course does not name were denied to everyone in ${places(unnamedRoleDenies)}.`
+    )
+  }
+  if (closedInCategory) {
+    sentences.push(
+      `${counted(0, closedInCategory)} ${closedInCategory === 1 ? 'was given its' : 'were given their'} category’s recorded permissions, because the category in Discord is more open.`
+    )
+  }
+  if (partlyRead) {
+    sentences.push(
+      `Permissions could not be fully read in ${places(partlyRead)}.`
+    )
+  }
+  return sentences
+}
+
 /**
  * SRV-17/WEB-87 — what a sync did about a changed role: always at least one
  * sentence, so that "nothing to add" is never said of such a sync.
@@ -161,6 +191,7 @@ function outcomeSentence({
   serverChanged,
   created,
   leftOutAllows,
+  notes,
   roleTransfer,
 }: DiscordSyncOutcome): string {
   const sentences: string[] = []
@@ -170,6 +201,7 @@ function outcomeSentence({
     )
   }
   if (leftOutAllows?.length) sentences.push(leftOutSentence(leftOutAllows))
+  sentences.push(...permissionSentences(notes))
   if (addedCategories + addedChannels > 0) {
     sentences.push(
       `Added ${counted(addedCategories, addedChannels)} from Discord. Review them, then save.`

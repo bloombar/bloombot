@@ -545,6 +545,14 @@ export interface DiscordSyncResult {
   notListed: { category: string; count: number }[]
   /** SRV-18 — recorded ALLOWs the bot could not set; absent when none. */
   leftOutAllows?: { permission: string; places: number }[]
+  /** SRV-18 — places where an unnamed role's denies were put on everyone. */
+  unnamedRoleDenies?: number
+  /** SRV-18 — channels given their category's recorded permissions. */
+  closedInCategory?: number
+  /** Roles the course names that could not be resolved or created. */
+  unresolvedRoles?: string[]
+  /** SRV-18 — places whose permissions could not be read in full. */
+  partlyRead?: number
   /** SRV-17 — what was done about a changed role; absent when none was pending. */
   roleTransfer?: {
     moved: { categories: number; channels: number }

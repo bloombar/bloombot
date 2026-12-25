@@ -33,8 +33,10 @@ export interface ObservedCategory {
 /**
  * SRV-18 — store what a sync observed, on the rows now stored under those
  * names; nothing else about them changes, and rows not named keep their value.
- * `unseen` are the subjects with no role to look for: a row with a stored entry
- * for one is left as it is.
+ * `unseen` are the subjects with no role to look for. A row with a stored entry
+ * for one keeps it, taking on only the denies just seen; so does a channel that
+ * looks synced while its category's row has such an entry, since what hid it
+ * may be what cannot be seen.
  *
  * Writes nothing, returning `false`, if the course's roles or server are no
  * longer the ones the observation was read with.
@@ -49,7 +51,7 @@ export function recordCoursePermissions(
   observed: ObservedCategory[],
   unseen: ('admins' | 'students')[],
   db: Database
-): boolean {
+): number | false {
   return writeTransaction(db, (tx) => {
     const current = getCourse(organizationId, courseId, tx)
     if (
@@ -62,18 +64,42 @@ export function recordCoursePermissions(
       return false
     }
     // A subject that could not be looked for may be the reason a place now
-    // looks more open than it is: what is stored there stays whole.
+    // looks more open than it is.
     const kept = (stored: StoredPermissions | null) =>
       unseen.some((subject) => stored?.[subject])
+    let partly = 0
+    /** What is stored, closed wherever what was just seen is. */
+    const tightened = (
+      stored: StoredPermissions,
+      seen: StoredPermissions
+    ): StoredPermissions => {
+      const next = { ...stored }
+      for (const subject of ['everyone', 'admins', 'students'] as const) {
+        const deny = seen[subject]?.deny ?? []
+        if (deny.length === 0) continue
+        const old = next[subject] ?? { allow: [], deny: [] }
+        next[subject] = {
+          allow: old.allow.filter((name) => !deny.includes(name)),
+          deny: [...new Set([...old.deny, ...deny])],
+        }
+      }
+      return next
+    }
     const byName = new Map(
       observed.map((entry) => [normalizeCategoryName(entry.name), entry])
     )
     for (const category of current.categories) {
       const entry = byName.get(normalizeCategoryName(category.name))
       if (!entry) continue
-      if (entry.observed && !kept(category.permissions)) {
+      if (entry.observed) {
+        const frozen = kept(category.permissions)
+        if (frozen) partly += 1
         tx.update(courseCategories)
-          .set({ permissions: entry.observed.permissions })
+          .set({
+            permissions: frozen
+              ? tightened(category.permissions!, entry.observed.permissions)
+              : entry.observed.permissions,
+          })
           .where(
             and(
               eq(courseCategories.id, category.id),
@@ -89,9 +115,27 @@ export function recordCoursePermissions(
             normalizeChannelName(other.name) ===
             normalizeChannelName(channel.name)
         )
-        if (!seen || kept(channel.permissions)) continue
+        if (!seen) continue
+        const { inherits } = seen.observed
+        const frozen =
+          kept(channel.permissions) || (inherits && kept(category.permissions))
+        if (frozen) {
+          partly += 1
+          // Recorded as synced, or never recorded: it follows its category.
+          const own = channel.permissions
+          if (!own?.everyone && !own?.admins && !own?.students) continue
+        }
         tx.update(courseChannels)
-          .set({ permissions: seen.observed.permissions })
+          .set({
+            permissions: frozen
+              ? tightened(
+                  channel.permissions!,
+                  inherits
+                    ? (entry.observed?.permissions ?? {})
+                    : seen.observed.permissions
+                )
+              : seen.observed.permissions,
+          })
           .where(
             and(
               eq(courseChannels.id, channel.id),
@@ -101,6 +145,6 @@ export function recordCoursePermissions(
           .run()
       }
     }
-    return true
+    return partly
   })
 }

@@ -194,7 +194,7 @@ describe('recordCoursePermissions', () => {
         ['students'],
         testDb.db
       )
-    ).toBe(true)
+    ).toBe(2)
     // Both have a students entry, and neither may be overwritten.
     expect(read(course.id).categories[0]?.permissions).toEqual(readOnly)
     expect(read(course.id).categories[0]?.channels[0]?.permissions).toEqual(

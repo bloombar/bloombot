@@ -15099,13 +15099,21 @@ could read but not post in came back writable.
 - **Synced means overwrites equal to the category's** (the bot's ignored), which is how Discord reports a synced
   channel. It stores `{}` and is created with none. A channel with none under a category with some is not synced,
   and is recorded from the server's permissions.
-- **A subject that cannot be resolved freezes a row.** If a row has a stored entry for it, nothing on the row is
-  rewritten, since what remains may look more open than it is. The stored value may then be out of date.
+- **A named role Discord lacks stops creation.** If a course names a role that cannot be found or made, and a
+  place about to be created records something for it, the job fails for good before any category or channel is
+  made. A transient error from Discord is still retried. The sync outcome names unresolved roles in any case.
+- **An unnamed role's denies fall on `@everyone`.** With no role to put them on, the closed side is taken. The
+  admins or students role, and the bot, keep what they had through `@everyone`. The places are counted.
+- **A subject that cannot be looked for freezes a row**, also a channel that looks synced while its category's row
+  has an entry for it. A frozen row takes on the denies just seen, never an allow, and is counted. Its allows may
+  be out of date.
 - **A record is applied as written.** A sync's always says whether `@everyone` can view. A hand-written file
   need not: one that restricts only students leaves `@everyone` to the new server's defaults, without the
   category's closure. The import counts it as visible to everyone. Nothing recorded at all creates as before.
-- **A channel synced with an adopted category** takes that category's permissions, which may be more open than
-  the original's. Existing categories are never edited, so this is not guarded.
+- **A synced channel in a category already there** takes the category's record as its own overwrites when that
+  category lets `@everyone`, admins or students do anything the record would not; otherwise it inherits. A file
+  writes a synced channel as no permissions at all, so a channel with no record is treated the same way. Existing
+  categories and channels are still never edited.
 - **Management ALLOWs** are dropped for `everyone` and `students` (the list is in `permission-names.ts`),
   including `priority_speaker`, `create_events`, `pin_messages` and `bypass_slowmode`. `create_instant_invite`
   is not treated as one. Denies are kept. The same function runs when a sync records, when a save or an import

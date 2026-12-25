@@ -109,7 +109,10 @@ export class FakeDiscordGuildServer {
   private botRoles = new Map<string, string[]>()
   private nextChannelId = 1
   private nextRoleId = 1
-  private channelCreateFailureQueue: { status: number; body: unknown }[] = []
+  private channelCreateFailureQueue: ({
+    status: number
+    body: unknown
+  } | null)[] = []
   private permissionPutFailureQueue: { status: number; body: unknown }[] = []
   private roleCreateFailureQueue: { status: number; body: unknown }[] = []
 
@@ -172,7 +175,14 @@ export class FakeDiscordGuildServer {
   }
 
   /** Queue one failure response for the next `POST /guilds/{id}/channels` (create), whichever guild it targets — rework finding 4: proves a handler catches one failed create per row rather than throwing out of the whole run. */
-  failNextChannelCreate(status: number, body: unknown): void {
+  failNextChannelCreate(
+    status: number,
+    body: unknown,
+    afterSuccesses = 0
+  ): void {
+    for (let i = 0; i < afterSuccesses; i++) {
+      this.channelCreateFailureQueue.push(null)
+    }
     this.channelCreateFailureQueue.push({ status, body })
   }
 

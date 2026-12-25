@@ -135,6 +135,15 @@ describe('opensToEveryone', () => {
     expect(opensToEveryone({ everyone: allow }, both)).toBe(true)
   })
 
+  it('counts the denies of a role the course does not name, which fall on everyone', () => {
+    expect(
+      opensToEveryone(
+        { students: { allow: [], deny: ['send_messages'] } },
+        { admins: true, students: false }
+      )
+    ).toBe(true)
+  })
+
   it('leaves it to what is inherited when nothing would be applied', () => {
     expect(opensToEveryone({}, both)).toBeUndefined()
     expect(

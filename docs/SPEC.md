@@ -1601,12 +1601,17 @@ Other server-wide permissions are not carried.
 Every sync (SRV-14), after moving a changed role's access (SRV-17) and from the server as read again, replaces
 what is stored with what it sees, with counts of the other roles' and members' permissions and of those it
 dropped. Something listed but absent from Discord keeps its stored value, as does a place where an old role of a
-pending change still has permissions. A place with a stored entry for a subject whose role
-cannot be resolved keeps its whole stored value. New rows
+pending change still has permissions. While a subject's role cannot be found, a place with a stored entry for it (and a channel that looks synced under
+a category with one) keeps its stored value, taking on only the denies just seen, and the sync counts it. New rows
 the sync returns carry their permissions and are stored when saved.
 
 They are applied only when scaffolding or a sync creates a category or channel, along with the bot's own access.
-A subject with no role is skipped. With nothing recorded, creation is as before. An unknown name, and an allow of
+With nothing recorded, creation is as before. A role the course names that cannot be found or made, where a place
+to be created records something for it, fails the job before any category or channel is created, naming it. For a
+role the course does not name, its recorded denies are applied to `@everyone` instead, the other role and the bot
+keeping their access, and the places are counted. A channel with nothing of its own recorded, created in a
+category already in Discord that is more open than the category's record, is given that record as its own; this
+is counted too. An unknown name, and an allow of
 a management power (such as managing channels, roles, webhooks, messages, threads or events, or mentioning
 everyone) for `@everyone` or students, is never recorded or applied; denies are always kept. An admins-only
 channel is never created visible to students or `@everyone`, and changing its admins-only flag clears its record.

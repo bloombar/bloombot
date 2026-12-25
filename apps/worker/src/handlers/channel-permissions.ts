@@ -15,7 +15,9 @@ import {
   type schema,
 } from '@bloombot/db'
 import {
+  hasPermissions,
   heldPermissions,
+  PERMISSION_NAMES,
   PERMISSION_SUBJECTS,
   permissionLabel,
   permissionBits,
@@ -57,24 +59,25 @@ function fingerprint(
 }
 
 /**
- * What `@everyone`, or a member holding one role besides, may view and post in
- * a place: the server's permissions for those roles, then the place's
- * overwrites for them, as Discord works it out. A server with no readable
- * `@everyone` role allows nothing, so what is recreated from it is closed.
+ * What `@everyone`, or a member holding one role besides, is allowed in a
+ * place: the server's permissions for those roles, then the place's overwrites
+ * for them, as Discord works it out. Nothing at all where they cannot view. A
+ * server with no readable `@everyone` role allows nothing, so what is recreated
+ * from it is closed.
  */
-function accessOf(
+function allowedTo(
   roleId: string,
   guildId: string,
   roles: DiscordRole[],
   overwrites: DiscordPermissionOverwrite[]
-): { view: boolean; send: boolean } {
+): ReadonlySet<string> {
   const targets = [...new Set([guildId, roleId])]
   const held = new Set<string>(
     roles
       .filter((role) => targets.includes(role.id))
       .flatMap((role) => permissionNames(role.permissions ?? '0').names)
   )
-  if (held.has('administrator')) return { view: true, send: true }
+  if (held.has('administrator')) return new Set(PERMISSION_NAMES)
   for (const target of targets) {
     const entry = overwrites.find(
       (other) => other.type === 0 && other.id === target
@@ -83,8 +86,18 @@ function accessOf(
     for (const name of permissionNames(entry.deny).names) held.delete(name)
     for (const name of permissionNames(entry.allow).names) held.add(name)
   }
-  const view = held.has('view_channel')
-  return { view, send: view && held.has('send_messages') }
+  return held.has('view_channel') ? held : new Set()
+}
+
+/** `allowedTo`, as the two things a record states: viewing and posting. */
+function accessOf(
+  roleId: string,
+  guildId: string,
+  roles: DiscordRole[],
+  overwrites: DiscordPermissionOverwrite[]
+): { view: boolean; send: boolean } {
+  const held = allowedTo(roleId, guildId, roles, overwrites)
+  return { view: held.has('view_channel'), send: held.has('send_messages') }
 }
 
 /**
@@ -264,8 +277,9 @@ export function permissionReading(run: ScaffoldRun) {
     })
   }
 
-  const store = (organizationId: string, db: Database): void => {
-    courses.recordCoursePermissions(
+  /** Returns how many places could not be read in full. */
+  const store = (organizationId: string, db: Database): number => {
+    const partly = courses.recordCoursePermissions(
       organizationId,
       course.id,
       course,
@@ -276,15 +290,68 @@ export function permissionReading(run: ScaffoldRun) {
       ],
       db
     )
+    return partly || 0
   }
 
   return { observe, listed, store }
 }
 
-/** SRV-18 — every category and channel a scaffold of `course` will create, with what it has recorded. */
+/**
+ * SRV-18 — whether a category already in Discord lets `@everyone` or either
+ * role do something there that a channel given the category's record would
+ * not. Such a channel, though recorded as synced, may not simply inherit.
+ */
+function moreOpenThanRecorded(
+  existing: DiscordPermissionOverwrite[],
+  recorded: schema.StoredPermissions | null,
+  ids: SubjectIds,
+  roles: DiscordRole[],
+  adminsOnly: boolean
+): boolean {
+  const wanted = recordedOverwrites(recorded, ids, { adminsOnly }).overwrites
+  if (wanted.length === 0) return false
+  return [ids.guildId, ids.adminsRoleId, ids.studentsRoleId].some((id) => {
+    if (!id) return false
+    const then = allowedTo(id, ids.guildId, roles, wanted)
+    return [...allowedTo(id, ids.guildId, roles, existing)].some(
+      (name) => !then.has(name)
+    )
+  })
+}
+
+/**
+ * SRV-18 — the record a channel about to be created is given: its own, or its
+ * category's when it has none of its own (recorded as synced, which a course
+ * file writes as no permissions at all) and the category it is created in,
+ * already there, is more open than that record.
+ */
+export function channelRecord(
+  channel: {
+    permissions?: schema.StoredPermissions | null | undefined
+    adminsOnly: boolean
+  },
+  category: schema.StoredPermissions | null,
+  /** The overwrites of a category already in Discord; absent for a new one. */
+  existing: DiscordPermissionOverwrite[] | undefined,
+  ids: SubjectIds,
+  roles: DiscordRole[]
+): { permissions: schema.StoredPermissions | null; fromCategory: boolean } {
+  const fromCategory =
+    existing !== undefined &&
+    !hasPermissions(channel.permissions) &&
+    moreOpenThanRecorded(existing, category, ids, roles, channel.adminsOnly)
+  return {
+    permissions: fromCategory ? category : (channel.permissions ?? null),
+    fromCategory,
+  }
+}
+
+/** SRV-18 — every category and channel a scaffold of `course` will create, with the record it will be given. */
 function placesToCreate(
   course: ScaffoldRun['course'],
-  existing: DiscordChannel[]
+  existing: DiscordChannel[],
+  ids: SubjectIds,
+  roles: DiscordRole[]
 ) {
   const places: {
     permissions: schema.StoredPermissions | null
@@ -292,11 +359,17 @@ function placesToCreate(
   }[] = []
   // The first category of a name, and one of each channel name within it, as
   // the scaffold's own loop matches.
-  const planned = new Map<string, Set<string>>()
+  const planned = new Map<
+    string,
+    {
+      names: Set<string>
+      overwrites: DiscordPermissionOverwrite[] | undefined
+    }
+  >()
   for (const category of course.categories) {
     const key = normalizeCategoryName(category.name)
-    let channels = planned.get(key)
-    if (!channels) {
+    let there = planned.get(key)
+    if (!there) {
       const found = existing.find(
         (entry) =>
           entry.type === CHANNEL_TYPE_GUILD_CATEGORY &&
@@ -305,24 +378,107 @@ function placesToCreate(
       if (!found) {
         places.push({ permissions: category.permissions, adminsOnly: false })
       }
-      channels = new Set(
-        existing
-          .filter((entry) => found && entry.parentId === found.id)
-          .map((entry) => normalizeChannelName(entry.name))
-      )
-      planned.set(key, channels)
+      there = {
+        names: new Set(
+          existing
+            .filter((entry) => found && entry.parentId === found.id)
+            .map((entry) => normalizeChannelName(entry.name))
+        ),
+        overwrites: found ? (found.permissionOverwrites ?? []) : undefined,
+      }
+      planned.set(key, there)
     }
     for (const channel of category.channels) {
       const name = normalizeChannelName(channel.name)
-      if (channel.private || channels.has(name)) continue
-      channels.add(name)
+      if (channel.private || there.names.has(name)) continue
+      there.names.add(name)
       places.push({
-        permissions: channel.permissions,
+        permissions: channelRecord(
+          channel,
+          category.permissions,
+          there.overwrites,
+          ids,
+          roles
+        ).permissions,
         adminsOnly: channel.adminsOnly,
       })
     }
   }
   return places
+}
+
+/**
+ * The ids to judge a course's roles by before, or after, they are resolved: a
+ * role it names that has no id yet, or could not be given one, stands as a
+ * role with no permissions of its own.
+ */
+function idsOrStandIns(
+  course: ScaffoldRun['course'],
+  guildId: string,
+  adminsRoleId: string | undefined,
+  studentsRoleId: string | undefined
+): SubjectIds {
+  return {
+    guildId,
+    adminsRoleId:
+      course.adminsRole === null ? undefined : (adminsRoleId ?? 'admins'),
+    studentsRoleId:
+      course.studentsRole === null ? undefined : (studentsRoleId ?? 'students'),
+  }
+}
+
+/**
+ * SRV-18 — fails for good, before any category or channel is created, when a
+ * role the course names could not be resolved or made and a place about to be
+ * created records something for it: skipping it could open that place.
+ */
+export function requireRecordedRoles({
+  course,
+  existing,
+  roles,
+  guildId,
+  adminsRoleId,
+  studentsRoleId,
+}: {
+  course: ScaffoldRun['course']
+  existing: DiscordChannel[]
+  roles: DiscordRole[]
+  guildId: string
+  adminsRoleId: string | undefined
+  studentsRoleId: string | undefined
+}): void {
+  const places = placesToCreate(
+    course,
+    existing,
+    idsOrStandIns(course, guildId, adminsRoleId, studentsRoleId),
+    roles
+  )
+  const missing = (
+    [
+      ['admins', course.adminsRole, adminsRoleId],
+      ['students', course.studentsRole, studentsRoleId],
+    ] as const
+  ).filter(
+    ([subject, name, id]) =>
+      name !== null &&
+      id === undefined &&
+      places.some(
+        ({ permissions, adminsOnly }) =>
+          safePermissions(permissions ?? {}, { adminsOnly }).permissions[
+            subject
+          ]
+      )
+  )
+  if (missing.length === 0) return
+  const named = missing
+    .map(([subject, name]) => `${subject} role “${name}”`)
+    .join(' and its ')
+  throw Object.assign(
+    new Error(
+      `Nothing was created. The course’s recorded permissions include its ${named}, not in the Discord server and not able to be created. Create it in Discord, or let the bot manage roles, then sync again.`
+    ),
+    { permanent: true }
+  )
 }
 
 /**
@@ -348,13 +504,18 @@ export async function checkRecordedPermissions({
   roles: DiscordRole[]
   existing: DiscordChannel[]
 }): Promise<ReadonlySet<string> | undefined> {
-  // Stand-in ids: a named role is resolved or created later.
-  const ids = {
+  // A named role is resolved or created later.
+  const ids = idsOrStandIns(
+    course,
     guildId,
-    adminsRoleId: course.adminsRole === null ? undefined : 'admins',
-    studentsRoleId: course.studentsRole === null ? undefined : 'students',
-  }
-  const applied = placesToCreate(course, existing).flatMap(
+    course.adminsRole === null
+      ? undefined
+      : resolveRoleId(roles, course.adminsRole),
+    course.studentsRole === null
+      ? undefined
+      : resolveRoleId(roles, course.studentsRole)
+  )
+  const applied = placesToCreate(course, existing, ids, roles).flatMap(
     ({ permissions, adminsOnly }) =>
       recordedOverwrites(permissions, ids, { adminsOnly }).overwrites
   )
@@ -395,7 +556,8 @@ export async function checkRecordedPermissions({
 
 /**
  * SRV-18 — the ALLOWs this job left out for want of them, by permission and by
- * created place. Kept in the job's payload so that a retry, which finds those
+ * created place, and (under keys no permission has) the places given denies of
+ * an unnamed role or their category's record. Kept in the job's payload so that a retry, which finds those
  * places already there, still reports them.
  */
 export function leftOutTally(context: JobContext) {
@@ -431,11 +593,14 @@ export function leftOutTally(context: JobContext) {
     }
     save()
   }
+  /** How many places were noted under one of the other keys. */
+  const count = (key: '#folded' | '#closed') => places.get(key)?.size ?? 0
   const report = () =>
     [...places]
+      .filter(([key]) => !key.startsWith('#'))
       .map(([permission, ids]) => ({ permission, places: ids.size }))
       .sort((a, b) => a.permission.localeCompare(b.permission))
-  return { add, save, report }
+  return { add, save, report, count }
 }
 
 /**
@@ -461,10 +626,12 @@ export function recordedOverwrites(
   overwrites: DiscordPermissionOverwrite[]
   names: string[]
   leftOut: string[]
+  /** Denies moved to `@everyone` from a role with no id. */
+  folded: string[]
 } {
   const { permissions } = safePermissions(recorded ?? {}, { adminsOnly })
   if (PERMISSION_SUBJECTS.every((subject) => !permissions[subject])) {
-    return { overwrites: [], names: [], leftOut: [] }
+    return { overwrites: [], names: [], leftOut: [], folded: [] }
   }
   if (adminsOnly) {
     const everyone = permissions.everyone ?? { allow: [], deny: [] }
@@ -481,6 +648,35 @@ export function recordedOverwrites(
     everyone: ids.guildId,
     admins: ids.adminsRoleId,
     students: ids.studentsRoleId,
+  }
+  // A subject with no id here is a role the course does not name
+  // (`requireRecordedRoles` has refused the other case). Its denies fall on
+  // everyone, the closed side, and whoever had one of them through `@everyone`
+  // is allowed it back.
+  const folded = new Set<string>(
+    (['admins', 'students'] as const)
+      .filter((subject) => !subjects[subject])
+      .flatMap((subject) => permissions[subject]?.deny ?? [])
+      .filter((name) => !permissions.everyone?.deny.includes(name))
+  )
+  if (folded.size > 0) {
+    const everyone = permissions.everyone ?? { allow: [], deny: [] }
+    for (const subject of ['admins', 'students'] as const) {
+      if (!subjects[subject]) continue
+      const own = permissions[subject] ?? { allow: [], deny: [] }
+      const back = everyone.allow.filter(
+        (name) => folded.has(name) && !own.deny.includes(name)
+      )
+      if (back.length === 0) continue
+      permissions[subject] = {
+        allow: [...new Set([...own.allow, ...back])],
+        deny: own.deny,
+      }
+    }
+    permissions.everyone = {
+      allow: everyone.allow.filter((name) => !folded.has(name)),
+      deny: [...everyone.deny, ...folded],
+    }
   }
   const names = new Set<string>()
   const leftOut = new Set<string>()
@@ -503,5 +699,28 @@ export function recordedOverwrites(
       },
     ]
   })
-  return { overwrites, names: [...names].sort(), leftOut: [...leftOut] }
+  return {
+    overwrites,
+    names: [...names].sort(),
+    leftOut: [...leftOut],
+    folded: [...folded],
+  }
+}
+
+/** SRV-18 — the bot's own overwrite, also allowing it what was folded onto everyone. */
+export function botKeeping(
+  bot: DiscordPermissionOverwrite,
+  folded: string[],
+  held: ReadonlySet<string> | undefined
+): DiscordPermissionOverwrite {
+  if (folded.length === 0) return bot
+  return {
+    ...bot,
+    allow: permissionBits([
+      ...new Set([
+        ...permissionNames(bot.allow).names,
+        ...folded.filter((name) => held?.has(name)),
+      ]),
+    ]),
+  }
 }

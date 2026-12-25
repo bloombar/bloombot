@@ -111,6 +111,12 @@ export interface DiscordSyncReport {
   notListed: NotListed[]
   /** SRV-18 — as the scaffold's: recorded ALLOWs the bot could not set. */
   leftOutAllows?: ScaffoldReport['leftOutAllows']
+  unnamedRoleDenies?: number
+  closedInCategory?: number
+  /** Role names the course has that this run could not resolve or create. */
+  unresolvedRoles?: string[]
+  /** SRV-18 — places whose permissions could not be read in full. */
+  partlyRead?: number
   /** SRV-17 — what was done about a changed role. Absent when none was pending. */
   roleTransfer?: RoleTransferReport
 }
@@ -188,8 +194,6 @@ export function createDiscordSyncHandler(
     // SRV-17 — before the server is read again, so that what is imported
     // reflects the access as it now is.
     const transfer = await transferRoleAccess(deps, run, rawPayload, context)
-    // SRV-18 — its own payload writes would otherwise drop the tally.
-    run.leftOut.save()
 
     // Read again, so what this run just created is judged as it now is.
     const guild = await deps.discordRestClient.listGuildChannels(
@@ -307,7 +311,7 @@ export function createDiscordSyncHandler(
     }
 
     // SRV-18 — after the role transfer, from the server as read again.
-    permissions.store(organizationId, db)
+    const partlyRead = permissions.store(organizationId, db)
 
     // Last, so that a retry of anything above still knows there was a change.
     transfer?.finish()
@@ -317,6 +321,16 @@ export function createDiscordSyncHandler(
       guildId,
       created: countCreated(report),
       ...(report.leftOutAllows ? { leftOutAllows: report.leftOutAllows } : {}),
+      ...(report.unnamedRoleDenies
+        ? { unnamedRoleDenies: report.unnamedRoleDenies }
+        : {}),
+      ...(report.closedInCategory
+        ? { closedInCategory: report.closedInCategory }
+        : {}),
+      ...(report.unresolvedRoles.length > 0
+        ? { unresolvedRoles: report.unresolvedRoles.map((entry) => entry.role) }
+        : {}),
+      ...(partlyRead > 0 ? { partlyRead } : {}),
       categories,
       privateChannels,
       notListed,

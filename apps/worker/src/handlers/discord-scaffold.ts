@@ -102,7 +102,10 @@ import {
   readCategory,
 } from './channel-privacy.js'
 import {
+  botKeeping,
+  channelRecord,
   checkRecordedPermissions,
+  requireRecordedRoles,
   leftOutTally,
   recordedOverwrites,
 } from './channel-permissions.js'
@@ -217,6 +220,10 @@ export interface ScaffoldReport {
   unresolvedRoles: UnresolvedRoleEntry[]
   /** SRV-18 — recorded ALLOWs left out because the bot does not hold them: by permission name, in how many created places. Absent when none. */
   leftOutAllows?: { permission: string; places: number }[]
+  /** SRV-18 — places where denies recorded for a role the course does not name were put on `@everyone`. Absent when none. */
+  unnamedRoleDenies?: number
+  /** SRV-18 — channels recorded as synced that were given their category's record, the category in Discord being more open. Absent when none. */
+  closedInCategory?: number
   /** SRV-10: a course role name the guild lacked, created this run with an empty permission bitfield — never one that already resolved (`unresolvedRoles`' own doc comment covers what "still missing" means now). */
   rolesCreated: string[]
 }
@@ -651,6 +658,16 @@ export async function runDiscordScaffold(
       ...(adminsRoleId ? [allowRoleOverwrite(adminsRoleId)] : []),
     ])
 
+  // SRV-18 — a role that records name but Discord lacks stops the run here.
+  requireRecordedRoles({
+    course,
+    existing: existingChannels,
+    roles,
+    guildId,
+    adminsRoleId,
+    studentsRoleId,
+  })
+
   // Mutated locally as this run creates categories/channels, so a course
   // declaring the same name twice (or a bare category's own placeholder
   // colliding with a later real channel of the same name) still matches
@@ -731,7 +748,10 @@ export async function runDiscordScaffold(
       })
       const overwrites =
         recorded.overwrites.length > 0
-          ? dedupeOverwritesById([botOverwrite, ...recorded.overwrites])
+          ? dedupeOverwritesById([
+              botKeeping(botOverwrite, recorded.folded, held),
+              ...recorded.overwrites,
+            ])
           : categoryOverwrites
       const created: DiscordChannel = await namingStep(
         `create the category “${category.name}”`,
@@ -742,6 +762,7 @@ export async function runDiscordScaffold(
         recorded.names
       )
       leftOut.add(recorded.leftOut, created.id)
+      if (recorded.folded.length > 0) leftOut.add(['#folded'], created.id)
       categoryId = created.id
       categoryStatus = 'created'
       categoryOverwritesObserved = overwrites
@@ -854,13 +875,27 @@ export async function runDiscordScaffold(
 
       // SRV-18 — recorded permissions, else SRV-3's admins-only ones. An
       // admins-only channel stays one whatever was recorded.
-      const recorded = recordedOverwrites(channel.permissions, subjectIds, {
+      // A channel recorded as synced, in a category already there and more
+      // open than recorded, takes the category's record as its own.
+      const given = channelRecord(
+        channel,
+        category.permissions,
+        categoryStatus === 'already_present'
+          ? categoryOverwritesObserved
+          : undefined,
+        subjectIds,
+        roles
+      )
+      const recorded = recordedOverwrites(given.permissions, subjectIds, {
         adminsOnly: channel.adminsOnly,
         held,
       })
       const overwrites =
         recorded.overwrites.length > 0
-          ? dedupeOverwritesById([botOverwrite, ...recorded.overwrites])
+          ? dedupeOverwritesById([
+              botKeeping(botOverwrite, recorded.folded, held),
+              ...recorded.overwrites,
+            ])
           : channel.adminsOnly
             ? adminsOnlyOverwrites
             : undefined
@@ -878,6 +913,8 @@ export async function runDiscordScaffold(
         recorded.names
       )
       leftOut.add(recorded.leftOut, created.id)
+      if (recorded.folded.length > 0) leftOut.add(['#folded'], created.id)
+      if (given.fromCategory) leftOut.add(['#closed'], created.id)
       guildChannels = [...guildChannels, created]
       channelReports.push({
         name: channel.name,
@@ -985,6 +1022,12 @@ export async function runDiscordScaffold(
       rolesCreated,
       ...(leftOut.report().length > 0
         ? { leftOutAllows: leftOut.report() }
+        : {}),
+      ...(leftOut.count('#folded') > 0
+        ? { unnamedRoleDenies: leftOut.count('#folded') }
+        : {}),
+      ...(leftOut.count('#closed') > 0
+        ? { closedInCategory: leftOut.count('#closed') }
         : {}),
     },
     leftOut,

@@ -385,6 +385,10 @@ export async function transferRoleAccess(
         organizationId,
         context.jobId,
         {
+          // What else the job keeps there (SRV-18's tally) stays.
+          ...(JSON.parse(
+            jobs.getJob(organizationId, context.jobId, db)?.payload ?? '{}'
+          ) as object),
           courseId: course.id,
           moved: {
             categories: [...moved.categories],

@@ -333,6 +333,25 @@ describe('courses.import (PORT-9)', () => {
     expect(closed.openToEveryone).toBeUndefined()
   })
 
+  it('counts no open places for a course that uses no Discord', async () => {
+    const { projectId, context } = setup()
+    const result = await dispatch(
+      importCourseAction,
+      {
+        projectId,
+        content: file([
+          {
+            name: 'Web',
+            permissions: { everyone: { allow: ['view_channel'], deny: [] } },
+            channels: [],
+          },
+        ]).replace('  title: Web', '  title: Web\n  discordEnabled: false'),
+      },
+      context
+    )
+    expect(result.openToEveryone).toBeUndefined()
+  })
+
   it('imports a file from before permissions, recording none', async () => {
     const { projectId, context } = setup()
     const result = await dispatch(

@@ -216,9 +216,13 @@ export function opensToEveryone(
   permissions: ChannelPermissions,
   named: { admins: boolean; students: boolean }
 ): boolean | undefined {
+  // The denies of a role the course does not name are put on `@everyone`.
   const applied = PERMISSION_SUBJECTS.some(
     (subject) =>
-      permissions[subject] && (subject === 'everyone' || named[subject])
+      permissions[subject] &&
+      (subject === 'everyone' ||
+        named[subject] ||
+        permissions[subject].deny.length > 0)
   )
   if (!applied) return undefined
   return !permissions.everyone?.deny.includes('view_channel')

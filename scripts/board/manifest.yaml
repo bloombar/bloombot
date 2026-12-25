@@ -5400,7 +5400,7 @@
   section: §35 Course Portability
   family: PORT
   phase: 57
-  status: Backlog
+  status: In review
   review: false
 - id: SRV-18
   title: A sync records channel permissions, and creation applies them
@@ -5417,5 +5417,5 @@
   section: §21 Server Scaffolding on the Platform
   family: SRV
   phase: 57
-  status: Backlog
+  status: In review
   review: false

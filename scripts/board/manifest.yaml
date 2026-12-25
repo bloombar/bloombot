@@ -5408,12 +5408,12 @@
     (SRV-16), a course records the permissions allowed and denied to three
     subjects only: @everyone, the course's admins role and its students role.
     Never a member's, the bot's or another role's. Permissions are recorded by
-    Discord's names, not bit numbers. A channel synced with its category (no
-    permissions of its own, or a copy of the category's) records nothing of its
-    own. Every sync (SRV-14), after moving a changed role's access (SRV-17) and
-    from the server as read again, replaces what is stored with what it sees,
-    with counts of the other roles' and members' permissions and of those it
-    dropped. Something listed but absent…"
+    Discord's names, not bit numbers. A channel synced with its category (its
+    overwrites equal the category's) records nothing of its own. A recreated
+    category or channel is never more open to students or @everyone than the
+    original was; where that cannot be shown, it is created more closed and
+    reported. So a record states what each subject could view and send there,
+    counting the server-wide permissions of…"
   section: §21 Server Scaffolding on the Platform
   family: SRV
   phase: 57

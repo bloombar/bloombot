@@ -33,7 +33,8 @@ export interface ObservedCategory {
 /**
  * SRV-18 — store what a sync observed, on the rows now stored under those
  * names; nothing else about them changes, and rows not named keep their value.
- * `unseen` are the subjects with no role to look for, whose stored entry stays.
+ * `unseen` are the subjects with no role to look for: a row with a stored entry
+ * for one is left as it is.
  *
  * Writes nothing, returning `false`, if the course's roles or server are no
  * longer the ones the observation was read with.
@@ -60,30 +61,19 @@ export function recordCoursePermissions(
     ) {
       return false
     }
-    const merged = (
-      stored: StoredPermissions | null,
-      seen: ObservedPermissions
-    ): StoredPermissions => {
-      const next = { ...seen.permissions }
-      if (!seen.inherits) {
-        for (const subject of unseen) {
-          const kept = stored?.[subject]
-          if (kept) next[subject] = kept
-        }
-      }
-      return next
-    }
+    // A subject that could not be looked for may be the reason a place now
+    // looks more open than it is: what is stored there stays whole.
+    const kept = (stored: StoredPermissions | null) =>
+      unseen.some((subject) => stored?.[subject])
     const byName = new Map(
       observed.map((entry) => [normalizeCategoryName(entry.name), entry])
     )
     for (const category of current.categories) {
       const entry = byName.get(normalizeCategoryName(category.name))
       if (!entry) continue
-      if (entry.observed) {
+      if (entry.observed && !kept(category.permissions)) {
         tx.update(courseCategories)
-          .set({
-            permissions: merged(category.permissions, entry.observed),
-          })
+          .set({ permissions: entry.observed.permissions })
           .where(
             and(
               eq(courseCategories.id, category.id),
@@ -99,9 +89,9 @@ export function recordCoursePermissions(
             normalizeChannelName(other.name) ===
             normalizeChannelName(channel.name)
         )
-        if (!seen) continue
+        if (!seen || kept(channel.permissions)) continue
         tx.update(courseChannels)
-          .set({ permissions: merged(channel.permissions, seen.observed) })
+          .set({ permissions: seen.observed.permissions })
           .where(
             and(
               eq(courseChannels.id, channel.id),

@@ -137,6 +137,10 @@ function countOpenToEveryone(
   return open
 }
 
+/** A name from the file, short enough to repeat back in an error. */
+const shortened = (name: string) =>
+  name.length > 40 ? `${name.slice(0, 40)}…` : name
+
 /**
  * PORT-9 — an imported file is hand-editable, so every name is checked and the
  * safe set applied again. Refuses an unknown name; returns the categories to
@@ -157,7 +161,7 @@ function importedCategories(categories: ExportedCourse['categories']) {
       )
       if (unknown !== undefined) {
         refuseFile(
-          `That course export names a permission Bloombot does not know: “${unknown}” (for ${subject}).`
+          `That course export names a permission Bloombot does not know: “${shortened(unknown)}” (for ${subject}).`
         )
       }
     }
@@ -369,7 +373,9 @@ export const importCourseAction: Action<
 
     let document: unknown
     try {
-      document = parseYaml(input.content)
+      // `logLevel` keeps the parser's warnings, which quote the file's own
+      // lines, out of the process's warnings.
+      document = parseYaml(input.content, { logLevel: 'error' })
     } catch {
       // The parser's own message names a line and column in a file this
       // process never saw the name of; a person who just dropped a file into

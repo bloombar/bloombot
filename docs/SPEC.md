@@ -1591,12 +1591,18 @@ errors carry counts and category names, never a channel's.
 For each listed category and each listed channel that is not private (SRV-16), a course records the permissions
 allowed and denied to three subjects only: `@everyone`, the course's admins role and its students role. Never a
 member's, the bot's or another role's. Permissions are recorded by Discord's names, not bit numbers. A channel
-synced with its category (no permissions of its own, or a copy of the category's) records nothing of its own.
+synced with its category (its overwrites equal the category's) records nothing of its own.
+
+A recreated category or channel is never more open to students or `@everyone` than the original was; where that
+cannot be shown, it is created more closed and reported. So a record states what each subject could view and
+send there, counting the server-wide permissions of `@everyone` and of the role as well as the channel's own.
+Other server-wide permissions are not carried.
 
 Every sync (SRV-14), after moving a changed role's access (SRV-17) and from the server as read again, replaces
 what is stored with what it sees, with counts of the other roles' and members' permissions and of those it
 dropped. Something listed but absent from Discord keeps its stored value, as does a place where an old role of a
-pending change still has permissions. A subject whose role cannot be resolved keeps its stored entry. New rows
+pending change still has permissions. A place with a stored entry for a subject whose role
+cannot be resolved keeps its whole stored value. New rows
 the sync returns carry their permissions and are stored when saved.
 
 They are applied only when scaffolding or a sync creates a category or channel, along with the bot's own access.

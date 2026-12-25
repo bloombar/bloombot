@@ -51,6 +51,21 @@ function introspect(database: Database): Record<string, string[]> {
   return schema
 }
 
+describe('the migration journal', () => {
+  // Drizzle applies only migrations stamped later than the last one applied,
+  // so one stamped earlier (as after a merge) is skipped without a word.
+  it('stamps every migration later than the one before it', () => {
+    const journal = JSON.parse(
+      readFileSync(join(REAL_MIGRATIONS_DIR, 'meta', '_journal.json'), 'utf8')
+    ) as { entries: { tag: string; when: number }[] }
+    const outOfOrder = journal.entries.filter(
+      (entry, index) =>
+        index > 0 && entry.when <= journal.entries[index - 1]!.when
+    )
+    expect(outOfOrder.map((entry) => entry.tag)).toEqual([])
+  })
+})
+
 describe('runMigrations', () => {
   it('applies every migration to an empty database', () => {
     dir = mkdtempSync(join(tmpdir(), 'bloombot-db-migrate-'))

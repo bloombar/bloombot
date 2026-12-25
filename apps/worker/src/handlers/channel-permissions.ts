@@ -26,6 +26,7 @@ import {
   type DiscordPermissionOverwrite,
   type DiscordRestClient,
   type DiscordRole,
+  type PermissionSubject,
 } from '@bloombot/discord-rest'
 import type { JobContext } from '@bloombot/jobs'
 
@@ -56,16 +57,93 @@ function fingerprint(
 }
 
 /**
+ * What `@everyone`, or a member holding one role besides, may view and post in
+ * a place: the server's permissions for those roles, then the place's
+ * overwrites for them, as Discord works it out. A server with no readable
+ * `@everyone` role allows nothing, so what is recreated from it is closed.
+ */
+function accessOf(
+  roleId: string,
+  guildId: string,
+  roles: DiscordRole[],
+  overwrites: DiscordPermissionOverwrite[]
+): { view: boolean; send: boolean } {
+  const targets = [...new Set([guildId, roleId])]
+  const held = new Set<string>(
+    roles
+      .filter((role) => targets.includes(role.id))
+      .flatMap((role) => permissionNames(role.permissions ?? '0').names)
+  )
+  if (held.has('administrator')) return { view: true, send: true }
+  for (const target of targets) {
+    const entry = overwrites.find(
+      (other) => other.type === 0 && other.id === target
+    )
+    if (!entry) continue
+    for (const name of permissionNames(entry.deny).names) held.delete(name)
+    for (const name of permissionNames(entry.allow).names) held.add(name)
+  }
+  const view = held.has('view_channel')
+  return { view, send: view && held.has('send_messages') }
+}
+
+/**
+ * SRV-18 — adds to what a place's overwrites say the view and send access the
+ * three subjects actually had there, so that another server's defaults cannot
+ * open it. Posting is stated only where the place can be seen. Other
+ * server-wide permissions (threads, reactions, files) are not carried.
+ */
+function stateAccess(
+  seen: ChannelPermissions,
+  overwrites: DiscordPermissionOverwrite[],
+  roles: DiscordRole[],
+  ids: SubjectIds,
+  adminsOnly: boolean
+): void {
+  const say = (
+    subject: PermissionSubject,
+    list: 'allow' | 'deny',
+    name: 'view_channel' | 'send_messages'
+  ) => {
+    // An admins-only channel allows no view to anyone but the admins, and
+    // saying so here would only count as dropped.
+    if (adminsOnly && subject !== 'admins' && list === 'allow') return
+    const entry = (seen[subject] ??= { allow: [], deny: [] })
+    if (!entry[list].includes(name)) entry[list].push(name)
+  }
+  const everyone = accessOf(ids.guildId, ids.guildId, roles, overwrites)
+  say('everyone', everyone.view ? 'allow' : 'deny', 'view_channel')
+  if (everyone.view) {
+    say('everyone', everyone.send ? 'allow' : 'deny', 'send_messages')
+  }
+  for (const subject of ['admins', 'students'] as const) {
+    const id = subject === 'admins' ? ids.adminsRoleId : ids.studentsRoleId
+    if (!id) continue
+    const own = accessOf(id, ids.guildId, roles, overwrites)
+    // On an admins-only channel `@everyone` is closed whatever it could do,
+    // so the admins' view is always stated.
+    if (own.view !== everyone.view || (adminsOnly && subject === 'admins')) {
+      say(subject, own.view ? 'allow' : 'deny', 'view_channel')
+    }
+    if (own.view && !own.send) say(subject, 'deny', 'send_messages')
+    else if (own.send && everyone.view && !everyone.send) {
+      say(subject, 'allow', 'send_messages')
+    }
+  }
+}
+
+/**
  * What to record for one category, or for one channel when
- * `categoryOverwrites` is given. A channel synced with its category (none of
- * its own, or a copy of the category's, which is how Discord reports one)
- * records nothing of its own. `undefined` when an old role still has an
- * overwrite here (SRV-17): the stored value is then left alone.
+ * `categoryOverwrites` is given. A channel synced with its category (its
+ * overwrites are the category's, which is how Discord reports one) records
+ * nothing of its own. `undefined` when an old role still has an overwrite
+ * here (SRV-17): the stored value is then left alone.
  */
 export function observePermissions({
   overwrites,
   categoryOverwrites,
   ids,
+  roles,
   botUserId,
   formerRoleIds,
   adminsOnly = false,
@@ -73,6 +151,8 @@ export function observePermissions({
   overwrites: DiscordPermissionOverwrite[]
   categoryOverwrites?: DiscordPermissionOverwrite[]
   ids: SubjectIds
+  /** The server's roles, with their server-wide permissions. */
+  roles: DiscordRole[]
   botUserId: string
   formerRoleIds: readonly string[]
   adminsOnly?: boolean
@@ -86,9 +166,8 @@ export function observePermissions({
   }
   if (
     categoryOverwrites &&
-    (overwrites.length === 0 ||
-      fingerprint(overwrites, botUserId) ===
-        fingerprint(categoryOverwrites, botUserId))
+    fingerprint(overwrites, botUserId) ===
+      fingerprint(categoryOverwrites, botUserId)
   ) {
     return { inherits: true, permissions: {} }
   }
@@ -119,6 +198,7 @@ export function observePermissions({
     unknown += allow.unknown + deny.unknown
     seen[subject] = { allow: allow.names, deny: deny.names }
   }
+  stateAccess(seen, overwrites, roles, ids, adminsOnly)
   const { permissions, dropped } = safePermissions(seen, { adminsOnly })
   const stored: schema.StoredPermissions = { ...permissions }
   if (otherRoles > 0) stored.otherRoles = otherRoles
@@ -155,6 +235,7 @@ export function permissionReading(run: ScaffoldRun) {
         ? { categoryOverwrites: category.permissionOverwrites ?? [] }
         : {}),
       ids: { guildId, adminsRoleId, studentsRoleId },
+      roles: run.roles,
       botUserId,
       formerRoleIds,
       adminsOnly,

@@ -178,7 +178,7 @@ describe('recordCoursePermissions', () => {
     },
   ]
 
-  it('replaces what is stored, keeping a subject that could not be looked for', () => {
+  it('leaves a place alone while a subject it has an entry for cannot be looked for', () => {
     const course = seed()
     expect(
       courses.recordCoursePermissions(
@@ -195,12 +195,69 @@ describe('recordCoursePermissions', () => {
         testDb.db
       )
     ).toBe(true)
-    expect(read(course.id).categories[0]?.permissions).toEqual({
-      students: readOnly.students,
-      members: 2,
-    })
+    // Both have a students entry, and neither may be overwritten.
+    expect(read(course.id).categories[0]?.permissions).toEqual(readOnly)
+    expect(read(course.id).categories[0]?.channels[0]?.permissions).toEqual(
+      readOnly
+    )
+  })
+
+  it('replaces what is stored where every stored subject was looked for', () => {
+    const course = seed()
+    courses.recordCoursePermissions(
+      organizationId,
+      course.id,
+      course,
+      observed,
+      ['admins'],
+      testDb.db
+    )
+    expect(read(course.id).categories[0]?.permissions).toEqual(other)
     // A synced channel has nothing of its own, whatever was stored.
     expect(read(course.id).categories[0]?.channels[0]?.permissions).toEqual({})
+  })
+
+  it('records nothing on a private channel', () => {
+    const course = seed()
+    const saved = save(course.id, [
+      {
+        name: 'Web',
+        channels: [{ name: 'team', adminsOnly: false, private: true }],
+      },
+    ])
+    courses.recordCoursePermissions(
+      organizationId,
+      saved.id,
+      saved,
+      [
+        {
+          name: 'Web',
+          channels: [
+            { name: 'team', observed: { inherits: false, permissions: other } },
+          ],
+        },
+      ],
+      [],
+      testDb.db
+    )
+    expect(read(saved.id).categories[0]?.channels[0]?.permissions).toBeNull()
+  })
+
+  it('clears them when a same-named channel makes a row private', () => {
+    const course = seed()
+    const saved = save(course.id, [
+      {
+        name: 'Web',
+        channels: [
+          { name: 'news', adminsOnly: false },
+          { name: 'News', adminsOnly: false, private: true },
+        ],
+      },
+    ])
+    expect(saved.categories[0]?.channels.map((c) => c.permissions)).toEqual([
+      null,
+      null,
+    ])
   })
 
   it('writes nothing once the course’s roles or server have changed (TEN-2 too)', () => {

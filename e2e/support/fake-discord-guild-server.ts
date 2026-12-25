@@ -51,7 +51,7 @@
  */
 
 import { randomUUID } from 'node:crypto'
-import { normalizeChannelName } from '@bloombot/discord-rest'
+import { normalizeChannelName, permissionBits } from '@bloombot/discord-rest'
 import {
   createServer,
   type IncomingMessage,
@@ -74,6 +74,19 @@ const MAX_CHANNEL_NAME_LENGTH = 100
 
 /** The bot's own user id this fake reports from `/users/@me`, exported so a test can assert the overwrite the scaffold grants itself. */
 export const FAKE_BOT_USER_ID = 'fake-bot-user-id'
+
+/** What Discord gives a new server's `@everyone` role, as far as channels go. */
+export const DEFAULT_EVERYONE_PERMISSIONS = permissionBits([
+  'view_channel',
+  'send_messages',
+  'read_message_history',
+  'send_messages_in_threads',
+  'create_public_threads',
+  'create_private_threads',
+  'add_reactions',
+  'attach_files',
+  'embed_links',
+])
 
 export class FakeDiscordGuildServer {
   readonly requests: RecordedRequest[] = []
@@ -264,7 +277,23 @@ export class FakeDiscordGuildServer {
     const rolesMatch = /^\/guilds\/([^/]+)\/roles$/.exec(pathname ?? '')
     if (req.method === 'GET' && rolesMatch) {
       const guildId = rolesMatch[1] ?? ''
-      this.respondJson(res, 200, this.guildRoles.get(guildId) ?? [])
+      // SRV-18 — every real server has an `@everyone` role, whose id is
+      // the guild's; a test that does not seed one gets Discord's default.
+      const roles = this.guildRoles.get(guildId) ?? []
+      this.respondJson(
+        res,
+        200,
+        roles.some((role) => (role as { id?: string }).id === guildId)
+          ? roles
+          : [
+              {
+                id: guildId,
+                name: '@everyone',
+                permissions: DEFAULT_EVERYONE_PERMISSIONS,
+              },
+              ...roles,
+            ]
+      )
       return
     }
 

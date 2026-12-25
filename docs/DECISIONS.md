@@ -15086,13 +15086,26 @@ could read but not post in came back writable.
   role names.
 - **Three subjects only.** A member's overwrite identifies a person, and another role means nothing in another
   course and can be named after one.
-- **Synced means no overwrites, or the category's own** (the bot's ignored). Discord reports a synced channel as
-  a copy of its category's list. Such a channel stores `{}` and is created with none.
-- **Nothing to apply means the usual creation.** A category or channel with no entry for any subject, or whose
-  roles cannot be resolved, is created as before, which is never more open.
-- **Otherwise the record is exact.** A channel with entries and none for `everyone` is created with none for
-  `everyone`, as Discord had it. A hand-written file that restricts students only therefore makes a channel
-  everyone can see.
+- **The governing rule:** a recreated category or channel is never more open to students or `@everyone` than the
+  original was; where that cannot be shown, it is created more closed and reported.
+- **Access is recorded as it was, not only as overwritten.** A server whose `@everyone` role cannot view has no
+  deny on its channels, so another server's defaults would open them. A sync works out what `@everyone`, the
+  students role and the admins role could each view and send (their server permissions, then the overwrites)
+  and states it: `@everyone` view allowed or denied, send too where it can view; a role's where it differs.
+  An open place therefore carries explicit allows, is marked in the editor and is counted at import.
+- **Only view and send are carried this way.** They are what the invite's permissions always let the bot set;
+  deriving denies for threads, reactions, files or history would fail creation in servers whose bot lacks them.
+  A server-wide restriction on those does not travel. Overwrites still carry them.
+- **Synced means overwrites equal to the category's** (the bot's ignored), which is how Discord reports a synced
+  channel. It stores `{}` and is created with none. A channel with none under a category with some is not synced,
+  and is recorded from the server's permissions.
+- **A subject that cannot be resolved freezes a row.** If a row has a stored entry for it, nothing on the row is
+  rewritten, since what remains may look more open than it is. The stored value may then be out of date.
+- **A record is applied as written.** A sync's always says whether `@everyone` can view. A hand-written file
+  need not: one that restricts only students leaves `@everyone` to the new server's defaults, without the
+  category's closure. The import counts it as visible to everyone. Nothing recorded at all creates as before.
+- **A channel synced with an adopted category** takes that category's permissions, which may be more open than
+  the original's. Existing categories are never edited, so this is not guarded.
 - **Management ALLOWs** are dropped for `everyone` and `students` (the list is in `permission-names.ts`),
   including `priority_speaker`, `create_events`, `pin_messages` and `bypass_slowmode`. `create_instant_invite`
   is not treated as one. Denies are kept. The same function runs when a sync records, when a save or an import

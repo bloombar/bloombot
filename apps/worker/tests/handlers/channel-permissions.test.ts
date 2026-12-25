@@ -34,6 +34,7 @@ import {
 } from '../../src/handlers/discord-sync.js'
 import { createFakeLogger } from '../helpers/fake-logger.js'
 import {
+  DEFAULT_EVERYONE_PERMISSIONS,
   FAKE_BOT_USER_ID,
   FakeDiscordGuildServer,
 } from '../helpers/fake-discord-guild-server.js'
@@ -46,6 +47,7 @@ let discordServer: FakeDiscordGuildServer
 beforeEach(async () => {
   testDb = createTestDatabase()
   discordServer = await FakeDiscordGuildServer.start()
+  discordServer.copyParentOverwrites = true
 })
 
 afterEach(async () => {
@@ -214,6 +216,13 @@ function grantBot(
 }
 
 const VIEW_SEND = ['view_channel', 'send_messages']
+/** The overwrites a run posted for a new channel: `undefined` with none. */
+const sentOverwrites = (name: string) =>
+  discordServer
+    .writeRequests()
+    .find((request) => request.body?.['name'] === name)?.body?.[
+    'permission_overwrites'
+  ]
 const CATEGORY = 'Web - GLOBAL'
 const ROLES = {
   admins: 'staff-fa26-secretname',
@@ -476,7 +485,11 @@ describe('a sync records permissions (SRV-18)', () => {
       {
         name: 'Labs',
         channels: [],
-        permissions: { everyone: { allow: [], deny: ['send_messages'] } },
+        permissions: {
+          everyone: { allow: ['view_channel'], deny: ['send_messages'] },
+          admins: { allow: [], deny: ['send_messages'] },
+          students: { allow: [], deny: ['send_messages'] },
+        },
       },
     ])
     expect(storedCourse(seeded).categories).toHaveLength(1)
@@ -577,8 +590,7 @@ describe('creating with recorded permissions (SRV-18)', () => {
     await scaffold(seeded)
 
     // Nothing left to apply, so it inherits, as with nothing recorded.
-    const chat = guildChannels(seeded.guildId).find((e) => e.name === 'chat')!
-    expect(chat.permission_overwrites).toBeUndefined()
+    expect(sentOverwrites('chat')).toBeUndefined()
   })
 
   it('creates exactly as before with nothing recorded', async () => {
@@ -588,7 +600,7 @@ describe('creating with recorded permissions (SRV-18)', () => {
 
     const names = { admins: 'course-admins', students: 'course-students' }
     expect(overwritesOf(seeded.guildId, CATEGORY, names)).toHaveLength(4)
-    expect(overwritesOf(seeded.guildId, 'chat', names)).toBeUndefined()
+    expect(sentOverwrites('chat')).toBeUndefined()
     expect(overwritesOf(seeded.guildId, 'staff-room', names)).toEqual(
       [
         `bot ${bot().allow}/0`,
@@ -620,6 +632,55 @@ const run = async <Output>(
   actionContext: Parameters<typeof dispatch>[2]
 ) =>
   (await dispatch(registry.get(name)!, input as never, actionContext)) as Output
+
+/** Exports `source`, imports it into a new organization and an empty server. */
+async function importElsewhere(source: Seeded, n: number): Promise<Seeded> {
+  const exported = await run<{ content: string }>(
+    'courses.export',
+    { courseId: source.courseId },
+    { organizationId: source.organizationId, db: testDb.db }
+  )
+  const organizationId = randomUUID()
+  organizations.createOrganization(
+    organizationId,
+    { name: 'Next', isPersonal: false },
+    testDb.db
+  )
+  const owner = accounts.createAccount(
+    organizationId,
+    { email: `next${n}@example.edu`, displayName: 'N', role: 'owner' },
+    testDb.db
+  )
+  const guildId = `g-next-${n}`
+  discordServers.claimDiscordServerBinding(
+    organizationId,
+    { serverId: guildId, installedByAccountId: owner.id },
+    testDb.db
+  )
+  const project = projects.createProject(
+    organizationId,
+    { name: 'Spring' },
+    testDb.db
+  )
+  const imported = await run<{ course: { id: string } }>(
+    'courses.import',
+    { projectId: project.id, content: exported.content },
+    { organizationId, db: testDb.db, accountId: owner.id }
+  )
+  const course = courses.getCourse(
+    organizationId,
+    imported.course.id,
+    testDb.db
+  )!
+  courses.updateCourse(
+    organizationId,
+    course.id,
+    { ...course, enabled: true },
+    testDb.db
+  )
+  grantBot(guildId)
+  return { organizationId, courseId: course.id, guildId }
+}
 
 describe('what the bot itself holds (SRV-18)', () => {
   const lacking = (...names: string[]) =>
@@ -702,6 +763,14 @@ describe('what the bot itself holds (SRV-18)', () => {
           },
         ],
       },
+    ])
+    // The server's `@everyone` role counts too, so it must not give them.
+    discordServer.setGuildRoles(seeded.guildId, [
+      {
+        id: seeded.guildId,
+        name: '@everyone',
+        permissions: permissionBits(VIEW_SEND),
+      } as { id: string; name: string },
     ])
     grantBot(seeded.guildId, lacking('manage_messages', 'add_reactions'))
 
@@ -910,7 +979,7 @@ describe('the round trip: sync, export, import, sync elsewhere (SRV-18/PORT-9)',
       )
     }
     // Synced with its category at the source, so created with none of its own.
-    expect(overwritesOf(guildId, 'chat', next)).toBeUndefined()
+    expect(sentOverwrites('chat')).toBeUndefined()
     expect(recorded(target)).toEqual({
       ...recorded(source),
       [`${CATEGORY}/announcements`]: {
@@ -920,4 +989,461 @@ describe('the round trip: sync, export, import, sync elsewhere (SRV-18/PORT-9)',
       },
     })
   })
+})
+
+/** A source course with the given channels, in a server set up by hand. */
+function seedServer(
+  channels: courses.NewCourseChannel[],
+  server: {
+    everyone?: string[]
+    students?: string[]
+    category: Overwrite[]
+    own: Record<string, Overwrite[]>
+  },
+  categoryName = CATEGORY
+): Seeded {
+  const seeded = seedOrganizationWithBoundCourse(testDb.db, [
+    { name: categoryName, channels },
+  ])
+  const g = seeded.guildId
+  discordServer.setGuildRoles(g, [
+    ...(server.everyone
+      ? [
+          {
+            id: g,
+            name: '@everyone',
+            permissions: permissionBits(server.everyone),
+          },
+        ]
+      : []),
+    { id: 'ra', name: 'course-admins' },
+    {
+      id: 'rs',
+      name: 'course-students',
+      permissions: permissionBits(server.students ?? []),
+    },
+    { id: 'ta', name: 'TA' },
+  ] as { id: string; name: string }[])
+  grantBot(g)
+  // The fixtures write `@everyone` as `G`.
+  const here = (list: Overwrite[]) =>
+    list.map((entry) => (entry.id === 'G' ? { ...entry, id: g } : entry))
+  discordServer.setGuildChannels(g, [
+    {
+      id: 'cat',
+      type: 4,
+      name: categoryName,
+      parent_id: null,
+      permission_overwrites: here(server.category),
+    },
+    ...Object.entries(server.own).map(([name, list]) => ({
+      id: `c-${name}`,
+      type: 0,
+      name,
+      parent_id: 'cat',
+      permission_overwrites: here(list),
+    })),
+  ])
+  return seeded
+}
+
+const open = (name: string) => ({ name, adminsOnly: false })
+const entry = (allow: string[] = [], deny: string[] = []) => ({ allow, deny })
+
+describe('what the server itself allows is recorded (SRV-18)', () => {
+  it('records a channel closed by the @everyone role as closed, whoever else it names', async () => {
+    const seeded = seedServer([open('tas'), open('staff')], {
+      everyone: ['read_message_history'],
+      category: [bot(), over('ra', VIEW_SEND), over('rs', VIEW_SEND)],
+      own: {
+        tas: [bot(), over('ta', VIEW_SEND)],
+        staff: [bot(), over('ra', VIEW_SEND)],
+      },
+    })
+
+    await sync(seeded)
+
+    const closed = entry([], ['view_channel'])
+    expect(recorded(seeded)[`${CATEGORY}/tas`]).toEqual({
+      everyone: closed,
+      otherRoles: 1,
+    })
+    expect(recorded(seeded)[`${CATEGORY}/staff`]).toEqual({
+      everyone: closed,
+      admins: entry(VIEW_SEND),
+    })
+    expect(recorded(seeded)[CATEGORY]).toEqual({
+      everyone: closed,
+      admins: entry(VIEW_SEND),
+      students: entry(VIEW_SEND),
+    })
+  })
+
+  it('records a server-wide read-only @everyone as a send deny', async () => {
+    const seeded = seedServer([open('news')], {
+      everyone: ['view_channel'],
+      category: [bot()],
+      own: { news: [bot(), over('ra', ['send_messages'])] },
+    })
+
+    await sync(seeded)
+
+    expect(recorded(seeded)[`${CATEGORY}/news`]).toEqual({
+      everyone: entry(['view_channel'], ['send_messages']),
+      admins: entry(['send_messages']),
+      students: entry([], ['send_messages']),
+    })
+  })
+
+  it('gives students the view their own role gave them with no overwrite', async () => {
+    const seeded = seedServer([open('chat')], {
+      everyone: [],
+      students: ['view_channel'],
+      category: [bot()],
+      own: { chat: [bot()] },
+    })
+
+    await sync(seeded)
+
+    expect(recorded(seeded)[CATEGORY]).toEqual({
+      everyone: entry([], ['view_channel']),
+      students: entry(['view_channel'], ['send_messages']),
+    })
+  })
+
+  it('does not take a channel with no overwrites for one synced with a category that has some', async () => {
+    const seeded = seedServer([open('lobby')], {
+      category: [bot(), over('G', [], ['view_channel'])],
+      own: { lobby: [] },
+    })
+
+    await sync(seeded)
+
+    expect(recorded(seeded)[`${CATEGORY}/lobby`]).toEqual({
+      everyone: entry(VIEW_SEND),
+    })
+  })
+
+  it('takes a channel for synced whether or not it carries the bot’s own overwrite', async () => {
+    const seeded = seedServer([open('chat')], {
+      category: [over('G', [], ['view_channel'])],
+      // Not the grant the sync gives the category as it adopts it.
+      own: {
+        chat: [
+          over('G', [], ['view_channel']),
+          over(FAKE_BOT_USER_ID, ['view_channel'], [], 1),
+        ],
+      },
+    })
+
+    await sync(seeded)
+
+    expect(recorded(seeded)[`${CATEGORY}/chat`]).toEqual({})
+  })
+
+  it('counts a permission this build has no name for as dropped', async () => {
+    const unnamed = {
+      id: 'G',
+      type: 0,
+      allow: (1n << 47n).toString(),
+      deny: permissionBits(['view_channel']),
+    }
+    const seeded = seedServer([open('chat')], {
+      category: [unnamed],
+      own: { chat: [unnamed] },
+    })
+
+    await sync(seeded)
+
+    expect(recorded(seeded)[CATEGORY]?.dropped).toBe(1)
+  })
+
+  it('leaves a place’s whole record alone while a role it names cannot be found', async () => {
+    const readOnly = [
+      over('G', [], ['view_channel']),
+      over('rs', ['view_channel'], ['send_messages']),
+    ]
+    const seeded = seedServer([open('news'), open('chat')], {
+      category: readOnly,
+      own: { news: readOnly, chat: [over('G', [], ['view_channel'])] },
+    })
+    await sync(seeded)
+    const before = recorded(seeded)
+    // The students role is gone and cannot be made again; what is left of
+    // the channels looks synced with the category.
+    discordServer.setGuildRoles(
+      seeded.guildId,
+      rolesIn(seeded.guildId).filter((role) => role.id !== 'rs')
+    )
+    for (const channel of guildChannels(seeded.guildId)) {
+      channel.permission_overwrites = (
+        channel.permission_overwrites ?? []
+      ).filter((item) => item.id !== 'rs')
+    }
+    discordServer.failNextRoleCreate(403, { code: 50013 })
+
+    await sync(seeded)
+
+    expect(before[`${CATEGORY}/news`]?.students).toBeUndefined()
+    expect(recorded(seeded)[CATEGORY]).toEqual(before[CATEGORY])
+    expect(before[CATEGORY]?.students).toEqual(
+      entry(['view_channel'], ['send_messages'])
+    )
+  })
+
+  it('keeps an admins-only channel’s record free of views for everyone, listed or returned', async () => {
+    const seeded = seedServer([{ name: 'staff', adminsOnly: true }], {
+      category: [over('G', [], ['view_channel'])],
+      own: {
+        staff: [over('G', ['view_channel'])],
+        // Students cannot read it, so the sync returns it admins-only.
+        extra: [over('G', ['view_channel']), over('rs', [], ['view_channel'])],
+      },
+    })
+
+    const report = await sync(seeded)
+
+    expect(
+      recorded(seeded)[`${CATEGORY}/staff`]?.everyone?.allow ?? []
+    ).not.toContain('view_channel')
+    const [returned] = report.categories[0]!.channels
+    expect(returned).toMatchObject({ name: 'extra', adminsOnly: true })
+    expect(returned?.permissions?.everyone?.allow ?? []).not.toContain(
+      'view_channel'
+    )
+    expect(returned?.permissions?.dropped).toBeGreaterThan(0)
+  })
+
+  it('returns a private channel without permissions', async () => {
+    const seeded = seedServer(
+      [open('chat')],
+      {
+        category: [over('G', [], ['view_channel'])],
+        own: {
+          chat: [over('G', [], ['view_channel'])],
+          'team-1': [
+            over('G', [], ['view_channel']),
+            over('member-1', ['view_channel'], [], 1),
+          ],
+        },
+      },
+      'Web - TEAMS 1'
+    )
+
+    const report = await sync(seeded)
+
+    const secret = report.privateChannels[0]!.channels
+    expect(secret.map((channel) => channel.name)).toEqual(['team-1'])
+    expect(secret[0]).not.toHaveProperty('permissions')
+  })
+
+  it('reports a created category with recorded open permissions as not denying everyone', async () => {
+    const seeded = seedRecorded(
+      { name: 'chat', adminsOnly: false },
+      { everyone: entry(VIEW_SEND) }
+    )
+
+    const report = (await createDiscordScaffoldHandler(deps())(
+      { courseId: seeded.courseId },
+      context(seeded.organizationId)
+    )) as { categories: { everyoneDenied: boolean }[] }
+
+    expect(report.categories[0]?.everyoneDenied).toBe(false)
+  })
+})
+
+/** A small seeded generator, so a failure can be run again. */
+function seededRandom(seed: number) {
+  return () => {
+    seed = (seed + 0x6d2b79f5) | 0
+    let t = Math.imul(seed ^ (seed >>> 15), 1 | seed)
+    t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296
+  }
+}
+
+/** Discord's rule for what a member with one role may do in a channel. */
+function access(
+  guildId: string,
+  roleId: string | undefined,
+  overwrites: Overwrite[] | undefined
+) {
+  const roles = rolesIn(guildId) as {
+    id: string
+    name: string
+    permissions?: string
+  }[]
+  const bitsOf = (id: string | undefined) =>
+    BigInt(
+      roles.find((role) => role.id === id)?.permissions ??
+        (id === guildId ? DEFAULT_EVERYONE_PERMISSIONS : '0')
+    )
+  let bits = bitsOf(guildId) | bitsOf(roleId)
+  for (const target of new Set([guildId, roleId])) {
+    const found = overwrites?.find((item) => item.id === target)
+    if (found) bits = (bits & ~BigInt(found.deny)) | BigInt(found.allow)
+  }
+  const has = (name: string) => (bits & BigInt(permissionBits([name]))) !== 0n
+  const view = has('view_channel')
+  return { view, send: view && has('send_messages') }
+}
+
+describe('a recreated place is never more open (SRV-18, random round trips)', () => {
+  it('for any server, export, import and creation elsewhere', async () => {
+    const random = seededRandom(20261225)
+    const chance = (p: number) => random() < p
+    const some = (names: string[], p: number) => names.filter(() => chance(p))
+    const NAMES = [
+      ...VIEW_SEND,
+      'read_message_history',
+      'add_reactions',
+      'manage_messages',
+      'mention_everyone',
+    ]
+    const problems: string[] = []
+    let compared = 0
+
+    for (let round = 0; round < 150 && problems.length === 0; round++) {
+      const students = chance(0.85)
+      const admins = chance(0.85)
+      const adminsOnly = chance(0.25)
+      const seeded = seedOrganizationWithBoundCourse(testDb.db, [
+        {
+          name: CATEGORY,
+          channels: [{ name: 'x', adminsOnly }, open('y')],
+        },
+      ])
+      const g = seeded.guildId
+      const ids = {
+        everyone: g,
+        admins: admins ? 'ra' : undefined,
+        students: students ? 'rs' : undefined,
+      }
+      discordServer.setGuildRoles(g, [
+        {
+          id: g,
+          name: '@everyone',
+          permissions: permissionBits(some(NAMES.slice(0, 4), 0.6)),
+        },
+        ...(admins
+          ? [
+              {
+                id: 'ra',
+                name: 'course-admins',
+                permissions: permissionBits(some(VIEW_SEND, 0.2)),
+              },
+            ]
+          : []),
+        ...(students
+          ? [
+              {
+                id: 'rs',
+                name: 'course-students',
+                permissions: permissionBits(some(VIEW_SEND, 0.2)),
+              },
+            ]
+          : []),
+        { id: 'ta', name: 'TA' },
+      ] as { id: string; name: string }[])
+      grantBot(g)
+      const list = () => [
+        bot(),
+        ...some(
+          [g, 'ta', ...(admins ? ['ra'] : []), ...(students ? ['rs'] : [])],
+          0.5
+        ).map((id) => {
+          // Discord never has one permission both ways.
+          const allow = some(NAMES, 0.25)
+          return over(
+            id,
+            allow,
+            some(NAMES, 0.25).filter((name) => !allow.includes(name))
+          )
+        }),
+      ]
+      const category = list()
+      const pick = () => {
+        const roll = random()
+        return roll < 0.3 ? [...category] : roll < 0.4 ? [] : list()
+      }
+      const source: Record<string, Overwrite[]> = {
+        [CATEGORY]: category,
+        x: pick(),
+        y: pick(),
+      }
+      discordServer.setGuildChannels(g, [
+        {
+          id: 'cat',
+          type: 4,
+          name: CATEGORY,
+          parent_id: null,
+          permission_overwrites: category,
+        },
+        ...(['x', 'y'] as const).map((name) => ({
+          id: name,
+          type: 0,
+          name,
+          parent_id: 'cat',
+          permission_overwrites: source[name]!,
+        })),
+      ])
+      // A role that is missing stays missing.
+      if (!admins) discordServer.failNextRoleCreate(403, { code: 50013 })
+      if (!students) discordServer.failNextRoleCreate(403, { code: 50013 })
+      const before = Object.fromEntries(
+        Object.entries(source).map(([name, overwrites]) => [
+          name,
+          Object.fromEntries(
+            Object.entries(ids).map(([subject, id]) => [
+              subject,
+              access(g, id, overwrites),
+            ])
+          ),
+        ])
+      )
+      await sync(seeded)
+
+      const target = await importElsewhere(seeded, round)
+      await sync(target)
+
+      for (const name of [CATEGORY, 'x', 'y']) {
+        const made = guildChannels(target.guildId).find(
+          (item) => item.name === name
+        )!
+        for (const subject of ['everyone', 'admins', 'students'] as const) {
+          const role = rolesIn(target.guildId).find(
+            (item) => item.name === `course-${subject}`
+          )?.id
+          const now = access(
+            target.guildId,
+            subject === 'everyone' ? target.guildId : role,
+            made.permission_overwrites
+          )
+          const was = before[name]![subject]!
+          compared += 1
+          const wider = (now.view && !was.view) || (now.send && !was.send)
+          // SRV-3: an admins-only channel is forced closed, and open to
+          // the admins role.
+          const forced =
+            name === 'x' &&
+            adminsOnly &&
+            (subject === 'admins' ? !was.send : was.view)
+          if (
+            (subject !== 'admins' && wider) ||
+            (admins &&
+              students &&
+              !forced &&
+              (now.view !== was.view || now.send !== was.send))
+          ) {
+            problems.push(
+              JSON.stringify({ round, name, subject, was, now, source })
+            )
+          }
+        }
+      }
+    }
+
+    expect(problems.slice(0, 1)).toEqual([])
+    expect(compared).toBe(150 * 9)
+  }, 60_000)
 })

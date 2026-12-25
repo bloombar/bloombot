@@ -2,7 +2,7 @@
 
 import { accounts, courses, organizations, projects } from '@bloombot/db'
 import { parse as parseYaml, stringify as stringifyYaml } from 'yaml'
-import { afterEach, describe, expect, it } from 'vitest'
+import { afterEach, describe, expect, it, vi } from 'vitest'
 
 import {
   duplicateProjectAction,
@@ -239,6 +239,50 @@ describe('courses.import (PORT-9)', () => {
     expect(courses.listCourses(organizationId, testDb.db)).toEqual([])
   })
 
+  it('shortens an unknown permission name it repeats back', async () => {
+    const { projectId, context } = setup()
+    const attempt = dispatch(
+      importCourseAction,
+      {
+        projectId,
+        content: file([
+          {
+            name: 'Web',
+            permissions: {
+              students: { allow: ['x'.repeat(100_000)], deny: [] },
+            },
+            channels: [],
+          },
+        ]),
+      },
+      context
+    )
+    const error = (await attempt.catch(
+      (caught: unknown) => caught
+    )) as ActionInputError
+    const issues = JSON.stringify(error.issues)
+    expect(issues).toContain('x'.repeat(40) + '…')
+    expect(issues.length).toBeLessThan(300)
+  })
+
+  it('never lets a comment or tag in the file reach process warnings', async () => {
+    const { projectId, context } = setup()
+    const warned = vi.spyOn(process, 'emitWarning').mockImplementation(() => {})
+    await dispatch(
+      importCourseAction,
+      {
+        projectId,
+        content: file([]).replace(
+          'kind: bloombot.course',
+          'kind: !mine bloombot.course # a private note'
+        ),
+      },
+      context
+    )
+    expect(warned).not.toHaveBeenCalled()
+    warned.mockRestore()
+  })
+
   it('says how many categories and channels would be visible to everyone', async () => {
     const { projectId, context } = setup()
     const hidden = { allow: [], deny: ['view_channel'] }
@@ -348,6 +392,38 @@ describe('saves and copies (SRV-18)', () => {
       ],
     })
     await expect(save(['fly'])).rejects.toThrow(ActionInputError)
+  })
+
+  it('keeps views for everyone off a new admins-only row on courses.save', async () => {
+    const { projectId, context } = setup()
+    const view = { allow: ['view_channel'], deny: [] }
+    const saved = await dispatch(
+      saveCourseAction,
+      {
+        projectId,
+        title: 'Web',
+        enabled: false,
+        categories: [
+          {
+            name: 'Web',
+            channels: [
+              {
+                name: 'staff',
+                adminsOnly: true,
+                permissions: { everyone: view, students: view, admins: view },
+              },
+            ],
+          },
+        ],
+      },
+      context
+    )
+    expect(saved).toMatchObject({
+      categories: [
+        { channels: [{ permissions: { admins: view, dropped: 2 } }] },
+      ],
+    })
+    expect(JSON.stringify(saved)).not.toContain('everyone')
   })
 
   it('copies them when a project is duplicated', async () => {

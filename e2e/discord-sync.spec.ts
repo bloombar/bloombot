@@ -396,8 +396,9 @@ test('a synced read-only channel travels in the exported file to an imported cou
     await expect(note).toHaveCount(0)
     await page.getByRole('button', { name: 'Sync with Discord' }).click()
     await runSyncJob(email, discordServer)
-    // Stored by the sync: shown at once, with nothing to save.
-    await expect(note).toHaveCount(1, { timeout: 10_000 })
+    // Stored by the sync: shown at once, with nothing to save. The category,
+    // open to everyone here, is as unusual as its channel.
+    await expect(note).toHaveCount(2, { timeout: 10_000 })
     await expect(save).toBeDisabled()
 
     await page.getByRole('button', { name: `← ${projectName}` }).click()
@@ -440,7 +441,7 @@ test('a synced read-only channel travels in the exported file to an imported cou
     await page.getByRole('button', { name: projectName, exact: true }).click()
     await page.getByRole('button', { name: `${title} 2`, exact: true }).click()
     await page.getByRole('tab', { name: 'Discord' }).click()
-    await expect(note).toHaveCount(1)
+    await expect(note).toHaveCount(2)
   } finally {
     await discordServer.stop()
   }

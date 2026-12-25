@@ -59,10 +59,22 @@ export function channelIsAdminsOnly(
   channelOverwrites: DiscordPermissionOverwrite[],
   categoryOverwrites: DiscordPermissionOverwrite[],
   studentsRoleId: string | undefined,
-  guildId: string
+  guildId: string,
+  formerStudentsRoleIds: readonly string[] = []
 ): boolean {
   const overwrites =
     channelOverwrites.length > 0 ? channelOverwrites : categoryOverwrites
+
+  // SRV-17 — students still holding a role the course has moved on from can
+  // read what that role is granted.
+  if (
+    overwrites.some(
+      (entry) =>
+        formerStudentsRoleIds.includes(entry.id) && overwriteAllowsView(entry)
+    )
+  ) {
+    return false
+  }
 
   // The students role, explicitly granted or denied view on `overwrites`,
   // always settles it — an admin-only channel/category never grants it.
@@ -94,6 +106,7 @@ export function readCategory({
   children,
   assigned,
   studentsRoleId,
+  formerStudentsRoleIds,
   guildId,
   botUserId,
 }: {
@@ -103,6 +116,8 @@ export function readCategory({
   /** Channels on record as one person's own. */
   assigned: ReadonlySet<string>
   studentsRoleId: string | undefined
+  /** SRV-17 — the students' old roles, while a change of role is pending. */
+  formerStudentsRoleIds?: readonly string[] | undefined
   guildId: string
   botUserId: string
 }) {
@@ -117,7 +132,8 @@ export function readCategory({
       channel.permissionOverwrites ?? [],
       categoryOverwrites,
       studentsRoleId,
-      guildId
+      guildId,
+      formerStudentsRoleIds
     )
 
   const studentNamed = studentCategoryNumber(category.name) !== undefined

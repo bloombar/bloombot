@@ -206,20 +206,29 @@ function hooked(hook: Hook): DiscordRestClient {
   }
 }
 
-const handler = (discordRestClient = client(), rateLimitBudgetMs = 1_000) =>
+const handler = (
+  discordRestClient = client(),
+  rateLimitBudgetMs = 1_000,
+  rateLimitMinWaitMs = 1
+) =>
   createDiscordSyncHandler({
     discordRestClient,
     botToken: 'bot-token',
     rateLimitBudgetMs,
-    rateLimitMinWaitMs: 1,
+    rateLimitMinWaitMs,
   })
 
 async function sync(
   seeded: Seeded,
   discordRestClient?: DiscordRestClient,
-  budgetMs?: number
+  budgetMs?: number,
+  minWaitMs?: number
 ): Promise<DiscordSyncReport> {
-  return (await handler(discordRestClient, budgetMs)(
+  return (await handler(
+    discordRestClient,
+    budgetMs,
+    minWaitMs
+  )(
     { courseId: seeded.courseId },
     {
       organizationId: seeded.organizationId,
@@ -974,5 +983,323 @@ describe('discordServers.sync: changed again before it finished (SRV-17)', () =>
 
     await expect(sync(seeded)).rejects.toMatchObject({ permanent: true })
     expect(discordServer.writeRequests()).toEqual([])
+  })
+})
+
+describe('discordServers.sync: a role name two Discord roles have (SRV-17)', () => {
+  const decoys = (seeded: Seeded, name: string) =>
+    discordServer.setGuildRoles(seeded.guildId, [
+      { id: seeded.guildId, name: '@everyone' },
+      // Listed first, and holding no access.
+      { id: 'role-decoy', name },
+      { id: OLD_ADMINS, name: 'course-admins' },
+      { id: OLD_STUDENTS, name: 'course-students' },
+      { id: 'role-cohort', name: 'cohort' },
+    ])
+
+  it.each([
+    ['an old name', ' Course-Students'],
+    ['the new name', 'Cohort'],
+  ])('refuses %s before creating anything', async (_case, name) => {
+    const seeded = seed()
+    simpleGuild(seeded)
+    decoys(seeded, name)
+    // The admins' change is unambiguous, and still nothing is written.
+    rename(seeded, { adminsRole: 'tutors', studentsRole: 'cohort' })
+
+    await expect(sync(seeded)).rejects.toMatchObject({
+      permanent: true,
+      message: expect.stringMatching(
+        new RegExp(`named “${name.trim()}”.*Rename or delete`, 'i')
+      ) as unknown,
+    })
+
+    expect(discordServer.writeRequests()).toEqual([])
+    expect(pending(seeded)).toEqual([['course-admins'], ['course-students']])
+  })
+
+  it('refuses one that appears after the first look', async () => {
+    const seeded = seed()
+    simpleGuild(seeded)
+    rename(seeded, { studentsRole: 'cohort' })
+    const real = client()
+    let looks = 0
+
+    await expect(
+      sync(seeded, {
+        ...real,
+        async listGuildRoles(token, guildId) {
+          const roles = await real.listGuildRoles(token, guildId)
+          if (++looks === 1) decoys(seeded, 'Course-Students')
+          return roles
+        },
+      })
+    ).rejects.toMatchObject({ permanent: true })
+
+    expect(overwriteWrites()).toEqual([])
+    expect(pending(seeded)).toEqual([null, ['course-students']])
+  })
+
+  it('syncs as before when no change is pending', async () => {
+    const seeded = seed()
+    simpleGuild(seeded)
+    decoys(seeded, 'Course-Students')
+
+    const report = await sync(seeded)
+
+    expect(report).not.toHaveProperty('roleTransfer')
+  })
+})
+
+describe('discordServers.sync: what an old role can still read (SRV-17)', () => {
+  const readableBy = (seeded: Seeded, id: string) => [
+    role(seeded.guildId, '0', '1024'),
+    role(id),
+  ]
+
+  const imported = (adminsOnly: boolean) => [
+    { name: 'Week 1', channels: [{ name: 'reading', adminsOnly }] },
+  ]
+
+  it('is not admins-only in a skipped category, on the sync that forgets the change', async () => {
+    const seeded = seed()
+    discordServer.setGuildChannels(seeded.guildId, [
+      category('cat', 'Week 1'),
+      channel('c-1', 'reading', 'cat', readableBy(seeded, OLD_STUDENTS)),
+    ])
+    addCourse(seeded, 'Last term', ['Week 1'])
+    rename(seeded, { studentsRole: 'cohort' })
+
+    const report = await sync(seeded)
+
+    expect(pending(seeded)).toEqual([null, null])
+    expect(report.categories).toEqual(imported(false))
+  })
+
+  it.each([
+    ['refused', 'cohort'],
+    ['cleared', null],
+  ])('is not admins-only when the move is %s', async (_case, name) => {
+    const seeded = seed()
+    discordServer.setGuildChannels(seeded.guildId, [
+      category('cat', 'Week 1'),
+      channel('c-1', 'reading', 'cat', readableBy(seeded, OLD_STUDENTS)),
+    ])
+    rename(seeded, { studentsRole: name })
+
+    const report = await sync(
+      seeded,
+      hooked(() => {
+        throw new DiscordRequestError(403, {})
+      })
+    )
+
+    expect(report.categories).toEqual(imported(false))
+  })
+
+  it('is admins-only when the old students role is only denied there', async () => {
+    const seeded = seed()
+    discordServer.setGuildChannels(seeded.guildId, [
+      category('cat', 'Week 1'),
+      channel('c-1', 'reading', 'cat', [
+        role(seeded.guildId, '0', '1024'),
+        role(OLD_STUDENTS, '0', '1024'),
+      ]),
+    ])
+    rename(seeded, { studentsRole: null })
+
+    const report = await sync(seeded)
+
+    expect(report.categories).toEqual(imported(true))
+  })
+
+  it("does not count the admins' old role", async () => {
+    const seeded = seed()
+    discordServer.setGuildChannels(seeded.guildId, [
+      category('cat', 'Week 1'),
+      channel('c-1', 'reading', 'cat', readableBy(seeded, OLD_ADMINS)),
+    ])
+    rename(seeded, { adminsRole: null })
+
+    const report = await sync(seeded)
+
+    expect(report.categories).toEqual(imported(true))
+  })
+})
+
+describe('discordServers.sync: guards while moving (SRV-17)', () => {
+  /** A guild and a students role waiting to move to `cohort`. */
+  function waiting() {
+    const seeded = seed()
+    simpleGuild(seeded)
+    rename(seeded, { studentsRole: 'cohort' })
+    return seeded
+  }
+
+  it('reports no missing role for an old role that was @everyone', async () => {
+    const seeded = seed(['Week 1'], { studentsRole: '@everyone' })
+    rename(seeded, { studentsRole: 'cohort' })
+
+    const report = await sync(seeded)
+
+    expect(report.roleTransfer).toMatchObject({
+      oldRoleMissing: [],
+      pending: false,
+    })
+  })
+
+  it('can be followed out of a swap, as the refusal says', async () => {
+    const seeded = seed()
+    discordServer.setGuildChannels(seeded.guildId, [
+      category('cat', 'Week 1', [role(OLD_ADMINS, '3088')]),
+      channel('c-1', 'reading', 'cat', [role(OLD_STUDENTS, '1024')]),
+    ])
+    rename(seeded, {
+      adminsRole: 'course-students',
+      studentsRole: 'course-admins',
+    })
+    await expect(sync(seeded)).rejects.toMatchObject({
+      message: expect.stringMatching(
+        /back to their earlier names.*temporary name.*not an empty one/
+      ) as unknown,
+    })
+
+    rename(seeded, {
+      adminsRole: 'course-admins',
+      studentsRole: 'course-students',
+    })
+    await sync(seeded)
+    rename(seeded, { adminsRole: 'temporary' })
+    await sync(seeded)
+    rename(seeded, { studentsRole: 'course-admins' })
+    await sync(seeded)
+    rename(seeded, { adminsRole: 'course-students' })
+    await sync(seeded)
+
+    expect(overwritesOf(seeded, 'cat')).toEqual([role(OLD_STUDENTS, '3088')])
+    expect(overwritesOf(seeded, 'c-1')).toEqual([role(OLD_ADMINS, '1024')])
+    expect(pending(seeded)).toEqual([null, null])
+  })
+
+  it('fails the job on a rejected token', async () => {
+    const seeded = waiting()
+
+    await expect(
+      sync(
+        seeded,
+        hooked(() => {
+          throw new DiscordRequestError(401, {})
+        })
+      )
+    ).rejects.toMatchObject({ permanent: true })
+    expect(pending(seeded)).toEqual([null, ['course-students']])
+  })
+
+  it('forgets a change only once nothing after it can fail', async () => {
+    const seeded = waiting()
+    const real = client()
+    let reads = 0
+
+    await expect(
+      sync(seeded, {
+        ...real,
+        // The third read is the one after the move.
+        async listGuildChannels(token, guildId) {
+          if (++reads === 3) throw new DiscordRequestError(500, {})
+          return real.listGuildChannels(token, guildId)
+        },
+      })
+    ).rejects.toThrow()
+
+    expect(overwriteWrites()).not.toEqual([])
+    expect(pending(seeded)).toEqual([null, ['course-students']])
+  })
+
+  it('passes over a channel deleted while it runs', async () => {
+    const seeded = waiting()
+
+    const report = await sync(
+      seeded,
+      hooked((_method, id) => {
+        if (id === 'c-1') {
+          throw new DiscordRequestError(404, { code: 10003 })
+        }
+      })
+    )
+
+    expect(report.roleTransfer).toMatchObject({
+      moved: { categories: 1, channels: 1 },
+      refused: { categories: 0, channels: 0 },
+      pending: false,
+    })
+  })
+
+  it('stops when the server is disconnected while it runs', async () => {
+    const seeded = waiting()
+
+    const report = await sync(
+      seeded,
+      hooked((_method, _id, nth) => {
+        if (nth !== 2) return
+        testDb.db.$client
+          .prepare('delete from discord_server_bindings where server_id = ?')
+          .run(seeded.guildId)
+      })
+    )
+
+    expect(overwriteWrites()).toHaveLength(2)
+    expect(report.roleTransfer).toMatchObject({ stopped: true, pending: true })
+  })
+
+  it('says it stopped when a role is saved during its last write', async () => {
+    const seeded = waiting()
+
+    const report = await sync(
+      seeded,
+      hooked((_method, _id, nth) => {
+        if (nth === 6) rename(seeded, { studentsRole: 'freshers' })
+      })
+    )
+
+    expect(overwriteWrites()).toHaveLength(6)
+    expect(report.roleTransfer).toMatchObject({ stopped: true, pending: true })
+  })
+
+  it('refuses a swap saved after the first look', async () => {
+    const seeded = waiting()
+    const real = client()
+    let looks = 0
+
+    await expect(
+      sync(seeded, {
+        ...real,
+        async listGuildRoles(token, guildId) {
+          if (++looks === 1) rename(seeded, { adminsRole: 'course-students' })
+          return real.listGuildRoles(token, guildId)
+        },
+      })
+    ).rejects.toMatchObject({ permanent: true })
+
+    expect(overwriteWrites()).toEqual([])
+  })
+
+  it('stops waiting out rate limits once they add up to its budget', async () => {
+    const seeded = waiting()
+    for (let i = 0; i < 3; i++) {
+      discordServer.failNextPermissionPut(429, { retry_after: 0.004 })
+    }
+
+    await expect(sync(seeded, undefined, 10)).rejects.toMatchObject({
+      permanent: false,
+    })
+  })
+
+  it('counts a wait of nothing as the least it will wait', async () => {
+    const seeded = waiting()
+    discordServer.failNextPermissionPut(429, { retry_after: 0 })
+
+    await expect(sync(seeded, undefined, 40, 50)).rejects.toMatchObject({
+      permanent: false,
+    })
   })
 })

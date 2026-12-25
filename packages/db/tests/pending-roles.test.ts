@@ -319,6 +319,25 @@ describe('markRoleTransferBegun and clearPendingRole', () => {
     expect(act(id, 'Tutors')).toBe(true)
   })
 
+  it.each([
+    ['mark', courses.markRoleTransferBegun],
+    ['clear', courses.clearPendingRole],
+  ])('%s only while the remembered names are the ones read', (_name, act) => {
+    const id = seed()
+    change('save', id, { adminsRole: 'Tutors' })
+
+    expect(
+      act(
+        organizationId,
+        id,
+        'admins',
+        { pending: ['Staff', 'Other'], current: 'Tutors' },
+        testDb.db
+      )
+    ).toBe(false)
+    expect(admins(id)).toEqual(['Staff'])
+  })
+
   it('a cleared change leaves nothing begun', () => {
     const id = seed()
     change('save', id, { adminsRole: 'Tutors' })

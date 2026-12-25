@@ -1454,14 +1454,15 @@ retrying if any now holds; what an earlier attempt deleted stays deleted. A rate
 asks, within a bound, or left to a later attempt. The job keeps a count of deleted channels, not their names.
 The action is not offered to assistants over MCP.
 
-#### SRV-14 A course's categories and channels can be synced with Discord, adding only
+#### SRV-14 A course's categories and channels can be synced with Discord
 
 A person with the same access as editing a course can ask for its saved categories and channels and its
 Discord server to be brought into agreement, as a job (JOB-1). The request is refused on the same terms as
 scaffolding, and also while a deletion (SRV-13) asked for by the course, or aimed at its server, is
 unfinished. The job checks that again before it creates anything and before it reports, and then fails without
 retrying. Nothing is deleted, renamed or reordered on either side, and a listed category or channel with no
-counterpart in Discord is kept without comment.
+counterpart in Discord is kept without comment. A sync only adds, with one exception: when the course's admins or
+students role has changed, it also moves that role's channel permissions (SRV-17).
 
 What the course lists and the server lacks is created, exactly as scaffolding does (SRV-1..10). What the server
 has and the course lacks is returned, not stored: new categories with their channels, and new channels in
@@ -1570,7 +1571,10 @@ left alone and named in the result, as is a channel recorded as another course's
 named). Deleted courses do not count.
 
 The sync fails without retrying, before it creates anything, when an old name of one role is the course's other
-role or one of the other's old names. If no old role is in the server there is nothing to move, and the change is
+role or one of the other's old names, saying to change the roles back and then one at a time, using a temporary
+name rather than an empty one to swap two. It fails the same way when more than one role in the server has an old
+or the new name of a changed role, naming it. While a students role change is pending, a channel an old students
+role can still read is not reported as admins-only. If no old role is in the server there is nothing to move, and the change is
 forgotten. If there is no new role, or it cannot be created, nothing is removed and the change stays
 remembered. A place where Discord refuses the change for good is counted and the others are still done; the
 change stays remembered. A rate limit is waited out within a bound, and any other failure is left to the job's
@@ -4010,7 +4014,10 @@ because they may be private to a student". The numbers are not stored, so they a
 #### WEB-87 The course editor shows a role change waiting for a sync, and what a sync did about one
 
 While a saved change of the admins or students role has not been applied to Discord (SRV-17), and the course
-uses Discord, the editor says so beside the role fields and that a sync applies it. After a sync that had one to
+uses Discord, the editor says so beside the role fields and that a sync applies it. For a role that was cleared
+it says instead that the old role keeps its access in Discord until a new role is set or it is removed there by
+hand. After a sync that had one to
 apply, the status line says how many categories and channels moved to the new role, which categories were left
 and why, how many places Discord refused, which role had nothing to move or nowhere to move it, and that people
-who have only the old role need the new one in Discord to keep access. It does not say there was nothing to add.
+who have only the old role need the new one in Discord to keep access, never said of a role with no new one. It
+does not say there was nothing to add.

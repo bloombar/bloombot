@@ -5244,17 +5244,17 @@
   status: Done
   review: false
 - id: SRV-14
-  title: A course's categories and channels can be synced with Discord, adding only
-  full: A person with the same access as editing a course can ask for its saved
+  title: A course's categories and channels can be synced with Discord
+  full: "A person with the same access as editing a course can ask for its saved
     categories and channels and its Discord server to be brought into agreement,
     as a job (JOB-1). The request is refused on the same terms as scaffolding,
     and also while a deletion (SRV-13) asked for by the course, or aimed at its
     server, is unfinished. The job checks that again before it creates anything
     and before it reports, and then fails without retrying. Nothing is deleted,
     renamed or reordered on either side, and a listed category or channel with
-    no counterpart in Discord is kept without comment. What the course lists and
-    the server lacks is created, exactly as scaffolding does (SRV-1..10). What
-    the server has and…
+    no counterpart in Discord is kept without comment. A sync only adds, with
+    one exception: when the course's admins or students role has changed, it
+    also moves that role's…"
   section: §21 Server Scaffolding on the Platform
   family: SRV
   phase: 53
@@ -5366,12 +5366,14 @@
     did about one
   full: While a saved change of the admins or students role has not been applied
     to Discord (SRV-17), and the course uses Discord, the editor says so beside
-    the role fields and that a sync applies it. After a sync that had one to
-    apply, the status line says how many categories and channels moved to the
-    new role, which categories were left and why, how many places Discord
-    refused, which role had nothing to move or nowhere to move it, and that
-    people who have only the old role need the new one in Discord to keep
-    access. It does not say there was nothing to add.
+    the role fields and that a sync applies it. For a role that was cleared it
+    says instead that the old role keeps its access in Discord until a new role
+    is set or it is removed there by hand. After a sync that had one to apply,
+    the status line says how many categories and channels moved to the new role,
+    which categories were left and why, how many places Discord refused, which
+    role had nothing to move or nowhere to move it, and that people who have
+    only the old role need the new one in Discord to keep access, never said of
+    a role with no new one.…
   section: §51 Courses Without Discord
   family: WEB
   phase: 56

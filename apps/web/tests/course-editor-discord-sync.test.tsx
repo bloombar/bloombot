@@ -760,7 +760,7 @@ describe('CourseEditor: a changed role (WEB-87)', () => {
     expect(line).toContain('Discord refused the change in 1 channel.')
     expect(line).toContain('there is no new students role in Discord')
     expect(line).toContain('Sync again.')
-    expect(line).toContain('People who have only the old role')
+    expect(line).toContain('People who have only the old admins role')
     expect(line).not.toContain('Nothing to add')
     expect(note()).toBeInTheDocument()
   })
@@ -773,5 +773,60 @@ describe('CourseEditor: a changed role (WEB-87)', () => {
     expect(line).toBe(
       'The old students role is not in Discord, so it had no access to move.'
     )
+  })
+
+  it('offers nobody a new role where there is none', async () => {
+    await open()
+
+    const line = await syncedStatus(
+      transfer({ newRoleMissing: ['students'], pending: true })
+    )
+
+    expect(line).toBe(
+      'The old students role keeps its access: there is no new students role in Discord to give it to.'
+    )
+  })
+
+  it('names the role that has a new one when the other has none', async () => {
+    await open()
+
+    const line = await syncedStatus(
+      transfer({
+        moved: { categories: 1, channels: 0 },
+        newRoleMissing: ['students'],
+        pending: true,
+      })
+    )
+
+    expect(line).toContain(
+      'People who have only the old admins role need the new one in Discord to keep access.'
+    )
+    expect(line).not.toContain('only the old role')
+  })
+
+  const clearedNote = (role: string) =>
+    `The ${role} role was cleared, so the old role keeps its access in Discord until a new ${role} role is set or it is removed there by hand.`
+
+  it.each([
+    ['students', { studentsRole: null, pendingStudentsRoles: ['pupils'] }],
+    ['admins', { adminsRole: null, pendingAdminsRoles: ['staff'] }],
+  ])('promises no sync for a cleared %s role', async (role, changed) => {
+    mocks.getCourse.mockResolvedValue({ ...COURSE, ...changed })
+    await open()
+
+    expect(screen.getByText(clearedNote(role))).toBeInTheDocument()
+    expect(note()).not.toBeInTheDocument()
+  })
+
+  it('says both when one role was cleared and another waits', async () => {
+    mocks.getCourse.mockResolvedValue({
+      ...PENDING,
+      adminsRole: null,
+      pendingAdminsRoles: ['staff'],
+    })
+    await open()
+
+    expect(screen.getByText(clearedNote('admins'))).toBeInTheDocument()
+    expect(note()).toBeInTheDocument()
   })
 })

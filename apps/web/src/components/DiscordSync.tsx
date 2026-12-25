@@ -114,9 +114,20 @@ function roleSentences({
       'The course’s roles or server changed during the sync, so moving access stopped. Sync again.'
     )
   }
-  if (anyMoved || pending) {
+  // Never said of a role with no new one for people to be given.
+  if (newRoleMissing.length === 0) {
+    if (anyMoved || pending) {
+      sentences.push(
+        'People who have only the old role need the new one in Discord to keep access.'
+      )
+    }
+  } else if (
+    newRoleMissing.length === 1 &&
+    (anyMoved || refused.categories + refused.channels > 0)
+  ) {
+    const other = newRoleMissing[0] === 'admins' ? 'students' : 'admins'
     sentences.push(
-      'People who have only the old role need the new one in Discord to keep access.'
+      `People who have only the old ${other} role need the new one in Discord to keep access.`
     )
   }
   return sentences.length > 0

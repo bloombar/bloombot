@@ -494,9 +494,21 @@ function blankForm() {
   }
 }
 
-/** SRV-17 — whether either role's saved change still waits for a sync. */
-function isRolePending(course: Course): boolean {
-  return Boolean(course.pendingAdminsRoles ?? course.pendingStudentsRoles)
+/**
+ * SRV-17 — each role with a saved change still waiting, and whether it was
+ * cleared: a sync has no new role to move a cleared one's access to.
+ */
+function pendingRoleChanges(course: Course) {
+  return (['admins', 'students'] as const)
+    .filter((role) =>
+      role === 'admins'
+        ? course.pendingAdminsRoles
+        : course.pendingStudentsRoles
+    )
+    .map((role) => ({
+      role,
+      cleared: !(role === 'admins' ? course.adminsRole : course.studentsRole),
+    }))
 }
 
 function formFromCourse(course: Course) {
@@ -967,7 +979,9 @@ export function CourseEditor({
 
   // SRV-17/WEB-87 — a saved role change no sync has applied yet. The server's
   // to decide, so it is taken only from a course just read or saved.
-  const [roleChangePending, setRoleChangePending] = useState(false)
+  const [roleChanges, setRoleChanges] = useState<
+    ReturnType<typeof pendingRoleChanges>
+  >([])
 
   // SRV-14/WEB-84
   const sync = useDiscordSync<EditableCategory[]>({
@@ -986,7 +1000,7 @@ export function CourseEditor({
       if (result.roleTransfer && courseId !== undefined) {
         getCourse(organizationId, courseId).then(
           (course) => {
-            if (isCurrentVisit()) setRoleChangePending(isRolePending(course))
+            if (isCurrentVisit()) setRoleChanges(pendingRoleChanges(course))
           },
           // The note stays as it was; reloading the page reads it again.
           () => undefined
@@ -1070,7 +1084,7 @@ export function CourseEditor({
       setLoadError(undefined)
       setLoading(false)
       setAiApprovedAt(undefined)
-      setRoleChangePending(false)
+      setRoleChanges([])
       return
     }
     setLoading(true)
@@ -1087,7 +1101,7 @@ export function CourseEditor({
         setForm(loaded)
         setBaseline(loaded)
         setAiApprovedAt(course.aiApprovedAt)
-        setRoleChangePending(isRolePending(course))
+        setRoleChanges(pendingRoleChanges(course))
         setLoading(false)
       },
       (caught: unknown) => {
@@ -1258,7 +1272,7 @@ export function CourseEditor({
       if (!isCurrentVisit()) return undefined
       const savedForm = formFromCourse(saved)
       setForm(savedForm)
-      setRoleChangePending(isRolePending(saved))
+      setRoleChanges(pendingRoleChanges(saved))
       // WEB-16: a successful save clears the dirty state — the form now
       // agrees with the server again, the same reason `setForm` above is
       // set from `saved` rather than left as whatever was typed.
@@ -1676,7 +1690,7 @@ export function CourseEditor({
       const loaded = formFromCourse(course)
       setForm(loaded)
       setBaseline(loaded)
-      setRoleChangePending(isRolePending(course))
+      setRoleChanges(pendingRoleChanges(course))
       unconfirmedDeletionRef.current = false
       setUnconfirmedDeletion(undefined)
       setDiscordDeleteError(undefined)
@@ -2054,11 +2068,24 @@ export function CourseEditor({
         </FormField>
       </div>
       {/* WEB-87 */}
-      {roleChangePending && baseline.discordEnabled && (
-        <p className="text-sm text-warning-600">
-          A saved role change has not reached Discord yet. Sync with Discord to
-          apply it.
-        </p>
+      {baseline.discordEnabled && (
+        <>
+          {roleChanges.some((change) => !change.cleared) && (
+            <p className="text-sm text-warning-600">
+              A saved role change has not reached Discord yet. Sync with Discord
+              to apply it.
+            </p>
+          )}
+          {roleChanges
+            .filter((change) => change.cleared)
+            .map(({ role }) => (
+              <p key={role} className="text-sm text-warning-600">
+                The {role} role was cleared, so the old role keeps its access in
+                Discord until a new {role} role is set or it is removed there by
+                hand.
+              </p>
+            ))}
+        </>
       )}
     </>
   )

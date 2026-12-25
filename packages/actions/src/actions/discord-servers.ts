@@ -195,9 +195,10 @@ export const scaffoldDiscordServerAction: Action<
 
 /**
  * SRV-14: request that a course and its Discord server be brought into
- * agreement by adding only. The job creates what the course declares and the
- * server lacks, and returns what the server has and the course lacks — it
- * stores none of that; the person saves it from the panel.
+ * agreement. The job creates what the course declares and the server lacks,
+ * and returns what the server has and the course lacks — it stores none of
+ * that; the person saves it from the panel. It takes nothing away except a
+ * changed admins or students role's own channel permissions (SRV-17).
  */
 export const syncDiscordServerAction: Action<
   'discordServers.sync',

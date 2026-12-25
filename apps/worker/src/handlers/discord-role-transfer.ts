@@ -128,7 +128,38 @@ export function refuseSwappedRoles(course: Course): void {
   ) {
     throw Object.assign(
       new Error(
-        'discordServers.sync: an old name of one role is, or was, the name of the other, so their access cannot be moved safely. Change the roles back and save, then change one role at a time and sync in between.'
+        'discordServers.sync: an old name of one role is, or was, the name of the other, so their access cannot be moved safely. Change the roles back to their earlier names and save. Then change one role at a time, syncing after each change; to swap two names, give one role a temporary name first, not an empty one, because clearing a role keeps its old name waiting.'
+      ),
+      { permanent: true }
+    )
+  }
+}
+
+/** Whether a changed role waits for a sync. */
+export function hasPendingRole(course: Course): boolean {
+  return pendingChanges(course).length > 0
+}
+
+/**
+ * Refuses, for good, a changed role whose old or new name more than one of the
+ * server's roles has: the first one listed may not be the one holding the
+ * access, and moving the wrong one would report success and forget the change.
+ * Nothing is refused when no change is pending.
+ */
+export function refuseAmbiguousRoles(
+  course: Course,
+  roles: { id: string; name: string }[]
+): void {
+  const names = pendingChanges(course).flatMap(({ pending, current }) =>
+    current === null ? pending : [...pending, current]
+  )
+  const ambiguous = names.find(
+    (name) => roles.filter((role) => isSameRoleName(role.name, name)).length > 1
+  )
+  if (ambiguous !== undefined) {
+    throw Object.assign(
+      new Error(
+        `discordServers.sync: more than one role in the Discord server is named “${ambiguous.trim()}”, so it is not clear whose access to move. Rename or delete one of them, then sync again.`
       ),
       { permanent: true }
     )
@@ -161,19 +192,29 @@ class Overtaken extends Error {}
  * Moves the access of every changed role. `undefined` when no change is
  * pending. `finish` forgets the changes that are fully applied; the caller
  * calls it once nothing that follows can still fail.
+ * `formerStudentsRoleIds` are the students' old roles, which may still have
+ * access wherever it was not moved.
  */
 export async function transferRoleAccess(
   deps: RoleTransferDependencies,
   run: ScaffoldRun,
   rawPayload: unknown,
   context: JobContext
-): Promise<{ report: RoleTransferReport; finish: () => void } | undefined> {
+): Promise<
+  | {
+      report: RoleTransferReport
+      finish: () => void
+      formerStudentsRoleIds: string[]
+    }
+  | undefined
+> {
   const { course, guildId, roles } = run
   const { organizationId, db } = context
   const changes = pendingChanges(course)
   if (changes.length === 0) return undefined
-  // A save may have landed between the caller's check and the scaffold's read.
+  // A save or a Discord role may have changed since the caller's checks.
   refuseSwappedRoles(course)
+  refuseAmbiguousRoles(course, roles)
 
   const report: RoleTransferReport = {
     moved: { categories: 0, channels: 0 },
@@ -196,12 +237,13 @@ export async function transferRoleAccess(
     )
     // `@everyone` shares the guild's id and is never moved or removed.
     const from = found.filter((id) => id !== guildId && id !== to)
-    if (from.length === 0) {
+    if (found.length === 0) {
       report.oldRoleMissing.push(change.role)
-    } else if (to === undefined) {
-      report.newRoleMissing.push(change.role)
-      continue
-    } else {
+    } else if (from.length > 0) {
+      if (to === undefined) {
+        report.newRoleMissing.push(change.role)
+        continue
+      }
       moves.push({ change, from, to })
     }
     settled.push(change)
@@ -458,5 +500,8 @@ export async function transferRoleAccess(
     )
   }
 
-  return { report, finish }
+  const formerStudentsRoleIds = (course.pendingStudentsRoles ?? []).flatMap(
+    (name) => resolveRoleId(roles, name) ?? []
+  )
+  return { report, finish, formerStudentsRoleIds }
 }

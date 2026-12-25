@@ -1,6 +1,6 @@
 /**
  * The `discordServers.sync` job handler (SRV-14): make a saved course's
- * categories and channels and its Discord server agree, by adding only.
+ * categories and channels and its Discord server agree.
  *
  * To Discord it is the scaffold (`runDiscordScaffold`) and then, when a role
  * was changed since the last sync, the move of that role's channel access
@@ -41,6 +41,8 @@ import type { JobContext, JobHandler } from '@bloombot/jobs'
 import { namesAPerson, readCategory } from './channel-privacy.js'
 import { DISCORD_DELETE_JOB_KIND } from './discord-delete.js'
 import {
+  hasPendingRole,
+  refuseAmbiguousRoles,
   refuseSwappedRoles,
   transferRoleAccess,
   type RoleTransferReport,
@@ -160,9 +162,15 @@ export function createDiscordSyncHandler(
         before.discordServerId,
         db
       )
-    refuseDuringDeletion(
-      resolution?.ok ? resolution.binding?.serverId : undefined
-    )
+    const serverId = resolution?.ok ? resolution.binding?.serverId : undefined
+    refuseDuringDeletion(serverId)
+    // SRV-17 — still before anything is created.
+    if (before && serverId && hasPendingRole(before)) {
+      refuseAmbiguousRoles(
+        before,
+        await deps.discordRestClient.listGuildRoles(deps.botToken, serverId)
+      )
+    }
 
     const run = await runDiscordScaffold(deps, payload, context)
     const { report, course, guildId, botUserId, studentsRoleId } = run
@@ -216,6 +224,7 @@ export function createDiscordSyncHandler(
         children,
         assigned,
         studentsRoleId,
+        formerStudentsRoleIds: transfer?.formerStudentsRoleIds,
         guildId,
         botUserId,
       })

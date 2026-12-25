@@ -15036,7 +15036,12 @@ channels kept the old role's permissions.
 - **Where several old roles have access in one place**, the new role copies the earliest remembered one and all
   are removed. Bits are not merged.
 - **A swapped name is refused**, since moving it would take one group's access or give it to the other: any
-  remembered name of one role against the other's current and remembered names.
+  remembered name of one role against the other's current and remembered names. The advice is to change back, then
+  one role at a time, through a temporary name to swap; clearing a role would keep its old name waiting.
+- **A name two Discord roles share is refused** for a changed role (old or new), before anything is created: the
+  first listed may not be the one with the access, and moving it would report success and forget the change.
+- **While a students change is pending, its old roles count as students** when a sync reads whether a channel is
+  admins-only, and so when it sorts channels as private or withheld.
 - **The change is forgotten last**, by compare-and-set on the old and current names, after everything else in the
   job has succeeded. The places moved are kept in the job payload, so a retry's counts include them.
 - **A refusal keeps the change pending.** So does a missing new role. `401` is not counted as a refusal: it is
@@ -15051,6 +15056,8 @@ channels kept the old role's permissions.
   one, then sync.
 - **A skipped category is not retried** once the change is forgotten. After the other course is deleted: save the
   old name, save the new one, sync.
+- **A role still holding access in a skipped shared category keeps it**, so giving that role's name to the
+  students role later would open those channels to them.
 - **A place the bot cannot see** (an unlisted private channel, say) is refused on every sync, so the change stays
   pending until somebody gives the bot access there.
 - **A new role's existing permissions are not widened**: where it already has its own (from roster import, say),

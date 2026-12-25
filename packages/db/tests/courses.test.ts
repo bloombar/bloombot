@@ -2596,12 +2596,14 @@ describe('courses repo', () => {
         const target = course.categories[0]!
         const sibling = course.categories[1]!
 
-        const channel = courses.addCourseChannel(
+        const added = courses.addCourseChannel(
           orgA,
           target.id,
           { name: 'questions', adminsOnly: false },
           testDb.db
         )
+        if (!added?.ok) throw new Error('setup failed')
+        const channel = added.channel
 
         expect(channel).toMatchObject({
           name: 'questions',

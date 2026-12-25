@@ -9,17 +9,21 @@
  *
  * Privacy: a student's private channel is often named after the student, so
  * such a channel is never named in the result, not even as "skipped". Nothing
- * of the scaffold's own report is passed on except counts, because its
- * `undeclaredChannels` names guild channels.
+ * of the scaffold's own report is passed on except counts.
  *
  * A record of who owns a channel can be gone while the channel is not (a
  * deleted course or person), so a student category is judged by its name and
- * by its other channels too. Nothing is offered from a category named as a
- * student category, or holding a channel with a record. In another category
- * the course lists, a channel naming a person is left out, along with the
- * admins-only ones (the shape roster import gives a student whose handle did
- * not resolve), and only their number is reported. An unlisted category
- * holding any person's channel is left out whole.
+ * by its other channels too (`channel-privacy.ts`). What is left out of a category the course lists
+ * is reported as a number per category. In one the course lists (SRV-16):
+ * - a student category (named `… STUDENTS NN`, or holding a channel with a
+ *   record and not named for teams) offers nothing;
+ * - a `… TEAMS NN` category offers every channel without a record, marked
+ *   private when it names a person, or is admins-only beside one that does;
+ * - in any other, a channel naming a person is left out, along with the
+ *   admins-only ones beside it (the shape roster import gives a student whose
+ *   handle did not resolve).
+ * An unlisted student category, or one holding any person's channel, is left
+ * out whole.
  */
 
 import {
@@ -29,22 +33,17 @@ import {
   normalizeCategoryName,
   rosterChannelAssignments,
 } from '@bloombot/db'
-import {
-  normalizeChannelName,
-  type DiscordChannel,
-  type DiscordPermissionOverwrite,
-} from '@bloombot/discord-rest'
+import { normalizeChannelName } from '@bloombot/discord-rest'
 import type { JobContext, JobHandler } from '@bloombot/jobs'
 
+import { namesAPerson, readCategory } from './channel-privacy.js'
 import { DISCORD_DELETE_JOB_KIND } from './discord-delete.js'
 import {
-  channelIsAdminsOnly,
   parsePayload,
   runDiscordScaffold,
   type DiscordScaffoldHandlerDependencies,
   type ScaffoldReport,
 } from './discord-scaffold.js'
-import { studentCategoryNumber } from './student-categories.js'
 
 /** Matches `@bloombot/actions`' own literal (`actions/discord-servers.ts`). */
 export const DISCORD_SYNC_JOB_KIND = 'discordServers.sync'
@@ -64,6 +63,13 @@ export interface ImportableChannel {
   adminsOnly: boolean
 }
 
+/** SRV-16 — how many channels of one listed category were left out. Never their names. */
+export interface NotListed {
+  /** The course's own spelling. */
+  category: string
+  count: number
+}
+
 /** A category to add, or new channels for one the course already lists (under the course's own spelling). */
 export interface ImportableCategory {
   name: string
@@ -78,8 +84,14 @@ export interface DiscordSyncReport {
   created: { categories: number; channels: number }
   /** What Discord has that the course does not list. Nothing here is stored. */
   categories: ImportableCategory[]
-  /** How many channels of listed categories were left out as possibly someone's own — a count, never names. */
-  withheld: number
+  /**
+   * SRV-16 — channels to list as private, by listed category. Kept apart from
+   * `categories` so that a panel from before this, which would save whatever it
+   * read there as ordinary channels, sees none of them.
+   */
+  privateChannels: ImportableCategory[]
+  /** Channels of listed categories that were left out, counted per category. */
+  notListed: NotListed[]
 }
 
 function countCreated(report: ScaffoldReport): DiscordSyncReport['created'] {
@@ -90,14 +102,6 @@ function countCreated(report: ScaffoldReport): DiscordSyncReport['created'] {
       .flatMap((entry) => entry.channels)
       .filter((entry) => entry.status === 'created').length,
   }
-}
-
-/** An overwrite naming one person (`type: 1`) who is not the bot. */
-function namesAPerson(
-  overwrites: DiscordPermissionOverwrite[],
-  botUserId: string
-): boolean {
-  return overwrites.some((entry) => entry.type === 1 && entry.id !== botUserId)
 }
 
 export function createDiscordSyncHandler(
@@ -159,7 +163,8 @@ export function createDiscordSyncHandler(
     refuseDuringDeletion(guildId)
 
     const categories: ImportableCategory[] = []
-    let withheld = 0
+    const notListed: NotListed[] = []
+    const privateChannels: ImportableCategory[] = []
     // Only the first category of a name, as the scaffold matches: a channel
     // imported from a second one would be created again in the first.
     const seenCategories = new Set<string>()
@@ -185,28 +190,23 @@ export function createDiscordSyncHandler(
         continue
       }
 
-      const categoryOverwrites = category.permissionOverwrites ?? []
-      // A channel with no overwrites of its own has its category's.
-      const namesSomeone = (channel: DiscordChannel): boolean => {
-        const own = channel.permissionOverwrites ?? []
-        return namesAPerson(
-          own.length > 0 ? own : categoryOverwrites,
-          botUserId
-        )
-      }
-
       const children = guild.filter((entry) => entry.parentId === category.id)
-      // Roster import's own categories, and any with a channel on record: a
-      // channel there with no record left may still be named after a student.
-      const studentCategory =
-        studentCategoryNumber(category.name) !== undefined ||
-        children.some((entry) => assigned.has(entry.id))
-      const holdsNamed = children.some(namesSomeone)
+      const reading = readCategory({
+        category,
+        children,
+        assigned,
+        studentsRoleId,
+        guildId,
+        botUserId,
+      })
       if (
         !listed &&
-        (studentCategory ||
-          holdsNamed ||
-          namesAPerson(categoryOverwrites, botUserId) ||
+        // Roster import's own categories, and any with a channel on record or
+        // naming a person.
+        (reading.studentNamed ||
+          reading.recorded ||
+          reading.holdsNamed ||
+          namesAPerson(category.permissionOverwrites ?? [], botUserId) ||
           // Only voice, forum and the like: nothing a course could list.
           (children.length > 0 &&
             !children.some((entry) =>
@@ -221,26 +221,31 @@ export function createDiscordSyncHandler(
           []),
       ])
       const channels: ImportableChannel[] = []
-      for (const channel of studentCategory ? [] : children) {
+      const secret: ImportableChannel[] = []
+      let leftOut = 0
+      for (const channel of children) {
         if (!IMPORTABLE_CHANNEL_TYPES.has(channel.type)) continue
         const name = normalizeChannelName(channel.name)
         if (seenChannels.has(name)) continue
-        const adminsOnly = channelIsAdminsOnly(
-          channel.permissionOverwrites ?? [],
-          categoryOverwrites,
-          studentsRoleId,
-          guildId
-        )
-        // Beside a person's channel, an admins-only one may be a student's
-        // who was never resolved.
-        if (holdsNamed && (namesSomeone(channel) || adminsOnly)) {
-          withheld += 1
+        // An unlisted category reaching here names nobody, so all is ordinary.
+        const privacy = reading.classify(channel)
+        if (privacy === 'withheld') {
+          leftOut += 1
           continue
         }
         seenChannels.add(name)
-        channels.push({ name: channel.name, adminsOnly })
+        ;(privacy === 'private' ? secret : channels).push({
+          name: channel.name,
+          adminsOnly: reading.adminsOnly(channel),
+        })
       }
 
+      if (listed && leftOut > 0) {
+        notListed.push({ category: listed.name, count: leftOut })
+      }
+      if (listed && secret.length > 0) {
+        privateChannels.push({ name: listed.name, channels: secret })
+      }
       if (listed && channels.length === 0) continue
       categories.push({ name: listed?.name ?? category.name, channels })
     }
@@ -250,7 +255,8 @@ export function createDiscordSyncHandler(
       guildId,
       created: countCreated(report),
       categories,
-      withheld,
+      privateChannels,
+      notListed,
     }
   }
 }

@@ -21,7 +21,8 @@
  * **What it names but cannot carry** (PORT-3) is `notCarried`: a course's
  * OpenAI vector store and stored prompt, its knowledge-file attachments and
  * its Discord server binding all name state living outside the destination
- * organization. Recording *that they existed*, without the identifiers, is
+ * organization, and its private channels name people (only their number is
+ * kept). Recording *that they existed*, without the identifiers, is
  * what lets an import tell an instructor what is still missing rather than
  * leaving a course quietly answering from an empty vector store.
  */
@@ -98,6 +99,8 @@ export const notCarriedSchema = z.strictObject({
   attachments: z.number().int().nonnegative(),
   /** The course named a Discord server, which is a row the destination organization does not have. */
   discordServer: z.boolean(),
+  /** SRV-16 — how many private channels were left out, never their names. Optional: absent in older files, and written only when above zero. */
+  privateChannels: z.number().int().nonnegative().optional(),
 })
 export type CourseExportNotCarried = z.infer<typeof notCarriedSchema>
 

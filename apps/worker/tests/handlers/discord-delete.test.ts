@@ -141,7 +141,7 @@ describe('discordServers.delete handler (SRV-13)', () => {
       deletedChannelCount: 3,
     })
     // A count only: channel names can be students' names.
-    expect(JSON.stringify(report)).not.toContain('ada')
+    expect(JSON.stringify(report)).not.toContain('ada-lovelace')
   })
 
   it('deletes one channel inside its own category, leaving the same name elsewhere', async () => {

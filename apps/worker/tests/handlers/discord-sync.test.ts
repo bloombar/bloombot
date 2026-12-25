@@ -28,6 +28,10 @@ import {
   createRosterImportHandler,
   type RosterImportReport,
 } from '../../src/handlers/roster-import.js'
+import {
+  createDiscordScaffoldHandler,
+  type ScaffoldReport,
+} from '../../src/handlers/discord-scaffold.js'
 import { createFakeLogger } from '../helpers/fake-logger.js'
 import {
   FAKE_BOT_USER_ID,
@@ -129,6 +133,471 @@ function addCourse(
   return result.course
 }
 
+/** Runs the sync as the worker does, returning the stored job row and everything logged. */
+async function runAsJob(seeded: { organizationId: string; courseId: string }) {
+  const job = jobs.enqueueJob(
+    seeded.organizationId,
+    {
+      kind: DISCORD_SYNC_JOB_KIND,
+      payload: { courseId: seeded.courseId },
+      maxAttempts: 1,
+    },
+    testDb.db
+  )
+  const logger = createFakeLogger()
+  const handlers = new HandlerRegistry()
+  handlers.register(DISCORD_SYNC_JOB_KIND, handler())
+  await runNextJob({
+    db: testDb.db,
+    logger,
+    handlers,
+    owner: 'test-worker',
+    leaseMs: 60_000,
+    handlerTimeoutMs: 60_000,
+    retryPolicy: { baseDelayMs: 1000, backoffFactor: 2 },
+  })
+  const stored = jobs.getJob(seeded.organizationId, job.id, testDb.db)!
+  return {
+    stored,
+    everything: JSON.stringify(stored) + JSON.stringify(logger),
+  }
+}
+
+const storedCourse = (seeded: { organizationId: string; courseId: string }) =>
+  courses.getCourse(seeded.organizationId, seeded.courseId, testDb.db)!
+
+/** Saves what a sync found into the course, as the editor would. */
+function saveFound(
+  seeded: { organizationId: string; courseId: string },
+  found: DiscordSyncReport['categories']
+) {
+  const stored = storedCourse(seeded)
+  const result = courses.updateCourse(
+    seeded.organizationId,
+    seeded.courseId,
+    {
+      projectId: stored.projectId,
+      title: stored.title,
+      enabled: stored.enabled,
+      adminsRole: stored.adminsRole,
+      studentsRole: stored.studentsRole,
+      categories: stored.categories.map((entry) => ({
+        name: entry.name,
+        channels: [
+          ...entry.channels,
+          ...(
+            found.find((other) => other.name === entry.name)?.channels ?? []
+          ).map((added) => ({ ...added, private: true })),
+        ],
+      })),
+    },
+    testDb.db
+  )
+  expect(result?.ok).toBe(true)
+}
+
+const denyEveryone = (guildId: string) => ({
+  id: guildId,
+  type: 0,
+  allow: '0',
+  deny: VIEW,
+})
+
+/** Marks `discordChannelId` as one student's own, as roster import records it. */
+function recordStudentChannel(
+  seeded: { organizationId: string; courseId: string },
+  discordChannelId: string
+) {
+  const person = people.createPerson(seeded.organizationId, {}, testDb.db)
+  rosterChannelAssignments.recordChannelAssignment(
+    seeded.organizationId,
+    { courseId: seeded.courseId, personId: person.id, discordChannelId },
+    testDb.db
+  )
+}
+
+describe('discordServers.sync: team and student channels (SRV-16)', () => {
+  it('imports the channels of a TEAMS category, private where they name people', async () => {
+    const seeded = seedOrganizationWithBoundCourse(testDb.db, [
+      { name: 'Web - TEAMS 01', channels: [] },
+    ])
+    discordServer.setGuildChannels(seeded.guildId, [
+      category('cat-1', 'Web - TEAMS 01'),
+      channel('c-a', 'team-alpha', 'cat-1', {
+        permission_overwrites: [
+          denyEveryone(seeded.guildId),
+          member('u-1'),
+          member('u-2'),
+        ],
+      }),
+      // One member is enough in a team category.
+      channel('c-b', 'team-beta', 'cat-1', {
+        permission_overwrites: [member('u-3')],
+      }),
+      // Admins-only beside those: a team whose members were never added.
+      channel('c-c', 'team-gamma', 'cat-1', {
+        permission_overwrites: [denyEveryone(seeded.guildId)],
+      }),
+      channel('c-d', 'lounge', 'cat-1'),
+      channel('c-rec', 'ada-lovelace', 'cat-1', {
+        permission_overwrites: [member('u-ada')],
+      }),
+    ])
+    recordStudentChannel(seeded, 'c-rec')
+
+    const { stored, everything } = await runAsJob(seeded)
+
+    expect(stored.status).toBe('succeeded')
+    const report = JSON.parse(stored.result!) as DiscordSyncReport
+    expect(report.categories).toEqual([
+      {
+        name: 'Web - TEAMS 01',
+        channels: [{ name: 'lounge', adminsOnly: false }],
+      },
+    ])
+    // A panel from before this reads `categories` alone, and would save what
+    // it found as ordinary channels: no private one may be there.
+    expect(report.privateChannels).toEqual([
+      {
+        name: 'Web - TEAMS 01',
+        channels: [
+          { name: 'team-alpha', adminsOnly: true },
+          { name: 'team-beta', adminsOnly: false },
+          { name: 'team-gamma', adminsOnly: true },
+        ],
+      },
+    ])
+    expect(JSON.stringify(report.categories)).not.toMatch(
+      /team-(alpha|beta|gamma)/
+    )
+    expect(report.notListed).toEqual([{ category: 'Web - TEAMS 01', count: 1 }])
+    expect(everything).not.toContain('ada-lovelace')
+  })
+
+  it('leaves an admins-only channel of a TEAMS category alone when no channel there names anyone', async () => {
+    const seeded = seedOrganizationWithBoundCourse(testDb.db, [
+      { name: 'Web-Teams-2', channels: [] },
+    ])
+    discordServer.setGuildChannels(seeded.guildId, [
+      category('cat-1', 'Web-Teams-2'),
+      channel('c-c', 'staff', 'cat-1', {
+        permission_overwrites: [denyEveryone(seeded.guildId)],
+      }),
+    ])
+    expect((await sync(seeded)).categories[0]?.channels).toEqual([
+      { name: 'staff', adminsOnly: true },
+    ])
+  })
+
+  it.each(['Project rooms', 'Web - TEAMS 09'])(
+    'offers nothing from the unlisted category "%s" holding a recorded channel',
+    async (name) => {
+      const seeded = seedOrganizationWithBoundCourse(testDb.db, [])
+      discordServer.setGuildChannels(seeded.guildId, [
+        category('cat-1', name),
+        channel('c-rec', 'ada-lovelace', 'cat-1'),
+        channel('c-other', 'alan-turing', 'cat-1'),
+      ])
+      recordStudentChannel(seeded, 'c-rec')
+
+      expect((await sync(seeded)).categories).toEqual([])
+    }
+  )
+
+  it('counts a student category per category, naming nothing anywhere', async () => {
+    const seeded = seedOrganizationWithBoundCourse(testDb.db, [
+      { name: 'Web - STUDENTS 01', channels: [] },
+      {
+        name: 'Web - STUDENTS 02',
+        channels: [{ name: 'Start Here', adminsOnly: false }],
+      },
+    ])
+    discordServer.setGuildChannels(seeded.guildId, [
+      category('cat-1', 'Web - STUDENTS 01'),
+      channel('c-temp', 'temp', 'cat-1'),
+      channel('c-voice', 'zz-voice', 'cat-1', { type: 2 }),
+      channel('c-ada', 'ada-lovelace', 'cat-1', {
+        permission_overwrites: [member('u-ada')],
+      }),
+      channel('c-alan', 'alan-turing', 'cat-1'),
+      category('cat-2', 'Web - STUDENTS 02'),
+      channel('c-start', 'start-here', 'cat-2'),
+      channel('c-grace', 'grace-hopper', 'cat-2', {
+        permission_overwrites: [member('u-g'), member('u-ta')],
+      }),
+    ])
+
+    const { stored, everything } = await runAsJob(seeded)
+
+    expect(stored.status).toBe('succeeded')
+    const report = JSON.parse(stored.result!) as DiscordSyncReport
+    expect(report.categories).toEqual([])
+    expect(report.notListed).toEqual([
+      { category: 'Web - STUDENTS 01', count: 2 },
+      { category: 'Web - STUDENTS 02', count: 1 },
+    ])
+    for (const name of ['ada-lovelace', 'alan-turing', 'grace-hopper']) {
+      expect(everything).not.toContain(name)
+    }
+  })
+
+  // A student's channel with a tutor added names two people.
+  it('in any other listed category, leaves out every channel naming people, however many', async () => {
+    const seeded = seedOrganizationWithBoundCourse(testDb.db, [
+      { name: 'Projects', channels: [] },
+    ])
+    discordServer.setGuildChannels(seeded.guildId, [
+      category('cat-1', 'Projects'),
+      channel('c-pair', 'grace-hopper', 'cat-1', {
+        permission_overwrites: [
+          member(FAKE_BOT_USER_ID),
+          member('u-1'),
+          member('u-2'),
+        ],
+      }),
+      // The bot is not a person.
+      channel('c-one', 'ada-lovelace', 'cat-1', {
+        permission_overwrites: [member(FAKE_BOT_USER_ID), member('u-ada')],
+      }),
+      channel('c-staff', 'hidden-room', 'cat-1', {
+        permission_overwrites: [denyEveryone(seeded.guildId)],
+      }),
+      channel('c-open', 'open-room', 'cat-1'),
+    ])
+
+    const { stored, everything } = await runAsJob(seeded)
+
+    const report = JSON.parse(stored.result!) as DiscordSyncReport
+    expect(report.categories[0]?.channels).toEqual([
+      { name: 'open-room', adminsOnly: false },
+    ])
+    expect(report.notListed).toEqual([{ category: 'Projects', count: 3 }])
+    expect(everything).not.toContain('grace-hopper')
+    expect(everything).not.toContain('ada-lovelace')
+    expect(everything).not.toContain('hidden-room')
+  })
+
+  it('adds nothing twice, and never recreates a private channel deleted on Discord', async () => {
+    const seeded = seedOrganizationWithBoundCourse(testDb.db, [
+      { name: 'Web - TEAMS 01', channels: [] },
+    ])
+    const teams = [
+      category('cat-1', 'Web - TEAMS 01'),
+      channel('c-a', 'team-alpha', 'cat-1', {
+        permission_overwrites: [member(FAKE_BOT_USER_ID), member('u-1')],
+      }),
+    ]
+    discordServer.setGuildChannels(seeded.guildId, teams)
+    saveFound(seeded, (await sync(seeded)).privateChannels)
+    expect(storedCourse(seeded).categories[0]!.channels).toMatchObject([
+      { name: 'team-alpha', private: true },
+    ])
+
+    const second = await sync(seeded)
+    expect(second.categories).toEqual([])
+    expect(second.privateChannels).toEqual([])
+    expect(second.notListed).toEqual([])
+    expect(creates()).toEqual([])
+
+    // Deleted in Discord: only the placeholder goes into the emptied category.
+    discordServer.setGuildChannels(seeded.guildId, [
+      category('cat-1', 'Web - TEAMS 01'),
+    ])
+    const third = await sync(seeded)
+    expect(creates().map((request) => request.body?.['name'])).toEqual(['temp'])
+    expect(third.created).toEqual({ categories: 0, channels: 1 })
+
+    const scaffolded = (await createDiscordScaffoldHandler({
+      discordRestClient: client(),
+      botToken: 'bot-token',
+    })(
+      { courseId: seeded.courseId },
+      {
+        organizationId: seeded.organizationId,
+        jobId: randomUUID(),
+        attempts: 1,
+        db: testDb.db,
+        logger: createFakeLogger(),
+      }
+    )) as ScaffoldReport
+    expect(scaffolded.categories[0]?.privateNotCreated).toEqual(['team-alpha'])
+    expect(scaffolded.categories[0]?.channels.map((c) => c.name)).toEqual([
+      'temp',
+    ])
+    // The placeholder is ours, not a stray.
+    expect(scaffolded.undeclaredChannels).toEqual([])
+    expect(creates()).toHaveLength(1)
+  })
+
+  it('recreates a missing category with its ordinary channels, not its private ones', async () => {
+    const seeded = seedOrganizationWithBoundCourse(testDb.db, [
+      {
+        name: 'Web - TEAMS 01',
+        channels: [
+          { name: 'team-alpha', adminsOnly: false, private: true },
+          { name: 'briefing', adminsOnly: false },
+        ],
+      },
+    ])
+    await sync(seeded)
+    expect(creates().map((request) => request.body?.['name'])).toEqual([
+      'Web - TEAMS 01',
+      'briefing',
+    ])
+  })
+
+  it("repairs the bot's access to a private channel that exists, and changes nothing else", async () => {
+    const seeded = seedOrganizationWithBoundCourse(testDb.db, [
+      {
+        name: 'Web - TEAMS 01',
+        channels: [{ name: 'team-alpha', adminsOnly: false, private: true }],
+      },
+    ])
+    discordServer.setGuildChannels(seeded.guildId, [
+      category('cat-1', 'Web - TEAMS 01', [member(FAKE_BOT_USER_ID)]),
+      channel('c-a', 'team-alpha', 'cat-1', {
+        permission_overwrites: [member('u-1')],
+      }),
+    ])
+    await sync(seeded)
+    // Roles aside, which the scaffold creates for any course.
+    expect(
+      discordServer
+        .writeRequests()
+        .filter((request) => !request.path.endsWith('/roles'))
+        .map((request) => `${request.method} ${request.path}`)
+    ).toEqual([`PUT /channels/c-a/permissions/${FAKE_BOT_USER_ID}`])
+  })
+})
+
+describe('the scaffold report never names a possibly private channel (SRV-16)', () => {
+  it('counts them instead, in the stored job row and the logs', async () => {
+    const seeded = seedOrganizationWithBoundCourse(testDb.db, [
+      { name: 'Web - STUDENTS 01', channels: [] },
+      { name: 'Web - TEAMS 01', channels: [] },
+      { name: 'Projects', channels: [] },
+    ])
+    discordServer.setGuildChannels(seeded.guildId, [
+      category('cat-1', 'Web - STUDENTS 01'),
+      channel('c-ada', 'ada-lovelace', 'cat-1'),
+      channel('c-voice', 'alan-turing', 'cat-1', { type: 2 }),
+      category('cat-2', 'Web - TEAMS 01'),
+      channel('c-team', 'team-hopper', 'cat-2', {
+        permission_overwrites: [member('u-g'), member('u-h')],
+      }),
+      channel('c-rec', 'katherine-johnson', 'cat-2'),
+      channel('c-lounge', 'lounge', 'cat-2'),
+      category('cat-3', 'Projects'),
+      channel('c-mine', 'edsger-dijkstra', 'cat-3', {
+        permission_overwrites: [member('u-e')],
+      }),
+      channel('c-hidden', 'mary-jackson', 'cat-3', {
+        permission_overwrites: [denyEveryone(seeded.guildId)],
+      }),
+      channel('c-old', 'old-stuff', 'cat-3'),
+      // Unlisted: one named for a person, one not.
+      category('cat-4', 'annie-easley', [member('u-a')]),
+      category('cat-5', 'Leftover'),
+    ])
+    recordStudentChannel(seeded, 'c-rec')
+    // Undeclared categories holding a person's channel, by record or by name.
+    discordServer.setGuildChannels(seeded.guildId, [
+      ...discordServer.guildChannelsFor(seeded.guildId),
+      category('cat-6', 'hedy-lamarr'),
+      channel('c-hedy', 'notes', 'cat-6'),
+      category('cat-7', 'joan-clarke'),
+      channel('c-joan', 'desk', 'cat-7', {
+        permission_overwrites: [member('u-j')],
+      }),
+    ])
+    recordStudentChannel(seeded, 'c-hedy')
+
+    const job = jobs.enqueueJob(
+      seeded.organizationId,
+      {
+        kind: 'discordServers.scaffold',
+        payload: { courseId: seeded.courseId },
+        maxAttempts: 1,
+      },
+      testDb.db
+    )
+    const logger = createFakeLogger()
+    const handlers = new HandlerRegistry()
+    handlers.register(
+      'discordServers.scaffold',
+      createDiscordScaffoldHandler({
+        discordRestClient: client(),
+        botToken: 'bot-token',
+      })
+    )
+    await runNextJob({
+      db: testDb.db,
+      logger,
+      handlers,
+      owner: 'test-worker',
+      leaseMs: 60_000,
+      handlerTimeoutMs: 60_000,
+      retryPolicy: { baseDelayMs: 1000, backoffFactor: 2 },
+    })
+
+    const stored = jobs.getJob(seeded.organizationId, job.id, testDb.db)!
+    expect(stored.status).toBe('succeeded')
+    const report = JSON.parse(stored.result!) as ScaffoldReport
+    expect(report.undeclaredChannels).toEqual(['lounge', 'old-stuff'])
+    expect(report.undeclaredCategories).toEqual(['Leftover'])
+    expect(report.undeclaredPrivate).toBe(9)
+    const everything = JSON.stringify(stored) + JSON.stringify(logger)
+    for (const name of [
+      'ada-lovelace',
+      'alan-turing',
+      'team-hopper',
+      'katherine-johnson',
+      'edsger-dijkstra',
+      'mary-jackson',
+      'annie-easley',
+      'hedy-lamarr',
+      'joan-clarke',
+    ]) {
+      expect(everything).not.toContain(name)
+    }
+  })
+})
+
+describe("the scaffold report's `temp` exemption (SRV-4, SRV-16)", () => {
+  // In a student category every other undeclared channel is only counted.
+  it('still names an undeclared `temp` where its siblings are not named', async () => {
+    const seeded = seedOrganizationWithBoundCourse(testDb.db, [
+      {
+        name: 'Web - STUDENTS 01',
+        channels: [{ name: 'start-here', adminsOnly: false }],
+      },
+    ])
+    discordServer.setGuildChannels(seeded.guildId, [
+      category('cat-1', 'Web - STUDENTS 01'),
+      channel('c-start', 'start-here', 'cat-1'),
+      channel('c-temp', 'temp', 'cat-1'),
+      channel('c-ada', 'ada-lovelace', 'cat-1'),
+    ])
+
+    const report = (await createDiscordScaffoldHandler({
+      discordRestClient: client(),
+      botToken: 'bot-token',
+    })(
+      { courseId: seeded.courseId },
+      {
+        organizationId: seeded.organizationId,
+        jobId: randomUUID(),
+        attempts: 1,
+        db: testDb.db,
+        logger: createFakeLogger(),
+      }
+    )) as ScaffoldReport
+
+    expect(report.undeclaredChannels).toEqual(['temp'])
+    expect(report.undeclaredPrivate).toBe(1)
+  })
+})
+
 describe('discordServers.sync handler (SRV-14)', () => {
   it('creates what Discord lacks, and reports what the course lacks without storing it', async () => {
     const seeded = seedOrganizationWithBoundCourse(testDb.db, [
@@ -157,7 +626,8 @@ describe('discordServers.sync handler (SRV-14)', () => {
       courseId: seeded.courseId,
       guildId: seeded.guildId,
       created: { categories: 0, channels: 1 },
-      withheld: 0,
+      notListed: [],
+      privateChannels: [],
       categories: [
         {
           name: 'Week 1',
@@ -561,7 +1031,7 @@ describe('discordServers.sync handler (SRV-14)', () => {
     expect(report.categories).toEqual([
       { name: 'Week 1', channels: [{ name: 'office', adminsOnly: false }] },
     ])
-    expect(report.withheld).toBe(1)
+    expect(report.notListed).toEqual([{ category: 'Week 1', count: 1 }])
     expect(JSON.stringify(report)).not.toContain('ta-desk')
   })
 
@@ -627,7 +1097,7 @@ describe('discordServers.sync handler (SRV-14)', () => {
           channels: [{ name: 'welcome', adminsOnly: false }],
         },
       ])
-      expect(report.withheld).toBe(2)
+      expect(report.notListed).toEqual([{ category: 'Web Rooms 01', count: 2 }])
       expect(JSON.stringify(report)).not.toContain('adalovelace')
       expect(JSON.stringify(report)).not.toContain('gracehopper')
     }

@@ -11,6 +11,7 @@ export {
 export { runMigrations } from './migrate.js'
 export { resolveReal, repoDataDir, isUnderRepoData } from './path-guard.js'
 export { normalizeCategoryName } from './category-name.js'
+export { normalizeChannelName } from './channel-name.js'
 export {
   createFilesystemAttachmentStorage,
   type AttachmentStorage,

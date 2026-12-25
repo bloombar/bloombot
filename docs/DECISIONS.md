@@ -14861,7 +14861,7 @@ Save sent `null`. A slow network could do the same to a real owner.
 - **Pulled-in rows are not saved by the job.** A listed category is one the bot answers in as this course, so a
   person reviews and saves them. The job returns them in its result; the panel merges them into the form.
 - **To Discord is the scaffold**, one shared function (`runDiscordScaffold`). The sync passes on counts only:
-  the scaffold's `undeclaredChannels` can name a student's channel.
+  the scaffold's `undeclaredChannels` could name a student's channel (since D-159 it does not).
 - **A private channel** is one recorded in `roster_channel_assignments` or whose permissions (its own, else its
   category's) name a member other than the bot. This also leaves out a channel an instructor was added to by
   name; the cost of guessing the other way is a student's name in a job record.
@@ -14953,3 +14953,58 @@ A sync (or scaffold) of such a course tried to add a 51st, and failed with a bar
   its Delete button again.
 - **Accepted:** with several workers, a sync or roster import already running could re-create channels, and only
   the editor knows a sync is running.
+
+---
+
+## D-159 — SRV-16: team channels are imported as private, student channels only counted
+
+**Problem.** A course listing `… STUDENTS NN` and `… TEAMS NN` categories with no channels got none of them from
+a sync, with nothing saying why. SRV-14 left out every channel naming a member, and everything in a category
+holding a recorded one.
+
+**Choice.**
+
+- **Private is a stored flag** (`course_channels.is_private`), meaning never created on Discord. Without it a
+  listed team channel deleted in Discord would be recreated with the category's access, open to the class.
+- **The rules apply only to listed categories.** Unlisted ones behave as under D-156.
+- **Team categories** are recognised by name, as student ones are. A channel on record is one student's and is
+  counted; any other is imported, private if it names anyone, or is admins-only beside one that does.
+- **Elsewhere, a channel naming anyone stays out**, as under D-156, however many it names: a student's channel
+  with a tutor added names two. Private import happens only in `… TEAMS NN` categories.
+- **One sentence for every count**, "may be private to a student": a student category can hold an ordinary
+  channel, so calling each one a private student channel would not always be true.
+- **Counts, per listed category, never names.** They live in the job result only.
+- **A save compares a channel only with itself.** `courses.save` carries no channel ids, so the one channel known
+  to be the same is the one stored under the same category name and channel name, which are the names it is
+  stored under afterwards and the names scaffolding finds it by in Discord. There, private stays private. Anywhere
+  else a stated flag is believed, including `false` for a private channel that was moved or renamed. An omitted
+  one is refused when the channel could be a private one (its name is private somewhere, or some private channel
+  is no longer where it was). Nothing is inferred from position or from names elsewhere: two attempts at that
+  each lost the flag or set it wrongly. SRV-16 has the rule.
+- **The cost is a refusal** for an older tab or an assistant that omits the flag, even for a plain removal and
+  addition in one save. It says to state the flag or reload. The editor states it for every row.
+- **Every row of one name in a category shares the flag**, private winning, or scaffolding would create the
+  ordinary namesake.
+- **The legacy importer states nothing**, so a re-run that would move or drop a private channel while adding one
+  is reported as that course's conflict.
+- **Private channels travel in their own result field** (`privateChannels`). A panel loaded before the deploy
+  copies what it reads in `categories` and saves it without the flag.
+- **The scaffold report does not name what may be private.** One classification (`channel-privacy.ts`) serves it
+  and the sync; the report counts the rest (`undeclaredPrivate`), including undeclared categories that hold a
+  recorded channel or name a person, in their own permissions or a channel's. SRV-4's `temp` is still named.
+- **Restoring a deleted course keeps the flag:** soft delete and restore never rewrite channel rows.
+- **A category listing only private channels declares `temp`**, as a bare one does: with none of them on Discord
+  it would otherwise be empty and hidden. Scaffold reports the skipped names in `privateNotCreated`.
+- **Copies leave private channels out**: project duplication and course export. An export records only their
+  number, in an optional `notCarried.privateChannels` written only when above zero, so the format version is
+  unchanged and a file without private channels reads in older builds. One with them is refused by a build from
+  before the field (its schema is strict).
+- **The private reading of `adminsOnly` is kept** as Discord reports it, though nothing shows or applies it.
+
+**Not covered.**
+
+- A channel already listed before this as ordinary stays ordinary.
+- A save that omits the flag and leaves only an ordinary channel under a name is believed, even if a private one
+  of that name was removed or its category renamed: the ordinary one was already stored there.
+- A team category not named `… TEAMS NN` gets no channels that name people.
+- Roster import's own job result still names student channels. This predates SRV-16 and is unchanged.

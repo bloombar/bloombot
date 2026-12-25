@@ -238,7 +238,7 @@ export interface AdminProjectDetail {
  */
 export interface AdminCourseCategory {
   name: string
-  channels: { name: string; adminsOnly: boolean }[]
+  channels: { name: string; adminsOnly: boolean; private: boolean }[]
 }
 
 /**
@@ -1072,6 +1072,7 @@ export function buildAdminRouter(deps: AdminRouterDependencies): Router {
         channels: category.channels.map((channel) => ({
           name: channel.name,
           adminsOnly: channel.adminsOnly,
+          private: channel.private,
         })),
       })),
       conversationScope: course.conversationScope,

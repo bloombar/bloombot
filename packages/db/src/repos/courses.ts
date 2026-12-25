@@ -29,6 +29,7 @@
 import { and, eq, inArray, isNotNull, isNull, lte, or } from 'drizzle-orm'
 
 import { normalizeCategoryName } from '../category-name.js'
+import { normalizeChannelName } from '../channel-name.js'
 import type { Database, TransactingExecutor } from '../client.js'
 import { writeTransaction } from '../client.js'
 import {
@@ -76,6 +77,8 @@ export interface CourseWithCategories extends Course {
 export interface NewCourseChannel {
   name: string
   adminsOnly: boolean
+  /** SRV-16 — omitted means "not said": a stored private channel stays private. */
+  private?: boolean | undefined
 }
 
 /** A category the caller supplies when saving a course (CFG-4). */
@@ -184,11 +187,17 @@ interface NameCheckInput {
  * TEN-9's enablement guard: which of the two undecidable cases applied is
  * carried in `message`, not a separate field — there is no conflicting
  * course or project to name, only a Discord server binding this course
- * cannot resolve to.
+ * cannot resolve to. `'channel'` is SRV-16's: a channel whose private flag was
+ * not stated and cannot be assumed.
  */
 export interface CourseNameConflict {
   field:
-    'category' | 'adminsRole' | 'studentsRole' | 'projectId' | 'discordServerId'
+    | 'category'
+    | 'channel'
+    | 'adminsRole'
+    | 'studentsRole'
+    | 'projectId'
+    | 'discordServerId'
   name: string
   conflictingProjectName?: string
   conflictingCourseTitle?: string
@@ -679,7 +688,7 @@ function insertCourseCategories(
   categories: NewCourseCategory[]
 ): CourseCategoryWithChannels[] {
   const now = Date.now()
-  return categories.map((category, categoryIndex) => {
+  return sharePrivacy(categories).map((category, categoryIndex) => {
     const categoryId = crypto.randomUUID()
     const categoryRow: CourseCategory = {
       id: categoryId,
@@ -698,6 +707,7 @@ function insertCourseCategories(
         categoryId,
         name: channel.name,
         adminsOnly: channel.adminsOnly,
+        private: channel.private ?? false,
         ordering: channelIndex,
         createdAt: now,
       }
@@ -707,6 +717,116 @@ function insertCourseCategories(
 
     return { ...categoryRow, channels }
   })
+}
+
+/** SRV-16 — one channel name in one category, as Discord and scaffolding compare them. */
+function channelKey(categoryName: string, channelName: string): string {
+  return `${normalizeCategoryName(categoryName)}\n${normalizeChannelName(channelName)}`
+}
+
+/**
+ * SRV-16 — every row of one name in a category shares the flag, private
+ * winning: an ordinary namesake of a private channel would have scaffolding
+ * create it, open to the category.
+ */
+function sharePrivacy(categories: NewCourseCategory[]): NewCourseCategory[] {
+  const secret = new Set(
+    categories.flatMap((category) =>
+      category.channels
+        .filter((channel) => channel.private)
+        .map((channel) => channelKey(category.name, channel.name))
+    )
+  )
+  return categories.map((category) => ({
+    name: category.name,
+    channels: category.channels.map((channel) => ({
+      ...channel,
+      private: secret.has(channelKey(category.name, channel.name)),
+    })),
+  }))
+}
+
+/** SRV-16 — the refusal for a flag that was not stated and cannot be assumed. Names only what the caller sent. */
+function unstatedPrivacy(
+  categoryName: string,
+  channelName: string
+): CourseNameConflict {
+  return {
+    field: 'channel',
+    name: channelName,
+    message:
+      `Channel "${channelName}" in category "${categoryName}" may be a ` +
+      `private channel that was moved or renamed. State "private": true or ` +
+      `false for it, or reload the page and save again.`,
+  }
+}
+
+/**
+ * SRV-16 — what a whole-list save makes each channel's private flag. A save
+ * carries no channel ids, so only a channel stored under the same category and
+ * name (the names it will be stored under) is known to be the same one:
+ * - there, private stays private; ordinary becomes private if the save says so;
+ * - elsewhere, what the save says is taken as true;
+ * - elsewhere and unsaid (an older client), the channel is ordinary, unless it
+ *   could be a private one: its name is stored as private somewhere, or some
+ *   private channel is no longer where it was. Then the whole save is refused.
+ *
+ * Nothing is inferred: losing the flag would let a scaffold recreate a team's
+ * channel open to the class, and guessing it would be wrong as often.
+ */
+function resolvePrivacy(
+  stored: CourseCategoryWithChannels[],
+  incoming: NewCourseCategory[]
+):
+  | { ok: true; categories: NewCourseCategory[] }
+  | { ok: false; conflict: CourseNameConflict } {
+  const storedKeys = new Set<string>()
+  const secretKeys = new Set<string>()
+  const secretNames = new Set<string>()
+  for (const category of stored) {
+    for (const channel of category.channels) {
+      const key = channelKey(category.name, channel.name)
+      storedKeys.add(key)
+      if (!channel.private) continue
+      secretKeys.add(key)
+      secretNames.add(normalizeChannelName(channel.name))
+    }
+  }
+  const incomingKeys = new Set(
+    incoming.flatMap((category) =>
+      category.channels.map((channel) =>
+        channelKey(category.name, channel.name)
+      )
+    )
+  )
+  const privateMissing = [...secretKeys].some((key) => !incomingKeys.has(key))
+
+  const categories: NewCourseCategory[] = []
+  for (const category of incoming) {
+    const channels: NewCourseChannel[] = []
+    for (const channel of category.channels) {
+      const key = channelKey(category.name, channel.name)
+      if (storedKeys.has(key)) {
+        channels.push({
+          ...channel,
+          private: secretKeys.has(key) || channel.private === true,
+        })
+        continue
+      }
+      if (
+        channel.private === undefined &&
+        (privateMissing || secretNames.has(normalizeChannelName(channel.name)))
+      ) {
+        return {
+          ok: false,
+          conflict: unstatedPrivacy(category.name, channel.name),
+        }
+      }
+      channels.push(channel)
+    }
+    categories.push({ name: category.name, channels })
+  }
+  return { ok: true, categories }
 }
 
 /**
@@ -1214,6 +1334,13 @@ export function updateCourse(
       if (conflictFound) return { ok: false, conflict: conflictFound }
     }
 
+    // SRV-16 — before anything is written: a refusal here commits nothing.
+    const privacy = resolvePrivacy(
+      loadCourseCategories(organizationId, courseId, tx),
+      input.categories
+    )
+    if (!privacy.ok) return privacy
+
     const courseRow = tx
       .update(courses)
       .set({
@@ -1251,7 +1378,7 @@ export function updateCourse(
       tx,
       organizationId,
       courseId,
-      input.categories
+      privacy.categories
     )
 
     return { ok: true, course: { ...courseRow, categories } }
@@ -1899,10 +2026,40 @@ export function addCourseChannel(
   categoryId: string,
   channel: NewCourseChannel,
   db: Database
-): CourseChannel | undefined {
+): CourseChannelResult | undefined {
   return writeTransaction(db, (tx) => {
     const resolved = getCourseCategory(organizationId, categoryId, tx)
     if (!resolved) return undefined
+
+    // SRV-16 — unsaid, a name private in another category may be that channel
+    // being moved here (`resolvePrivacy`'s rule, one channel at a time).
+    const name = normalizeChannelName(channel.name)
+    const elsewhere = loadCourseCategories(
+      organizationId,
+      resolved.course.id,
+      tx
+    ).flatMap((category) =>
+      category.channels.map((existing) => ({
+        here:
+          normalizeCategoryName(category.name) ===
+          normalizeCategoryName(resolved.category.name),
+        ...existing,
+      }))
+    )
+    const namesakes = elsewhere.filter(
+      (existing) =>
+        existing.private && normalizeChannelName(existing.name) === name
+    )
+    if (
+      channel.private === undefined &&
+      namesakes.length > 0 &&
+      !namesakes.some((existing) => existing.here)
+    ) {
+      return {
+        ok: false,
+        conflict: unstatedPrivacy(resolved.category.name, channel.name),
+      }
+    }
 
     const ordering =
       resolved.category.channels.length === 0
@@ -1916,13 +2073,61 @@ export function addCourseChannel(
       categoryId,
       name: channel.name,
       adminsOnly: channel.adminsOnly,
+      private: channel.private === true,
       ordering,
       createdAt: Date.now(),
     }
     tx.insert(courseChannels).values(channelRow).run()
-    return channelRow
+    return {
+      ok: true,
+      channel: shareWithNamesakes(organizationId, channelRow, tx),
+    }
   })
 }
+
+/**
+ * SRV-16 — `sharePrivacy` for one row just written: if any channel of its name
+ * in its category is private, all of them are. Returns the row as it now is.
+ */
+function shareWithNamesakes(
+  organizationId: string,
+  channel: CourseChannel,
+  tx: Executor
+): CourseChannel {
+  const namesakes = tx
+    .select()
+    .from(courseChannels)
+    .where(
+      and(
+        eq(courseChannels.categoryId, channel.categoryId),
+        eq(courseChannels.organizationId, organizationId)
+      )
+    )
+    .all()
+    .filter(
+      (row) =>
+        normalizeChannelName(row.name) === normalizeChannelName(channel.name)
+    )
+  if (!namesakes.some((row) => row.private)) return channel
+  tx.update(courseChannels)
+    .set({ private: true })
+    .where(
+      and(
+        eq(courseChannels.organizationId, organizationId),
+        inArray(
+          courseChannels.id,
+          namesakes.map((row) => row.id)
+        )
+      )
+    )
+    .run()
+  return { ...channel, private: true }
+}
+
+/** What `addCourseChannel` reports — `CourseCategoryResult`'s shape, for SRV-16's one refusal. */
+export type CourseChannelResult =
+  | { ok: true; channel: CourseChannel }
+  | { ok: false; conflict: CourseNameConflict }
 
 /** What `updateCourseChannel` may change — an omitted key keeps whatever is already stored, the same `courses.updateSettings` rule (ACT-7); neither field is nullable, so there is no "clear" state for either to carry. */
 export interface CourseChannelUpdate {
@@ -1977,17 +2182,23 @@ export function updateCourseChannel(
       .get()
   }
 
-  return db
-    .update(courseChannels)
-    .set(patch)
-    .where(
-      and(
-        eq(courseChannels.id, channelId),
-        eq(courseChannels.organizationId, organizationId)
+  return writeTransaction(db, (tx) => {
+    const updated = tx
+      .update(courseChannels)
+      .set(patch)
+      .where(
+        and(
+          eq(courseChannels.id, channelId),
+          eq(courseChannels.organizationId, organizationId)
+        )
       )
-    )
-    .returning()
-    .get()
+      .returning()
+      .get()
+    if (!updated || update.name === undefined) return updated
+
+    // SRV-16 — the new name may now match another row of the category.
+    return shareWithNamesakes(organizationId, updated, tx)
+  })
 }
 
 /**

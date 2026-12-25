@@ -338,7 +338,9 @@ describe('CourseEditor (WEB-8)', () => {
     expect(input).toHaveProperty('categories', [
       {
         name: 'Web Design - GLOBAL',
-        channels: [{ name: 'announcements', adminsOnly: false }],
+        channels: [
+          { name: 'announcements', adminsOnly: false, private: false },
+        ],
       },
     ])
   })

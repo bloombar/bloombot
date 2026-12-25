@@ -156,7 +156,8 @@ placeholder channel named `temp`. Discord hides a category that contains no chan
 the placeholder is what makes the category visible and available to receive per-student
 channels later. The placeholder's permissions are explicitly synced with its category,
 and a one-time notice is posted in it when it is first created. On the platform, a category that already holds
-any channel in Discord is given no placeholder: it is visible without one, and may be full.
+any channel in Discord is given no placeholder: it is visible without one, and may be full. A category whose listed
+channels are all private (SRV-16) counts as declaring none of its own.
 
 #### SRV-5 Idempotent re-runs
 
@@ -1425,7 +1426,8 @@ and the `@everyone` denial that makes the course private all survive it.
 
 Creating structure is not the same operation as removing it. A category or channel the
 configuration no longer mentions is reported, never deleted — a student's messages live in those
-channels, and DATA-4's transcript is not a substitute for them.
+channels, and DATA-4's transcript is not a substitute for them. One that may be private to a person is not named
+in that report, only counted (SRV-16).
 
 This governs scaffolding, which never infers a deletion from what a configuration leaves out. A person
 explicitly asking for one named category or channel to be deleted is a different operation (SRV-13).
@@ -1444,7 +1446,7 @@ what is stored. Finding nothing by that name succeeds, so a retry is safe, and i
 than as deleted: a channel renamed in Discord is still there. Nothing is deleted when the target is uncertain:
 when more than one category or channel in the server matches the name, when the server is no longer connected,
 or when a course using that server, including the one being edited, still declares the same category, or the
-same channel in it (a category with no channels declares `temp`). A course whose server cannot be told counts
+same channel in it (a category with no channels, or only private ones, declares `temp`). A course whose server cannot be told counts
 as using it. Nor is anything deleted when a channel about to go is recorded by roster import as a student's own
 in another course that is not deleted (that import need not list the category it uses); the failure names the
 category and that course, never the channel. The job asks these again immediately before each deletion, on every attempt, and fails without
@@ -1469,13 +1471,11 @@ placeholder never is; of two categories whose names match, only the first is. A 
 other kinds of channel is left out. A category the course does not list is left out when another course using
 the same server, or one whose server cannot be told, declares it.
 
-A student's private channel is one recorded as a person's own in any course, or one whose permissions name an
-individual member other than the bot. That record can be gone while the channel remains, so nothing at all is
-returned from a category holding a recorded channel, or named as roster import names student categories
-(`… STUDENTS NN`), whether or not the course lists it. In any other listed category holding a channel that
-names a member, that channel and every admins-only one are left out, and the rest are returned. An unlisted
-category holding any private channel is left out whole. Private channels' names appear nowhere in the job's
-result or the logs; the result carries at most the number left out. The action is not offered to assistants over MCP.
+Which channels are returned, which are returned as private and which are left out and only counted is SRV-16.
+A student's record can be gone while the channel remains, so an unlisted category holding a recorded channel,
+or named as roster import names student categories (`… STUDENTS NN`), returns nothing, and so does an unlisted
+category holding any channel that names an individual member other than the bot. The action is not offered to
+assistants over MCP.
 
 #### SRV-15 Deleting a course can also delete its categories and channels from Discord
 
@@ -1498,6 +1498,50 @@ course that counts under SRV-13 declares any of the categories; that refusal nam
 Each job runs under SRV-13's rules. Every job belongs to the one deletion that queued it: once the course has
 been restored, the job deletes nothing more, whatever happens to the course afterwards. Restoring does not
 bring back what Discord has deleted. The action is not offered to assistants over MCP.
+
+#### SRV-16 A Discord sync imports team channels as private, and counts student channels
+
+A course channel can be **private**: it belongs to particular people, and neither scaffolding nor a sync ever
+creates or recreates it on Discord, since a new one would take its category's access and be open to the class.
+One missing from Discord is skipped without error. One that exists gets SRV-9's repair of the bot's access and
+nothing else.
+
+A sync (SRV-14) judges the channels of a category the course lists, naming a person meaning that the channel's
+effective permissions (its own, else its category's) name an individual member other than the bot:
+
+- **Student category** (named `… STUDENTS NN`, or holding a channel recorded as a person's own and not named as
+  a team category): nothing is returned.
+- **Team category** (named `… TEAMS NN`, matched as tolerantly): a recorded channel is left out. Every other
+  channel is returned, as private when it names a person, or is admins-only while another channel there does.
+- **Any other**: a channel naming a person, however many it names, and admins-only ones beside it, may be a
+  student's own (a tutor may have been added) and are left out. Nothing here is returned as private.
+
+For each listed category the result carries only the number of channels left out, never their names, which
+appear nowhere in the result or the logs.
+
+A sync's result lists private channels apart from the others, so a panel loaded before this shows and saves none
+of them. A scaffold's list of channels and categories no course declares (SRV-8) leaves out by name whatever the
+rules above would not return as ordinary, and any undeclared category that holds a recorded channel, or whose
+permissions or channels name a person, and reports only how many.
+
+The flag is stored with the channel. A whole-course save (`courses.save`) carries no channel ids, so only a
+channel saved under the category name and channel name it is already stored under is taken to be the same one.
+For each channel saved:
+
+1. Already stored under that category and name: private stays private, whatever the save says; ordinary becomes
+   private only if the save says so.
+2. Otherwise, if the save states the flag, it is taken at its word. A client that says `false` for a private
+   channel it moved or renamed is believed.
+3. Otherwise, if the course stores a private channel of that name anywhere, or any stored private channel is
+   missing from the save under its own category and name, the whole save is refused before anything is written.
+   The refusal names the channel sent and its category, and asks for the flag or a reload.
+4. Otherwise the channel is ordinary.
+
+Within one category, channels of one name always share the flag, private winning. Adding one channel
+(`courseChannels.addChannel`) without stating the flag is refused when another category has a private channel
+of its name and this one does not. Renaming one (`courseChannels.updateChannel`) keeps its flag. The editor
+states the flag for every channel. To drop it, remove the channel, save, and add it again. Duplicating a course
+or project (PROJ-4) and exporting a course (PORT-1) leave private channels out.
 
 ### 22. Roster Import on the Platform
 
@@ -3010,10 +3054,12 @@ rather than an approximation of it.
 
 An export file is a configuration document and must be safe to email, commit, or attach to a support
 ticket. It therefore carries nothing about a person: no roster, no enrolment, no conversation, no
-transcript, no join link, and no member of the organization that produced it. The same rule excludes
+transcript, no join link, no member of the organization that produced it, and no private channel
+(SRV-16), whose name can identify the people in it. The same rule excludes
 the organization's own audit and cost records.
 
-This is not a filter applied on the way out; the exporter reads only the course's own configuration.
+This is not a filter applied on the way out (private channels aside); the exporter reads only the course's own
+configuration.
 A future column holding anything about a person is excluded by that boundary rather than by being
 remembered.
 
@@ -3027,7 +3073,8 @@ platform has no business re-uploading on a course's behalf (the reasoning PROJ-4
 duplication), and a server binding names a row the destination organization does not have.
 
 The export records that each of these existed without pretending to carry it: it states which of the
-three the course had, and how many attachments, without the identifiers. An import surfaces that list
+three the course had, and how many attachments, without the identifiers. It also states how many private
+channels were left out (SRV-16), never their names, when there were any. An import surfaces that list
 as work still to do, so a course arriving without its knowledge files says so on the screen rather
 than answering students from an empty vector store.
 
@@ -3894,8 +3941,8 @@ asks for them to be reviewed and saved, since a listed category is one the bot a
 not brought back. If something found is left out for that reason, the screen says so. When there was
 nothing to add on either side it says that, and that a sync leaves out channels private to one person
 and other courses' categories, since not everything skipped is counted. If the course's selected or saved server is no longer
-the one read, nothing is added and the screen says why. If private channels were left out of a listed
-category that names a person, the screen says so. A failure is shown and the form is left as it was. While a sync runs, removing a row does not offer to delete it from Discord.
+the one read, nothing is added and the screen says why. For each listed category with channels left out, the
+screen gives the category and their number (WEB-86). A failure is shown and the form is left as it was. While a sync runs, removing a row does not offer to delete it from Discord.
 
 #### WEB-85 Deleting a course asks whether to delete it from Discord too
 
@@ -3916,3 +3963,11 @@ What happens in Discord, per category and for the student channels, stays visibl
 the course and its row are gone, until dismissed, the page is reloaded, the person signs out or a different
 account signs in. If no answer arrives, the screen says it is not known whether the course was deleted, and to
 check before trying again.
+
+#### WEB-86 The course editor shows which channels are private, and how many a sync left out
+
+A private channel (SRV-16), whether just synced or saved, is marked "Private" with a short explanation that
+Bloombot will not create it on Discord, and offers no admins-only control. There is no control to make a channel
+private or not. Renaming it keeps it private, and removing it works as for any channel. After a sync the status
+line gives each listed category's number of channels left out, such as "38 channels in Discord, not listed
+because they may be private to a student". The numbers are not stored, so they are gone after a reload.

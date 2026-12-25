@@ -546,7 +546,7 @@ export function duplicateProject(
 /** WEB-8: a course's categories and channels as `courses.save` takes them — no `id`, since a save always replaces a course's whole category/channel list rather than diffing it (`repos/courses.ts`'s own comment on `updateCourse`). */
 export interface SaveCourseCategoryInput {
   name: string
-  channels: { name: string; adminsOnly: boolean }[]
+  channels: { name: string; adminsOnly: boolean; private?: boolean }[]
 }
 
 /**

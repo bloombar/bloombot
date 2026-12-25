@@ -82,6 +82,15 @@ function reportLines(result: ImportCourseResult): string[] {
       'It named a Discord server, which this organization does not have — choose one before enabling it.'
     )
   }
+  // SRV-16 — a number only; the file never held their names.
+  const privateChannels = notCarried.privateChannels ?? 0
+  if (privateChannels > 0) {
+    lines.push(
+      privateChannels === 1
+        ? '1 private channel was left out of the file, since it belongs to people in the original course.'
+        : `${privateChannels} private channels were left out of the file, since they belong to people in the original course.`
+    )
+  }
   return lines
 }
 

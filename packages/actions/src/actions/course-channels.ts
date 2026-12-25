@@ -173,6 +173,8 @@ const addChannelInputSchema = z.strictObject({
   categoryId: z.string().min(1),
   name: z.string().min(1),
   adminsOnly: z.boolean(),
+  /** SRV-16 — never created on Discord. Say which when a private channel of this name is in another category, or the add is refused. */
+  private: z.boolean().optional(),
 })
 type AddChannelInput = z.infer<typeof addChannelInputSchema>
 
@@ -190,7 +192,7 @@ export const addCourseChannelAction: Action<
 > = {
   name: 'courseChannels.addChannel',
   description:
-    "Add a channel to one of a course's categories, after its existing channels — the whole category/channel list is never touched, only the one being added.",
+    "Add a channel to one of a course's categories, after its existing channels — the whole category/channel list is never touched, only the one being added. `private: true` marks a channel Bloombot never creates on Discord; leave it out unless the course has a private channel of this name in another category, when the add is refused until you state true or false.",
   inputSchema: addChannelInputSchema,
   policy: {
     descriptor: { resource: 'course', access: 'write' },
@@ -202,14 +204,19 @@ export const addCourseChannelAction: Action<
       ),
   },
   execute: ({ organizationId, input, entity, db }) => {
-    const channel = courses.addCourseChannel(
+    const result = courses.addCourseChannel(
       organizationId,
       entity.category.id,
-      { name: input.name, adminsOnly: input.adminsOnly },
+      {
+        name: input.name,
+        adminsOnly: input.adminsOnly,
+        private: input.private,
+      },
       db
     )
-    if (!channel) throw new ActionRefusedError()
-    return channel
+    if (!result) throw new ActionRefusedError()
+    if (!result.ok) throw new ActionConflictError(result.conflict)
+    return result.channel
   },
 }
 

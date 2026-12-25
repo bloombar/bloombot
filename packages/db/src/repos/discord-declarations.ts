@@ -16,7 +16,7 @@ import { getCourse, listCourses } from './courses.js'
 import { listUnfinishedJobsOfKind } from './jobs.js'
 import { resolveCourseDiscordServer } from './discord-servers.js'
 
-/** SRV-4: a category declared with no channels still has one, `temp`, in Discord. */
+/** SRV-4: a category declared with no channels (or only private ones, SRV-16) still has one, `temp`, in Discord. */
 const PLACEHOLDER_CHANNEL_NAME = 'temp'
 
 export interface DeclarationTarget {
@@ -81,10 +81,12 @@ export function findDiscordDeclaration(
       const channels = category.channels.filter(
         (channel) => channel.id !== target.excludeChannelId
       )
-      const names =
-        channels.length > 0
-          ? channels.map((channel) => channel.name)
-          : [PLACEHOLDER_CHANNEL_NAME]
+      // SRV-16 — private channels are never created, so a category listing
+      // only those may hold the placeholder too.
+      const names = channels.map((channel) => channel.name)
+      if (channels.every((channel) => channel.private)) {
+        names.push(PLACEHOLDER_CHANNEL_NAME)
+      }
       return names.some((name) => normalizeChannel(name) === wantedChannel)
     })
     if (declares) return { courseTitle: row.title, uncertainServer }

@@ -227,6 +227,94 @@ describe('courses.export', () => {
     expect(text).not.toContain(course.id)
   })
 
+  it('leaves private channels out, recording only how many, and the import says so (PORT-2/PORT-3, SRV-16)', async () => {
+    testDb = createTestDatabase()
+    const source = seedOrganizationWithProject(testDb.db, 'Fall 2026')
+    const course = seedFullCourse(
+      source.organizationId,
+      source.projectId,
+      testDb.db,
+      {
+        categories: [
+          {
+            name: 'TEAMS 01',
+            channels: [
+              { name: 'team-ada', adminsOnly: true, private: true },
+              { name: 'lounge', adminsOnly: false },
+            ],
+          },
+          {
+            name: 'TEAMS 02',
+            channels: [{ name: 'team-grace', adminsOnly: true, private: true }],
+          },
+        ],
+      }
+    )
+
+    const exported = await dispatch(
+      exportCourseAction,
+      { courseId: course.id },
+      { organizationId: source.organizationId, db: testDb.db }
+    )
+
+    expect(exported.content).not.toContain('team-ada')
+    expect(exported.content).not.toContain('team-grace')
+    expect(exported.notCarried.privateChannels).toBe(2)
+    expect(parseYaml(exported.content)).toMatchObject({
+      notCarried: { privateChannels: 2 },
+      course: {
+        categories: [
+          {
+            name: 'TEAMS 01',
+            channels: [{ name: 'lounge', adminsOnly: false }],
+          },
+          { name: 'TEAMS 02', channels: [] },
+        ],
+      },
+    })
+
+    const destination = seedOrganizationWithProject(testDb.db, 'Spring 2027')
+    const result = await dispatch(
+      importCourseAction,
+      { projectId: destination.projectId, content: exported.content },
+      {
+        organizationId: destination.organizationId,
+        db: testDb.db,
+        accountId: accountId(destination.organizationId),
+      }
+    )
+    expect(result.notCarried.privateChannels).toBe(2)
+    expect(
+      result.course.categories.map((category) => category.channels.length)
+    ).toEqual([1, 0])
+  })
+
+  // A file with nothing private is written as before, and one from before the
+  // field still imports.
+  it('writes no privateChannels field when there were none, and imports such a file', async () => {
+    testDb = createTestDatabase()
+    const source = seedOrganizationWithProject(testDb.db, 'Fall 2026')
+    const course = seedFullCourse(
+      source.organizationId,
+      source.projectId,
+      testDb.db
+    )
+    const text = await exportText(source.organizationId, course.id, testDb.db)
+    expect(text).not.toContain('privateChannels')
+
+    const destination = seedOrganizationWithProject(testDb.db, 'Spring 2027')
+    const result = await dispatch(
+      importCourseAction,
+      { projectId: destination.projectId, content: text },
+      {
+        organizationId: destination.organizationId,
+        db: testDb.db,
+        accountId: accountId(destination.organizationId),
+      }
+    )
+    expect(result.notCarried.privateChannels).toBeUndefined()
+  })
+
   it('names what it could not carry, without the identifiers (PORT-3)', async () => {
     testDb = createTestDatabase()
     const { organizationId, projectId } = seedOrganizationWithProject(testDb.db)

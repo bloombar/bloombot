@@ -1,0 +1,1 @@
+ALTER TABLE `course_channels` ADD `is_private` integer DEFAULT false NOT NULL;

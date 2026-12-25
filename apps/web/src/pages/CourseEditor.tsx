@@ -327,6 +327,8 @@ interface EditableChannel {
   stored?: StoredRow
   name: string
   adminsOnly: boolean
+  /** SRV-16 — set only by a sync or a load; nothing here turns it on or off. */
+  private?: boolean
 }
 interface EditableCategory {
   key: string
@@ -515,6 +517,7 @@ function formFromCourse(course: Course) {
         stored: { id: channel.id, name: channel.name },
         name: channel.name,
         adminsOnly: channel.adminsOnly,
+        ...(channel.private ? { private: true } : {}),
       })),
     })),
   }
@@ -977,7 +980,7 @@ export function CourseEditor({
           addedCategories: 0,
           addedChannels: 0,
           skipped: false,
-          withheld: 0,
+          notListed: [],
           serverChanged: true,
         }
       }
@@ -990,7 +993,8 @@ export function CourseEditor({
         addedCategories,
         addedChannels,
         skipped,
-        withheld: result.withheld,
+        // `?? []` for a worker not yet restarted on this version.
+        notListed: result.notListed ?? [],
         serverChanged: false,
       }
     },
@@ -1166,6 +1170,9 @@ export function CourseEditor({
           channels: category.channels.map((channel) => ({
             name: channel.name,
             adminsOnly: channel.adminsOnly,
+            // Said either way: the server reads an omitted flag as an older
+            // client's (SRV-16).
+            private: channel.private === true,
           })),
         })
       )
@@ -2293,20 +2300,24 @@ export function CourseEditor({
                   }
                   className={`${textInputClasses} min-w-0 flex-1`}
                 />
-                <label className="flex items-center gap-2 text-sm text-neutral-700">
-                  <input
-                    type="checkbox"
-                    aria-label="Admins only"
-                    checked={channel.adminsOnly}
-                    onChange={(event) =>
-                      updateChannel(category.key, channel.key, {
-                        adminsOnly: event.target.checked,
-                      })
-                    }
-                    className={checkboxClasses}
-                  />
-                  Admins only
-                </label>
+                {/* WEB-86 — a private channel is never created, so an
+                  admins-only choice would have nothing to apply to. */}
+                {!channel.private && (
+                  <label className="flex items-center gap-2 text-sm text-neutral-700">
+                    <input
+                      type="checkbox"
+                      aria-label="Admins only"
+                      checked={channel.adminsOnly}
+                      onChange={(event) =>
+                        updateChannel(category.key, channel.key, {
+                          adminsOnly: event.target.checked,
+                        })
+                      }
+                      className={checkboxClasses}
+                    />
+                    Admins only
+                  </label>
+                )}
                 <Button
                   variant="ghost"
                   aria-label={`Remove channel ${channel.name || ''}`.trim()}
@@ -2314,6 +2325,14 @@ export function CourseEditor({
                   disabled={removalBlocked}
                   onClick={() => void removeChannel(category, channel)}
                 />
+                {channel.private && (
+                  <p className="basis-full text-sm text-neutral-500">
+                    <span className="font-semibold text-neutral-700">
+                      Private
+                    </span>
+                    : Bloombot will not create this channel on Discord.
+                  </p>
+                )}
               </div>
             ))}
             <Button

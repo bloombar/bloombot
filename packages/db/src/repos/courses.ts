@@ -29,6 +29,7 @@
 import { and, eq, inArray, isNotNull, isNull, lte, or } from 'drizzle-orm'
 
 import { normalizeCategoryName } from '../category-name.js'
+import { normalizeChannelName } from '../channel-name.js'
 import type { Database, TransactingExecutor } from '../client.js'
 import { writeTransaction } from '../client.js'
 import {
@@ -76,6 +77,8 @@ export interface CourseWithCategories extends Course {
 export interface NewCourseChannel {
   name: string
   adminsOnly: boolean
+  /** SRV-16 — omitted means "not said": a stored private channel stays private. */
+  private?: boolean | undefined
 }
 
 /** A category the caller supplies when saving a course (CFG-4). */
@@ -698,6 +701,7 @@ function insertCourseCategories(
         categoryId,
         name: channel.name,
         adminsOnly: channel.adminsOnly,
+        private: channel.private ?? false,
         ordering: channelIndex,
         createdAt: now,
       }
@@ -706,6 +710,73 @@ function insertCourseCategories(
     })
 
     return { ...categoryRow, channels }
+  })
+}
+
+/**
+ * SRV-16 — a whole-list save carries no channel ids, so this finds the
+ * incoming rows that stand for a stored private channel and keeps them
+ * private. It only ever adds the flag: losing it would let a scaffold recreate
+ * a team's channel open to the class.
+ *
+ * A row is private when it says so, or:
+ * - its category holds a private channel of the same name;
+ * - its category is new and such a channel's category is gone (a rename);
+ * - it says nothing either way (an older client), and it sits where a private
+ *   channel whose name has disappeared was, in a list of the same length
+ *   (a rename in place).
+ *
+ * Removing a row, saving, and adding it again is how the flag is dropped.
+ */
+function keepPrivateChannels(
+  stored: CourseCategoryWithChannels[],
+  incoming: NewCourseCategory[]
+): NewCourseCategory[] {
+  const privateNames = (categories: CourseCategoryWithChannels[]) =>
+    new Set(
+      categories
+        .flatMap((category) => category.channels)
+        .filter((channel) => channel.private)
+        .map((channel) => normalizeChannelName(channel.name))
+    )
+  const incomingKeys = new Set(
+    incoming.map((category) => normalizeCategoryName(category.name))
+  )
+  const fromGoneCategories = privateNames(
+    stored.filter(
+      (category) => !incomingKeys.has(normalizeCategoryName(category.name))
+    )
+  )
+
+  return incoming.map((category) => {
+    const key = normalizeCategoryName(category.name)
+    const matches = stored.filter(
+      (entry) => normalizeCategoryName(entry.name) === key
+    )
+    const names =
+      matches.length > 0 ? privateNames(matches) : fromGoneCategories
+    const before = matches[0]?.channels ?? []
+    const namesNow = new Set(
+      category.channels.map((channel) => normalizeChannelName(channel.name))
+    )
+    return {
+      name: category.name,
+      channels: category.channels.map((channel, index) => {
+        const was = before[index]
+        const renamedInPlace =
+          channel.private === undefined &&
+          before.length === category.channels.length &&
+          was?.private === true &&
+          !namesNow.has(normalizeChannelName(was.name))
+        return {
+          ...channel,
+          private:
+            channel.private === true ||
+            names.has(normalizeChannelName(channel.name)) ||
+            renamedInPlace,
+        }
+      }),
+    }
   })
 }
 
@@ -1246,12 +1317,16 @@ export function updateCourse(
     // insert the new one, rather than diffing row by row — a course's
     // categories are always saved as a whole (CFG-4's list), so there is no
     // partial-update case that needs anything finer.
+    const replacement = keepPrivateChannels(
+      loadCourseCategories(organizationId, courseId, tx),
+      input.categories
+    )
     deleteCourseCategories(tx, courseId)
     const categories = insertCourseCategories(
       tx,
       organizationId,
       courseId,
-      input.categories
+      replacement
     )
 
     return { ok: true, course: { ...courseRow, categories } }
@@ -1916,6 +1991,16 @@ export function addCourseChannel(
       categoryId,
       name: channel.name,
       adminsOnly: channel.adminsOnly,
+      // SRV-16 — adding a second row of a private channel's name must not
+      // give scaffolding a public one to create.
+      private:
+        channel.private === true ||
+        resolved.category.channels.some(
+          (existing) =>
+            existing.private &&
+            normalizeChannelName(existing.name) ===
+              normalizeChannelName(channel.name)
+        ),
       ordering,
       createdAt: Date.now(),
     }

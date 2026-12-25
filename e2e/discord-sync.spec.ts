@@ -93,6 +93,8 @@ test('syncing creates what Discord lacks, pulls in what the course lacks to be s
   const week = `Week ${suffix}`
   const labs = `Labs ${suffix}`
   const extras = `Extras ${suffix}`
+  const teams = `Web ${suffix} - TEAMS 01`
+  const students = `Web ${suffix} - STUDENTS 01`
 
   const discordServer = await FakeDiscordGuildServer.start()
   try {
@@ -119,6 +121,20 @@ test('syncing creates what Discord lacks, pulls in what the course lacks to be s
       },
       { id: 'cat-extras', type: 4, name: extras, parent_id: null },
       channel('e-reading', 'reading', 'cat-extras'),
+      { id: 'cat-teams', type: 4, name: teams, parent_id: null },
+      {
+        ...channel('t-a', 'team-alpha', 'cat-teams'),
+        permission_overwrites: [
+          { id: 'member-2', type: 1, allow: '1024', deny: '0' },
+        ],
+      },
+      { id: 'cat-students', type: 4, name: students, parent_id: null },
+      {
+        ...channel('s-a', 'grace-hopper', 'cat-students'),
+        permission_overwrites: [
+          { id: 'member-3', type: 1, allow: '1024', deny: '0' },
+        ],
+      },
     ])
     const guildNames = () =>
       (discordServer.guildChannelsFor(guildId) as { name: string }[]).map(
@@ -147,6 +163,9 @@ test('syncing creates what Discord lacks, pulls in what the course lacks to be s
     }
     await declare(week, ['General Chat'])
     await declare(labs, ['bench'])
+    // Listed with no channels, and already in Discord.
+    await declare(teams, [])
+    await declare(students, [])
     await page.getByRole('button', { name: 'Save course' }).click()
     await page.getByRole('tab', { name: 'Discord' }).click()
 
@@ -183,7 +202,7 @@ test('syncing creates what Discord lacks, pulls in what the course lacks to be s
     await runSyncJob(email, discordServer)
     await expect(
       page.getByText(
-        'Created 1 category and 1 channel on Discord. Added 1 category and 2 channels from Discord. Review them, then save.'
+        `Created 1 category and 1 channel on Discord. Added 1 category and 3 channels from Discord. Review them, then save. “${students}”: 1 private student channel in Discord, not listed.`
       )
     ).toBeVisible({ timeout: 10_000 })
     // To Discord: the category it lacked, with its channel.
@@ -192,24 +211,45 @@ test('syncing creates what Discord lacks, pulls in what the course lacks to be s
     // From Discord: unsaved rows, without the private channel.
     await expect
       .poll(channelNames)
-      .toEqual(['General Chat', 'office-hours', 'bench', 'reading'])
+      .toEqual([
+        'General Chat',
+        'office-hours',
+        'bench',
+        'team-alpha',
+        'reading',
+      ])
+    const marker = page.getByText(
+      'Bloombot will not create this channel on Discord'
+    )
+    await expect(marker).toHaveCount(1)
+    await expect(page.getByLabel('Admins only')).toHaveCount(4)
+    await expect(page.getByText('grace-hopper')).toHaveCount(0)
     await expect(save).toBeEnabled()
 
     await save.click()
     await expect(save).toBeDisabled()
     await page.reload()
-    await expect(page.getByLabel('Category name')).toHaveCount(3)
+    await expect(page.getByLabel('Category name')).toHaveCount(5)
     await expect.poll(channelNames).toContain('office-hours')
+    await expect(marker).toHaveCount(1)
 
+    // SRV-16 — deleted in Discord, a private channel is not put back.
+    discordServer.setGuildChannels(
+      guildId,
+      discordServer
+        .guildChannelsFor(guildId)
+        .filter((entry) => (entry as { id: string }).id !== 't-a')
+    )
     const before = guildNames()
     await syncButton.click()
     await runSyncJob(email, discordServer)
     await expect(
       page.getByText(
-        'Nothing to add here or on Discord. A sync leaves out channels private to one person and other courses’ categories.'
+        `Created 1 channel on Discord. “${students}”: 1 private student channel in Discord, not listed.`
       )
     ).toBeVisible({ timeout: 10_000 })
-    expect(guildNames()).toEqual(before)
+    // Only the placeholder of the emptied category.
+    expect(guildNames()).toEqual([...before, 'temp'])
     await expect(save).toBeDisabled()
   } finally {
     await discordServer.stop()

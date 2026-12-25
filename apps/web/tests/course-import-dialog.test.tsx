@@ -153,6 +153,7 @@ describe('CourseImportDialog (WEB-39)', () => {
           storedPrompt: false,
           attachments: 2,
           discordServer: true,
+          privateChannels: 3,
         },
       })
     )
@@ -166,6 +167,7 @@ describe('CourseImportDialog (WEB-39)', () => {
     expect(report).toHaveTextContent('already here')
     expect(report).toHaveTextContent('2 knowledge files')
     expect(report).toHaveTextContent('Discord server')
+    expect(report).toHaveTextContent('3 private channels were left out')
   })
 
   it('says nothing about what could not be carried when everything was', async () => {

@@ -819,7 +819,8 @@
     placeholder's permissions are explicitly synced with its category, and a
     one-time notice is posted in it when it is first created. On the platform, a
     category that already holds any channel in Discord is given no placeholder:
-    it is visible without one, and may be full."
+    it is visible without one, and may be full. A category whose listed channels
+    are all private (SRV-16) counts as declaring none of its own."
   section: §3 Server Scaffolding
   family: SRV
   phase: 0
@@ -3827,11 +3828,12 @@
   full: "An export file is a configuration document and must be safe to email,
     commit, or attach to a support ticket. It therefore carries nothing about a
     person: no roster, no enrolment, no conversation, no transcript, no join
-    link, and no member of the organization that produced it. The same rule
-    excludes the organization's own audit and cost records. This is not a filter
-    applied on the way out; the exporter reads only the course's own
-    configuration. A future column holding anything about a person is excluded
-    by that boundary rather than by being remembered."
+    link, no member of the organization that produced it, and no private channel
+    (SRV-16), whose name can identify the people in it. The same rule excludes
+    the organization's own audit and cost records. This is not a filter applied
+    on the way out (private channels aside); the exporter reads only the
+    course's own configuration. A future column holding anything about a person
+    is excluded by that boundary rather than by being remembered."
   section: §35 Course Portability
   family: PORT
   phase: 24
@@ -5306,4 +5308,37 @@
   family: WEB
   phase: 54
   status: Done
+  review: false
+- id: SRV-16
+  title: A Discord sync imports team channels as private, and counts student channels
+  full: "A course channel can be private: it belongs to particular people, and
+    neither scaffolding nor a sync ever creates or recreates it on Discord,
+    since a new one would take its category's access and be open to the class.
+    One missing from Discord is skipped without error. One that exists gets
+    SRV-9's repair of the bot's access and nothing else. A sync (SRV-14) judges
+    the channels of a category the course lists, naming a person meaning that
+    the channel's effective permissions (its own, else its category's) name an
+    individual member other than the bot: Student category (named … STUDENTS NN,
+    or holding a channel recorded as a person's own and not named as a team
+    category): nothing is returned. Team…"
+  section: §21 Server Scaffolding on the Platform
+  family: SRV
+  phase: 55
+  status: Backlog
+  review: false
+- id: WEB-86
+  title: The course editor shows which channels are private, and how many a sync
+    left out
+  full: A private channel (SRV-16), whether just synced or saved, is marked
+    "Private" with a short explanation that Bloombot will not create it on
+    Discord, and offers no admins-only control. There is no control to make a
+    channel private or not. Renaming it keeps it private, and removing it works
+    as for any channel. After a sync the status line gives each listed
+    category's number of channels left out, such as "38 private student channels
+    in Discord, not listed". The numbers are not stored, so they are gone after
+    a reload.
+  section: §51 Courses Without Discord
+  family: WEB
+  phase: 55
+  status: Backlog
   review: false

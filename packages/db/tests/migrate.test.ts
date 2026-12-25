@@ -258,6 +258,7 @@ describe('runMigrations', () => {
       'category_id',
       'created_at',
       'id',
+      'is_private',
       'name',
       'ordering',
       'organization_id',
@@ -1121,6 +1122,89 @@ describe('runMigrations', () => {
       .prepare('select * from courses where id = ?')
       .get(courseId)
     expect(course).toMatchObject({ id: courseId, discord_enabled: 1 })
+  })
+
+  it('applies 0043 to a database that already has a channel, leaving it not private', () => {
+    dir = mkdtempSync(join(tmpdir(), 'bloombot-db-migrate-'))
+    db = openDatabase(join(dir, 'test.db'))
+
+    const journal = JSON.parse(
+      readFileSync(join(REAL_MIGRATIONS_DIR, 'meta', '_journal.json'), 'utf8')
+    ) as { entries: { idx: number; tag: string }[] }
+    const entriesThrough0042 = journal.entries.filter(
+      (entry) => Number(entry.tag.slice(0, 4)) <= 42
+    )
+    const partialMigrationsDir = join(dir, 'partial-migrations')
+    mkdirSync(join(partialMigrationsDir, 'meta'), { recursive: true })
+    for (const entry of entriesThrough0042) {
+      copyFileSync(
+        join(REAL_MIGRATIONS_DIR, `${entry.tag}.sql`),
+        join(partialMigrationsDir, `${entry.tag}.sql`)
+      )
+    }
+    writeFileSync(
+      join(partialMigrationsDir, 'meta', '_journal.json'),
+      JSON.stringify({
+        version: '7',
+        dialect: 'sqlite',
+        entries: entriesThrough0042,
+      })
+    )
+    migrate(db, { migrationsFolder: partialMigrationsDir })
+
+    const organizationId = randomUUID()
+    const projectId = randomUUID()
+    const courseId = randomUUID()
+    const now = Date.now()
+    db.$client
+      .prepare(
+        'insert into organizations (id, name, is_personal, created_at) values (?, ?, ?, ?)'
+      )
+      .run(organizationId, 'Org A', 0, now)
+    db.$client
+      .prepare(
+        'insert into projects (id, organization_id, name, archived_at, created_at) values (?, ?, ?, null, ?)'
+      )
+      .run(projectId, organizationId, 'Fall 2026', now)
+    db.$client
+      .prepare(
+        `insert into courses
+          (id, organization_id, project_id, title, enabled, admins_role,
+           students_role, conversation_scope, created_at)
+         values (?, ?, ?, ?, ?, ?, ?, ?, ?)`
+      )
+      .run(
+        courseId,
+        organizationId,
+        projectId,
+        'Web Design',
+        1,
+        'admins-wd',
+        'students-wd',
+        'course',
+        now
+      )
+
+    const categoryId = randomUUID()
+    const channelId = randomUUID()
+    db.$client
+      .prepare(
+        'insert into course_categories (id, organization_id, course_id, name, ordering, created_at) values (?, ?, ?, ?, ?, ?)'
+      )
+      .run(categoryId, organizationId, courseId, 'Web - TEAMS 01', 0, now)
+    db.$client
+      .prepare(
+        'insert into course_channels (id, organization_id, category_id, name, admins_only, ordering, created_at) values (?, ?, ?, ?, ?, ?, ?)'
+      )
+      .run(channelId, organizationId, categoryId, 'team-a', 0, 0, now)
+
+    expect(() => runMigrations(db as Database)).not.toThrow()
+
+    expect(
+      db.$client
+        .prepare('select * from course_channels where id = ?')
+        .get(channelId)
+    ).toMatchObject({ name: 'team-a', is_private: 0 })
   })
 
   // PROJ-7: 0026 rebuilds `courses` itself (drizzle-kit's own SQLite

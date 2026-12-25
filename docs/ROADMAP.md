@@ -617,3 +617,11 @@ Deleting a course left its categories and channels in Discord, to be removed the
 whether to delete them too, wherever one course is deleted.
 
 **In scope:** SRV-15, WEB-85
+
+## Phase 55 — Syncing private team channels
+
+A sync of a course listing student and team categories brought in none of their channels and said nothing about
+it. This phase imports team channels as private, so Bloombot never creates them on Discord, and reports how many
+student channels it left unlisted in each category.
+
+**In scope:** SRV-16, WEB-86

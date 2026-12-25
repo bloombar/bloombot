@@ -13,6 +13,8 @@ interface MergeChannel {
   key: string
   name: string
   adminsOnly: boolean
+  /** SRV-16 — carried through to the row added. */
+  private?: boolean
 }
 
 interface MergeCategory<Channel extends MergeChannel> {

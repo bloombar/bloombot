@@ -174,6 +174,8 @@ export interface ScaffoldCategoryReport {
   /** `true` only for `status: 'created'` — see `ScaffoldChannelReport.establishedByThisRun`. */
   establishedByThisRun: boolean
   channels: ScaffoldChannelReport[]
+  /** SRV-16 — private channels the course lists and Discord lacks: left uncreated, which is not a failure. Absent when there are none. */
+  privateNotCreated?: string[]
 }
 
 /** SRV-6..8's own report — what `@bloombot/actions`' `jobs.get` read action hands back once a scaffold job succeeds. */
@@ -290,12 +292,20 @@ export function parsePayload(raw: unknown): { courseId: string } {
   return { courseId: (raw as { courseId: string }).courseId }
 }
 
+/** SRV-16 — whether a category lists nothing this handler may create: no channels, or only private ones. */
+function needsPlaceholder(category: CourseCategoryWithChannels): boolean {
+  return category.channels.every((channel) => channel.private)
+}
+
 /** A category the course declares as a bare string has no `channels` of its own — SRV-4 fills that in with the one placeholder channel. Whether the placeholder is needed is the create loop's to decide. */
 function declaredChannels(
   category: CourseCategoryWithChannels
-): { name: string; adminsOnly: boolean }[] {
-  if (category.channels.length > 0) return category.channels
-  return [{ name: PLACEHOLDER_CHANNEL_NAME, adminsOnly: false }]
+): { name: string; adminsOnly: boolean; private?: boolean }[] {
+  if (!needsPlaceholder(category)) return category.channels
+  return [
+    ...category.channels,
+    { name: PLACEHOLDER_CHANNEL_NAME, adminsOnly: false },
+  ]
 }
 
 /**
@@ -733,6 +743,7 @@ export async function runDiscordScaffold(
     }
 
     const channelReports: ScaffoldChannelReport[] = []
+    const privateNotCreated: string[] = []
     // SRV-4's placeholder only makes an empty category visible. One that
     // already holds channels (a student category, say, which may be full)
     // needs none, so there it is neither created nor looked for.
@@ -740,13 +751,13 @@ export async function runDiscordScaffold(
       (candidate) => candidate.parentId === categoryId
     )
     const wanted =
-      category.channels.length === 0 &&
+      needsPlaceholder(category) &&
       siblings.length > 0 &&
       !siblings.some(
         (candidate) =>
           normalizeChannelName(candidate.name) === PLACEHOLDER_CHANNEL_NAME
       )
-        ? []
+        ? category.channels
         : declaredChannels(category)
     for (const channel of wanted) {
       const existingChannel = guildChannels.find(
@@ -815,6 +826,13 @@ export async function runDiscordScaffold(
         continue
       }
 
+      // SRV-16 — a private channel is never created: a new one would take
+      // the category's access, open to the whole class.
+      if (channel.private) {
+        privateNotCreated.push(channel.name)
+        continue
+      }
+
       // Discord would answer a bare 400, naming neither.
       if (
         guildChannels.filter((candidate) => candidate.parentId === categoryId)
@@ -865,6 +883,7 @@ export async function runDiscordScaffold(
           : everyoneIsDenied(categoryOverwritesObserved, guildId),
       establishedByThisRun: categoryStatus === 'created',
       channels: channelReports,
+      ...(privateNotCreated.length > 0 ? { privateNotCreated } : {}),
     })
   }
 

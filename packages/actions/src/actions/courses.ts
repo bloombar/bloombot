@@ -291,6 +291,8 @@ export const listCoursesAction: Action<
 const channelInputSchema = z.object({
   name: z.string().min(1),
   adminsOnly: z.boolean(),
+  /** SRV-16 — never created on Discord. Omitting it keeps a stored private channel private (`repos/courses.ts`'s `keepPrivateChannels`). */
+  private: z.boolean().optional(),
 })
 const categoryInputSchema = z.object({
   name: z.string().min(1),

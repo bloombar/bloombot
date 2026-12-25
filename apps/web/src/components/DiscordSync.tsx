@@ -51,6 +51,16 @@ function counted(categories: number, channels: number): string {
     .join(' and ')
 }
 
+/** WEB-86 — one category's count of channels left out; never their names. */
+function notListedSentence({
+  category,
+  count,
+  kind,
+}: DiscordSyncOutcome['notListed'][number]): string {
+  const what = kind === 'student' ? 'private student' : 'private'
+  return `“${category}”: ${count} ${what} ${count === 1 ? 'channel' : 'channels'} in Discord, not listed.`
+}
+
 /**
  * With nothing to report, it says what a sync always leaves out rather than
  * that both sides agree: the job does not count everything it skips.
@@ -59,7 +69,7 @@ function outcomeSentence({
   addedCategories,
   addedChannels,
   skipped,
-  withheld,
+  notListed,
   serverChanged,
   created,
 }: DiscordSyncOutcome): string {
@@ -83,9 +93,7 @@ function outcomeSentence({
       'Some of what Discord has was not added, because its category was removed or renamed here. Sync again to look for it.'
     )
   }
-  if (withheld > 0) {
-    sentences.push('Some private channels in Discord were left out.')
-  }
+  sentences.push(...notListed.map(notListedSentence))
   return sentences.length > 0
     ? sentences.join(' ')
     : 'Nothing to add here or on Discord. A sync leaves out channels private to one person and other courses’ categories.'

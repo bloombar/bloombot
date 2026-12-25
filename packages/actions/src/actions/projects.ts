@@ -432,10 +432,14 @@ export const duplicateProjectAction: Action<
             discordEnabled: source.discordEnabled,
             categories: source.categories.map((category) => ({
               name: category.name,
-              channels: category.channels.map((channel) => ({
-                name: channel.name,
-                adminsOnly: channel.adminsOnly,
-              })),
+              // SRV-16 — a private channel is this term's people, not
+              // part of the course being rolled forward.
+              channels: category.channels
+                .filter((channel) => !channel.private)
+                .map((channel) => ({
+                  name: channel.name,
+                  adminsOnly: channel.adminsOnly,
+                })),
             })),
           },
           tx

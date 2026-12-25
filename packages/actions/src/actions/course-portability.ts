@@ -122,6 +122,13 @@ export const exportCourseAction: Action<
       attachments: attachments.length,
       discordServer: entity.discordServerId !== null,
     }
+    // SRV-16/PORT-2 — a private channel's name can identify people, so only
+    // the number of them is recorded (PORT-3). Left out when zero, so such a
+    // file stays readable by a build from before the field.
+    const privateChannels = entity.categories
+      .flatMap((category) => category.channels)
+      .filter((channel) => channel.private).length
+    if (privateChannels > 0) notCarried.privateChannels = privateChannels
     const file: CourseExportFile = {
       bloombotCourseExport: COURSE_EXPORT_VERSION,
       kind: COURSE_EXPORT_KIND,
@@ -146,10 +153,12 @@ export const exportCourseAction: Action<
         discordEnabled: entity.discordEnabled,
         categories: entity.categories.map((category) => ({
           name: category.name,
-          channels: category.channels.map((channel) => ({
-            name: channel.name,
-            adminsOnly: channel.adminsOnly,
-          })),
+          channels: category.channels
+            .filter((channel) => !channel.private)
+            .map((channel) => ({
+              name: channel.name,
+              adminsOnly: channel.adminsOnly,
+            })),
         })),
         websites: websites.map((source) => source.domain),
       },

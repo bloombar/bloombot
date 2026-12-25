@@ -1,8 +1,9 @@
 /**
- * The name of a student category (CFG-4's "several numbered `… - STUDENTS NN`
- * categories"), in one place: roster import finds its categories by it, and
- * the Discord sync (SRV-14) never imports from one, since the channels inside
- * are named after students.
+ * The names of numbered categories, in one place. Student categories (CFG-4's
+ * "several numbered `… - STUDENTS NN` categories"): roster import finds its
+ * categories by it, and the Discord sync (SRV-14) never imports from one,
+ * since the channels inside are named after students. Team categories
+ * (`… - TEAMS NN`): the sync imports their channels as private (SRV-16).
  */
 
 /**
@@ -17,6 +18,14 @@
 const STUDENT_CATEGORY_SUFFIX = /students[\s-]*(\d+)\s*$/i
 export function studentCategoryNumber(name: string): number | undefined {
   const match = STUDENT_CATEGORY_SUFFIX.exec(name.trim())
+  if (!match?.[1]) return undefined
+  return Number(match[1])
+}
+
+/** SRV-16 — the same tolerant pattern as above, for a `… - TEAMS NN` category. */
+const TEAM_CATEGORY_SUFFIX = /teams[\s-]*(\d+)\s*$/i
+export function teamCategoryNumber(name: string): number | undefined {
+  const match = TEAM_CATEGORY_SUFFIX.exec(name.trim())
   if (!match?.[1]) return undefined
   return Number(match[1])
 }

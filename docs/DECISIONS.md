@@ -14953,3 +14953,40 @@ A sync (or scaffold) of such a course tried to add a 51st, and failed with a bar
   its Delete button again.
 - **Accepted:** with several workers, a sync or roster import already running could re-create channels, and only
   the editor knows a sync is running.
+
+---
+
+## D-159 — SRV-16: team channels are imported as private, student channels only counted
+
+**Problem.** A course listing `… STUDENTS NN` and `… TEAMS NN` categories with no channels got none of them from
+a sync, with nothing saying why. SRV-14 left out every channel naming a member, and everything in a category
+holding a recorded one.
+
+**Choice.**
+
+- **Private is a stored flag** (`course_channels.is_private`), meaning never created on Discord. Without it a
+  listed team channel deleted in Discord would be recreated with the category's access, open to the class.
+- **The rules apply only to listed categories.** Unlisted ones behave as under D-156.
+- **Team categories** are recognised by name, as student ones are. A channel on record is one student's and is
+  counted; any other is imported, private if it names anyone, or is admins-only beside one that does.
+- **Elsewhere, two named members make a channel private**; one does not, since it may be a student's own.
+- **Counts, per listed category, never names.** They live in the job result only.
+- **The flag only ever goes on through a save.** `courses.save` carries no channel ids, so `updateCourse` keeps a
+  stored private channel private when the input names it in the same category, or in a renamed one, or (when the
+  input says nothing at all) renames it in place in a list of unchanged length. An explicit `false` does not clear
+  it: a client filling in defaults must not. Remove it, save, and add it again. The editor always sends the flag.
+- **A category listing only private channels declares `temp`**, as a bare one does: with none of them on Discord
+  it would otherwise be empty and hidden. Scaffold reports the skipped names in `privateNotCreated`.
+- **Copies leave private channels out**: project duplication and course export. An export records only their
+  number, in an optional `notCarried.privateChannels` written only when above zero, so the format version is
+  unchanged and a file without private channels reads in older builds. One with them is refused by a build from
+  before the field (its schema is strict).
+- **The private reading of `adminsOnly` is kept** as Discord reports it, though nothing shows or applies it.
+
+**Not covered.**
+
+- A rename by a client that says nothing, combined with adding or removing rows in the same category (or renaming
+  the category too), loses the flag.
+- A channel already listed before this as ordinary stays ordinary.
+- Outside a student or team category, a student's own channel with no record that also names a second person (a
+  tutor added by name) is imported by name.

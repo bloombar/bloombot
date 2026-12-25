@@ -82,7 +82,7 @@ const FOUND = {
   courseId: 'course-1',
   guildId: 'guild-1',
   created: { categories: 0, channels: 0 },
-  withheld: 0,
+  notListed: [],
   categories: [
     { name: 'Week 1', channels: [{ name: 'office', adminsOnly: true }] },
     { name: 'Week 2', channels: [{ name: 'reading', adminsOnly: false }] },
@@ -219,17 +219,87 @@ describe('CourseEditor: Sync with Discord (WEB-84)', () => {
     expect(saveButton()).toBeDisabled()
   })
 
-  it('says private channels were left out, not that both sides agree', async () => {
+  it("gives each category's count of channels left out, not that both sides agree (WEB-86)", async () => {
     await open()
     mocks.getJobStatus.mockResolvedValue(
-      job('succeeded', { ...FOUND, categories: [], withheld: 2 })
+      job('succeeded', {
+        ...FOUND,
+        categories: [],
+        notListed: [
+          { category: 'Week 1', count: 1, kind: 'private' },
+          { category: 'Web - STUDENTS 01', count: 38, kind: 'student' },
+        ],
+      })
     )
     fireEvent.click(button())
 
     expect(
-      await screen.findByText('Some private channels in Discord were left out.')
+      await screen.findByText(
+        '“Week 1”: 1 private channel in Discord, not listed. “Web - STUDENTS 01”: 38 private student channels in Discord, not listed.'
+      )
     ).toBeInTheDocument()
     expect(screen.queryByText(/Nothing to add/)).not.toBeInTheDocument()
+  })
+
+  it('marks a private row, offers it no admins-only control, and saves it as private (WEB-86)', async () => {
+    mocks.saveCourse.mockResolvedValue(COURSE)
+    await open()
+    await startSync()
+    mocks.getJobStatus.mockResolvedValue(
+      job('succeeded', {
+        ...FOUND,
+        categories: [
+          {
+            name: 'Week 1',
+            channels: [{ name: 'team-a', adminsOnly: true, private: true }],
+          },
+        ],
+      })
+    )
+    await waitFor(() => expect(channelNames()).toEqual(['general', 'team-a']))
+    // The ordinary row keeps its control; the private one has a marker instead.
+    expect(screen.getAllByLabelText('Admins only')).toHaveLength(1)
+    expect(
+      screen.getByText(/Bloombot will not create this channel on Discord/)
+    ).toBeInTheDocument()
+
+    fireEvent.change(screen.getAllByLabelText('Channel name')[1]!, {
+      target: { value: 'team-renamed' },
+    })
+    fireEvent.click(saveButton())
+    await waitFor(() => expect(mocks.saveCourse).toHaveBeenCalled())
+    expect(mocks.saveCourse.mock.calls[0]![1].categories[0].channels).toEqual([
+      { name: 'general', adminsOnly: false, private: false },
+      { name: 'team-renamed', adminsOnly: true, private: true },
+    ])
+  })
+
+  it('keeps a loaded private channel private through a save (WEB-86)', async () => {
+    const loaded = {
+      ...COURSE,
+      categories: [
+        {
+          id: 'cat-1',
+          name: 'Week 1',
+          channels: [
+            { id: 'chan-1', name: 'team-a', adminsOnly: false, private: true },
+          ],
+        },
+      ],
+    }
+    mocks.getCourse.mockResolvedValue(loaded)
+    mocks.saveCourse.mockResolvedValue(loaded)
+    await open()
+    expect(screen.queryByLabelText('Admins only')).not.toBeInTheDocument()
+    expect(saveButton()).toBeDisabled()
+    fireEvent.change(screen.getByLabelText('Category name'), {
+      target: { value: 'Week one' },
+    })
+    fireEvent.click(saveButton())
+    await waitFor(() => expect(mocks.saveCourse).toHaveBeenCalled())
+    expect(mocks.saveCourse.mock.calls[0]![1].categories[0].channels).toEqual([
+      { name: 'team-a', adminsOnly: false, private: true },
+    ])
   })
 
   it('does not sync over unsaved changes unless they are saved first', async () => {

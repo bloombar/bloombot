@@ -35,6 +35,60 @@ afterEach(() => {
 })
 
 describe('projects.duplicate', () => {
+  it('leaves private channels out of the copies (SRV-16)', async () => {
+    testDb = createTestDatabase()
+    const { organizationId, projectId } = seedOrganizationWithProject(
+      testDb.db,
+      'Fall 2026'
+    )
+    const source = courses.createCourse(
+      organizationId,
+      {
+        projectId,
+        title: 'Web Design',
+        enabled: false,
+        adminsRole: null,
+        studentsRole: null,
+        categories: [
+          {
+            name: 'TEAMS 01',
+            channels: [
+              { name: 'team-ada', adminsOnly: false, private: true },
+              { name: 'lounge', adminsOnly: false },
+            ],
+          },
+          {
+            name: 'TEAMS 02',
+            channels: [{ name: 'team-bo', adminsOnly: false, private: true }],
+          },
+        ],
+      },
+      testDb.db
+    )
+    if (!source.ok) throw new Error('setup failed: unexpected conflict')
+
+    const result = await dispatch(
+      duplicateProjectAction,
+      { projectId, name: 'Spring 2027' },
+      { organizationId, db: testDb.db }
+    )
+
+    const [copy] = courses.listCourses(organizationId, testDb.db, {
+      projectId: result.project.id,
+    })
+    expect(
+      courses
+        .getCourse(organizationId, copy!.id, testDb.db)!
+        .categories.map((category) => [
+          category.name,
+          category.channels.map((channel) => channel.name),
+        ])
+    ).toEqual([
+      ['TEAMS 01', ['lounge']],
+      ['TEAMS 02', []],
+    ])
+  })
+
   it("brings a project's courses, categories, channels, instructions and settings into the new project", async () => {
     testDb = createTestDatabase()
     const { organizationId, projectId } = seedOrganizationWithProject(

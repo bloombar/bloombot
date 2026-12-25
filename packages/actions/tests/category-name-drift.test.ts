@@ -12,7 +12,10 @@
 
 import { describe, expect, it } from 'vitest'
 
-import { normalizeCategoryName as dbNormalizeCategoryName } from '@bloombot/db'
+import {
+  normalizeCategoryName as dbNormalizeCategoryName,
+  normalizeChannelName as dbNormalizeChannelName,
+} from '@bloombot/db'
 import { normalizeChannelName as discordNormalizeChannelName } from '@bloombot/discord-rest'
 import {
   normalizeCategoryName as schemasNormalizeCategoryName,
@@ -50,6 +53,9 @@ describe('normalizeChannelName: @bloombot/discord-rest and @bloombot/schemas agr
     '',
   ])('normalizes %j identically', (input) => {
     expect(schemasNormalizeChannelName(input)).toBe(
+      discordNormalizeChannelName(input)
+    )
+    expect(dbNormalizeChannelName(input)).toBe(
       discordNormalizeChannelName(input)
     )
   })

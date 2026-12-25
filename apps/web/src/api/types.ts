@@ -250,6 +250,8 @@ export interface CourseChannel {
   id: string
   name: string
   adminsOnly: boolean
+  /** SRV-16 — never created on Discord. */
+  private?: boolean
 }
 
 /** CFG-4: a Discord category belonging to a course, with its channels in declared order. */
@@ -319,6 +321,8 @@ export interface Course extends CourseSummary {
  */
 export interface CourseExportNotCarried {
   vectorStore: boolean
+  /** SRV-16 — absent when none were left out. */
+  privateChannels?: number
   storedPrompt: boolean
   attachments: number
   discordServer: boolean
@@ -502,10 +506,14 @@ export interface DiscordSyncResult {
   created: { categories: number; channels: number }
   categories: {
     name: string
-    channels: { name: string; adminsOnly: boolean }[]
+    channels: { name: string; adminsOnly: boolean; private?: boolean }[]
   }[]
-  /** Private channels left out; a count only. */
-  withheld: number
+  /** SRV-16 — channels of listed categories left out; counts, never names. */
+  notListed: {
+    category: string
+    count: number
+    kind: 'student' | 'private'
+  }[]
 }
 
 /**
@@ -831,7 +839,7 @@ export interface AdminCoursesResponse {
 /** ADMIN-6 — a Discord category a course routes on, as `GET /admin/courses/:courseId` reads it back: names only, mirroring `apps/api`'s own `AdminCourseCategory` by hand. */
 export interface AdminCourseCategory {
   name: string
-  channels: { name: string; adminsOnly: boolean }[]
+  channels: { name: string; adminsOnly: boolean; private?: boolean }[]
 }
 
 /** ADMIN-6 — one of a course's knowledge files, metadata only — mirrors `apps/api`'s own `AdminCourseAttachment` by hand (`routes/admin.ts`'s own doc comment on why never `contentType`, `providerFileId` or `failureReason`). */

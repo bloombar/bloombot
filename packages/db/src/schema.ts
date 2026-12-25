@@ -458,7 +458,8 @@ export const courseCategories = sqliteTable('course_categories', {
 // CFG-4 — a channel inside a category. `adminsOnly` mirrors the YAML's
 // `admins_only` flag; `ordering` is the channel list's declared order,
 // carried the same way `courseCategories.ordering` carries the category
-// list's.
+// list's. SRV-16 — `private` marks a channel a Discord sync imported as
+// belonging to particular people: it is never created on Discord.
 export const courseChannels = sqliteTable('course_channels', {
   id: text('id').primaryKey(),
   organizationId: text('organization_id')
@@ -469,6 +470,7 @@ export const courseChannels = sqliteTable('course_channels', {
     .references(() => courseCategories.id),
   name: text('name').notNull(),
   adminsOnly: integer('admins_only', { mode: 'boolean' }).notNull(),
+  private: integer('is_private', { mode: 'boolean' }).notNull().default(false),
   ordering: integer('ordering').notNull(),
   createdAt: integer('created_at').notNull(),
 })

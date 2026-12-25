@@ -348,13 +348,16 @@ function moreOpenThanRecorded(
 ): boolean {
   const wanted = recordedOverwrites(recorded, ids).overwrites
   if (wanted.length === 0) return false
-  // What the roles will have once a waiting change has moved their access.
-  const there = afterMove(existing, ids)
+  // Both as the roles stand and as a waiting change would leave them: Discord
+  // may refuse the move, or SRV-17 may leave this category alone.
+  const states = [existing, afterMove(existing, ids)]
   return [ids.guildId, ids.adminsRoleId, ids.studentsRoleId].some((id) => {
     if (!id) return false
     const then = allowedTo(id, ids.guildId, roles, wanted)
-    return [...allowedTo(id, ids.guildId, roles, there)].some(
-      (name) => !then.has(name)
+    return states.some((there) =>
+      [...allowedTo(id, ids.guildId, roles, there)].some(
+        (name) => !then.has(name)
+      )
     )
   })
 }

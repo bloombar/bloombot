@@ -79,6 +79,48 @@ function save(id: string, categories: courses.NewCourseCategory[]) {
   return result.course
 }
 
+describe('a partial channel record under its category (SRV-18)', () => {
+  const view = { allow: ['view_channel'], deny: [] }
+  const hidden = { allow: [], deny: ['view_channel'] }
+  const noPosting = { allow: [], deny: ['send_messages'] }
+  const stored = (adminsOnly: boolean, category: schema.StoredPermissions) => {
+    const result = courses.createCourse(
+      organizationId,
+      input([
+        {
+          name: 'Web',
+          permissions: category,
+          channels: [
+            {
+              name: 'news',
+              adminsOnly,
+              permissions: { admins: noPosting, students: noPosting },
+            },
+          ],
+        },
+      ]),
+      testDb.db
+    )
+    if (!result.ok) throw new Error(result.conflict.message)
+    return result.course.categories[0]?.channels[0]?.permissions
+  }
+
+  it('takes the category’s view deny where its own entry says nothing of viewing', () => {
+    expect(stored(false, { everyone: view, students: hidden })).toEqual({
+      everyone: view,
+      admins: noPosting,
+      students: { allow: [], deny: ['send_messages', 'view_channel'] },
+    })
+  })
+
+  it('leaves an admins-only channel’s record as it is', () => {
+    expect(stored(true, { everyone: view, students: hidden })).toEqual({
+      admins: noPosting,
+      students: noPosting,
+    })
+  })
+})
+
 describe('recorded permissions on a whole-list save', () => {
   it('keeps them for the same row when the save omits them or says otherwise', () => {
     const course = seed()

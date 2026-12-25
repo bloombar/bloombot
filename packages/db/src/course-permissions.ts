@@ -95,12 +95,20 @@ export function inheritingCategory(
     if (!mine) {
       filled[subject] = theirs
     } else if (
-      theirs.allow.includes('view_channel') &&
+      !mine.allow.includes('view_channel') &&
       !mine.deny.includes('view_channel')
     ) {
-      filled[subject] = {
-        allow: [...new Set(['view_channel', ...mine.allow])],
-        deny: mine.deny,
+      // Its own entry says nothing of viewing, so the category's answer holds.
+      if (theirs.allow.includes('view_channel')) {
+        filled[subject] = {
+          allow: ['view_channel', ...mine.allow],
+          deny: mine.deny,
+        }
+      } else if (theirs.deny.includes('view_channel')) {
+        filled[subject] = {
+          allow: mine.allow,
+          deny: [...mine.deny, 'view_channel'],
+        }
       }
     }
   }

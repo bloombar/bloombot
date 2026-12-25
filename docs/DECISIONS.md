@@ -15139,7 +15139,8 @@ could read but not post in came back writable.
 - **A synced channel in a category already there** takes the category's record as its own overwrites when that
   category lets `@everyone`, admins or students do anything the record would not; otherwise it inherits. A file
   writes a synced channel as no permissions at all, so a channel with no record is treated the same way. Existing
-  categories and channels are still never edited.
+  categories and channels are still never edited. A channel given its category's record does not carry other
+  roles' access (a TA role, say).
 - **With a change of role waiting (D-160).** A role is marked as used before any create grants it. Where the move
   leaves a channel or category as it was, an old role still has an overwrite, so that sync keeps the stored value.
   Once the change is forgotten, a later sync records what the new role has and counts the old one as another role.
@@ -15147,9 +15148,10 @@ could read but not post in came back writable.
   closed for that role.
 - **The existing-category rule leaves two things alone:** an admins-only channel, which with no record gets the
   usual admins-only overwrites (with one, the admins role can always view it), and SRV-4's `temp` placeholder. It
-  compares what the roles will hold once a waiting role change has moved their access.
+  compares what the roles hold now and what they will hold once a waiting role change has moved their access; more
+  open in either counts, since Discord may refuse the move or SRV-17 leave a shared category alone.
 - **A record silent on `@everyone` is completed when stored** (import or save), from its category's: the entries it
-  lacks, and the category's view for those it has unless they deny view. A sync's record always speaks of
+  lacks, and the category's view, allow or deny, for those it has that say nothing of viewing. A sync's record always speaks of
   `@everyone`, so passes unchanged. Where neither does, it stays as written and is counted as open.
 - **A frozen row takes the admins' entry as just seen**, allows included, so that denies moved to `@everyone` for
   an unnamed students role do not leave a later copy read-only for the admins.

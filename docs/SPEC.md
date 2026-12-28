@@ -1650,6 +1650,28 @@ Renaming by row id keeps them, and duplicating a course or project copies them. 
 rows have permissions, other than the usual ones, that will be used if Bloombot has to create them. It offers
 no way to edit them.
 
+#### SRV-19 A sync recognizes a role renamed in Discord
+
+A course stores the Discord id of its admins and students roles beside their names, recorded when a job uses the
+role (SRV-17) and has found or made it in the server. The id belongs to the saved name and server: a save that
+changes the name (other than by case or surrounding space), or a change of server, forgets it. A new, duplicated
+or imported course has none, nor has a course until a job has run after this shipped.
+
+Before it resolves or creates any role, a sync, a scaffold and roster import look up each stored id. If that role
+is still in the server under another name, and no role there has the saved name, the role was renamed: the course
+takes the new name, and no role is created. This is not a change of role: nothing is moved, the replaced name is
+not remembered as an old one, and changes already waiting (SRV-17) go on waiting. It is stored only if the name, id and server
+are still those the job read; otherwise the job fails and is retried.
+
+If another role in the server has the saved name, the saved name is kept and that role is used, as before, and the
+result says so. If the new name cannot be the course's, because a save of it would be refused (its other role or
+another course has it) or because another role in the server also has it, the job fails without retrying, before it
+creates anything, and says which name and why. A role whose id is no longer in the server was deleted, and is
+found or created by name as before.
+
+The result names each role renamed, with its earlier and new name. Nothing changes until a job runs: until then
+the bot goes by the saved name. An old role of a waiting change (SRV-17) is still known only by name.
+
 
 ### 22. Roster Import on the Platform
 
@@ -4109,3 +4131,26 @@ the old role may still have access there, and how many recorded student channels
 admins-only channels, and which categories, were left unchanged for the students role, and why. It does not say
 there was nothing to add. A sync with nothing to report says what a sync leaves out, channels Bloombot cannot
 see among them.
+
+#### WEB-88 The course editor shows a role name taken from Discord
+
+When a sync takes a renamed role's new name (SRV-19), the role field shows it without a reload and without
+counting as an unsaved change, and the status line gives the earlier and new names. If the person had edited that
+field meanwhile, their text stays, as an unsaved change. When the saved name was kept because another role has it,
+the status line says which role is used, what the earlier one is now called, and that entering that name switches
+to it.
+
+#### WEB-89 Saving a change Discord does not have yet asks whether to sync too
+
+Saving an existing course asks whether to save only or to save and sync, when the save holds a change a sync
+(SRV-14, SRV-17) would carry to Discord: a new or renamed category or channel, a changed admins or students role
+that is not empty, or Discord turned on or its server changed for a course with a category. Cancelling saves
+nothing and keeps the edits. Saving only leaves Discord as it is. Saving and syncing starts the sync once the save
+has succeeded, and not if it is refused.
+
+It does not ask about changes a sync would not carry: a removal, an admins-only setting on an existing channel, a
+private channel, a setting unrelated to Discord, or rows a sync just brought from Discord. Nor does it ask when a sync could not run after the
+save: Discord is off, no one connected server can be told, or a sync or a Discord deletion is unfinished. The
+dialog says that a renamed category or channel is created under its new name and the old one stays in Discord,
+when there is one. Saving from the prompt for leaving a tab (WEB-38) asks the same, and cancelling stays on the
+tab. The sync button's own "Save and sync" does not ask again.

@@ -198,7 +198,12 @@ import {
   type UnresolvedRoleEntry,
 } from '@bloombot/discord-rest'
 
-import { recordRoleUse, refuseSwappedRoles } from './role-changes.js'
+import {
+  reconcileRenamedRoles,
+  recordRoleUse,
+  refuseSwappedRoles,
+  type RoleNameReport,
+} from './role-changes.js'
 import { studentCategoryNumber } from './student-categories.js'
 
 type CourseWithCategories = NonNullable<ReturnType<typeof courses.getCourse>>
@@ -376,7 +381,7 @@ export interface InvitationAcceptedEntry {
 }
 
 /** ROST-9..12's own report — what `@bloombot/actions`' `jobs.get` read action hands back once an import job succeeds. */
-export interface RosterImportReport {
+export interface RosterImportReport extends RoleNameReport {
   courseId: string
   // TEN-11 — `null` for a course with no Discord: there is no guild.
   guildId: string | null
@@ -1480,7 +1485,7 @@ export function createRosterImportHandler(
   ): Promise<RosterImportReport> => {
     const payload = parsePayload(rawPayload)
 
-    const course: CourseWithCategories | undefined = courses.getCourse(
+    let course: CourseWithCategories | undefined = courses.getCourse(
       context.organizationId,
       payload.courseId,
       context.db
@@ -1500,6 +1505,13 @@ export function createRosterImportHandler(
     const createStudentCategories = payload.createStudentCategories ?? false
     const studentCategoryBaseName =
       payload.studentCategoryBaseName ?? `${course.title} - STUDENTS`
+
+    // SRV-19 — read with the course (`reconcileRenamedRoles`).
+    const roleIds = courses.getRoleIds(
+      context.organizationId,
+      course.id,
+      context.db
+    )
 
     // TEN-11 / ROST-21 — a course with no Discord never sees a Discord
     // handle, so a row is an invitation for its email address, not a person
@@ -1535,8 +1547,6 @@ export function createRosterImportHandler(
       )
     }
     const guildId = serverResolution.binding.serverId
-    // SRV-17 — this run grants the admins role on student channels.
-    refuseSwappedRoles(course, 'roster.import')
 
     const { rows, parseErrors } = parseRosterRows(payload.csvText)
 
@@ -1545,6 +1555,18 @@ export function createRosterImportHandler(
       deps.discordRestClient.listGuildRoles(deps.botToken, guildId),
       deps.discordRestClient.listGuildMembers(deps.botToken, guildId),
     ])
+
+    // SRV-19 — before the admins role is found or made.
+    const reconciled = reconcileRenamedRoles(
+      course,
+      roleIds,
+      roles,
+      context,
+      'roster.import'
+    )
+    course = reconciled.course
+    // SRV-17 — this run grants the admins role on student channels.
+    refuseSwappedRoles(course, 'roster.import')
 
     // SRV-10: a role named in the config but absent from the guild is
     // created, not skipped — with an empty permission bitfield of its own
@@ -1602,7 +1624,7 @@ export function createRosterImportHandler(
     }
     // SRV-17 — recorded before any write below can grant it.
     if (adminsRoleId !== undefined) {
-      recordRoleUse(course, 'admins', context, 'roster.import')
+      recordRoleUse(course, 'admins', adminsRoleId, context, 'roster.import')
     }
 
     const categoryStates = loadStudentCategoryStates(
@@ -1925,6 +1947,7 @@ export function createRosterImportHandler(
       categoriesCreated,
       categoriesFailed,
       categoriesPermissionsNotRepaired,
+      ...reconciled.report,
     }
 
     // Round 3's "cheap one": every row's own handle resolution, computed

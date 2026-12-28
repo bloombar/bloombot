@@ -162,6 +162,7 @@ import { DiscordDeletionStatus } from '../components/DiscordDeletionStatus.js'
 import {
   DiscordSyncButton,
   DiscordSyncStatus,
+  type CourseAfterSync,
 } from '../components/DiscordSync.js'
 import { Button } from '../components/Button.js'
 import { CourseAttachments } from '../components/CourseAttachments.js'
@@ -1053,6 +1054,9 @@ export function CourseEditor({
     ReturnType<typeof pendingRoleChanges>
   >([])
 
+  // SRV-19/WEB-88 — what the status line judges a renamed role by.
+  const [courseReread, setCourseReread] = useState<CourseAfterSync>(undefined)
+
   /**
    * After a sync, or a job that may have renamed a role, the course is read
    * again rather than trust the job's answer, which a save made since may have
@@ -1065,6 +1069,7 @@ export function CourseEditor({
     getCourse(organizationId, courseId).then(
       (course) => {
         if (!isCurrentVisit()) return
+        setCourseReread(course)
         setRoleChanges(pendingRoleChanges(course))
         setForm((current) =>
           withRoleNames(
@@ -1082,7 +1087,9 @@ export function CourseEditor({
         )
       },
       // The form stays as it was; reloading the page reads it again.
-      () => undefined
+      () => {
+        if (isCurrentVisit()) setCourseReread('failed')
+      }
     )
   }
 
@@ -1099,6 +1106,7 @@ export function CourseEditor({
       unconfirmedDeletion !== undefined,
     onFailed: rereadCourse,
     apply: (result, asked) => {
+      setCourseReread(undefined)
       rereadCourse()
       const merge = (categories: EditableCategory[]) =>
         mergeDiscordStructure(categories, asked, foundInDiscord(result), newKey)
@@ -2354,6 +2362,7 @@ export function CourseEditor({
         running={sync.running}
         stillQueued={sync.stillQueued}
         outcome={sync.outcome}
+        course={courseReread}
         failure={sync.failure}
         error={sync.error}
       />

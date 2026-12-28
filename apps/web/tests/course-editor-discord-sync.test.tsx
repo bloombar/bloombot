@@ -20,6 +20,8 @@ const mocks = vi.hoisted(() => ({
   syncCourseDiscord: vi.fn(),
   deleteDiscordChannel: vi.fn(),
   scaffoldCourseDiscord: vi.fn(),
+  importRoster: vi.fn(),
+  listRosterAcknowledgements: vi.fn(),
 }))
 
 vi.mock('../src/api/client.js', async () => ({
@@ -111,13 +113,16 @@ afterEach(() => {
   vi.resetAllMocks()
 })
 
-const editor = (courseId: string | undefined) => (
+const editor = (
+  courseId: string | undefined,
+  tab: 'discord' | 'roster' = 'discord'
+) => (
   <CourseEditor
     navigate={vi.fn()}
     organizationId="org-1"
     project={PROJECT}
     courseId={courseId}
-    tab="discord"
+    tab={tab}
     onSaved={vi.fn()}
     onOpenChat={vi.fn()}
     onCancel={vi.fn()}
@@ -1032,5 +1037,56 @@ describe('CourseEditor: a role renamed in Discord (SRV-19, WEB-88)', () => {
 
     await waitFor(() => expect(adminsField().value).toBe('crew'))
     expect(saveButton()).toBeDisabled()
+  })
+
+  it('says the old name was put back, and what to do before the next sync', async () => {
+    await open()
+    await startSync()
+    // The course as a save during the sync left it.
+    end(job('succeeded', renamed), COURSE)
+
+    expect(
+      await screen.findByText(
+        'The admins role “admins” was renamed “crew” in Discord, but the course still has “admins”: a save made during the sync put it back. Enter “crew” as the admins role and save before the next sync; otherwise the sync moves access to a new role named “admins”.'
+      )
+    ).toBeInTheDocument()
+    expect(screen.queryByText(/now uses that name/)).not.toBeInTheDocument()
+  })
+
+  it('says to reload when the course could not be read again', async () => {
+    await open()
+    await startSync()
+    mocks.getCourse.mockRejectedValue(new ApiError(500, { error: 'boom' }))
+    mocks.getJobStatus.mockResolvedValue(job('succeeded', renamed))
+
+    expect(
+      await screen.findByText(
+        'The admins role “admins” was renamed “crew” in Discord, but the course could not be read again. Reload the page before saving.'
+      )
+    ).toBeInTheDocument()
+    expect(screen.queryByText(/now uses that name/)).not.toBeInTheDocument()
+  })
+
+  it('shows a name a roster import took', async () => {
+    mocks.listRosterAcknowledgements.mockResolvedValue([])
+    mocks.importRoster.mockResolvedValue({ jobId: 'job-1' })
+    renderWithModal(editor('course-1', 'roster'))
+    const drop = await screen.findByRole('button', { name: /Roster CSV/ })
+    end(job('succeeded', {}))
+    fireEvent.drop(drop, {
+      dataTransfer: {
+        files: [new File(['First,Last,Email,Discord,GitHub\n'], 'r.csv')],
+        types: ['Files'],
+      },
+    })
+    fireEvent.click(
+      screen.getByRole('checkbox', { name: /Uploading my students' names/ })
+    )
+    fireEvent.click(screen.getByRole('button', { name: 'Import roster' }))
+
+    // Read once on opening, and again when the import finished.
+    await waitFor(() => expect(mocks.getCourse).toHaveBeenCalledTimes(2))
+    fireEvent.click(screen.getByRole('tab', { name: 'Discord' }))
+    await waitFor(() => expect(adminsField().value).toBe('crew'))
   })
 })

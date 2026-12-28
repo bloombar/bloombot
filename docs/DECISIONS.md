@@ -15202,17 +15202,29 @@ and the behaviour of a synced channel have been checked against the fake Discord
   roster import, before any role is resolved. A sync with a waiting role change also runs it before its own
   earlier check.
 - **All new names are stored together or none** (`courses.adoptRoleNames`), with the checks a save makes.
-- **Exchanged names fail the job.** If a role's name is now held by the Discord role the course used for the
-  *other* one, "keep the saved name and use that role" would give one group the other's access. This covers two
-  names exchanged, and one role taking the other's earlier name. Following the ids was the alternative; failing
-  changes nothing and says what to rename.
+- **Every id a role was used with is remembered**, in two JSON columns, `admins_used_role_ids` and
+  `students_used_role_ids`, added by the same unshipped migration (0046) and kept off reads like the ids. The single
+  id is forgotten by a save that renames the role, which is what let exchanged names pass after one more save. A
+  table of role history was the alternative; two short lists on the row are written in the same transactions as the
+  id and the waiting names.
+- **A Discord role remembered for one role is never the other's.** Checked in the reconcile step, so the sync,
+  scaffold and roster import share it, and again where an id is recorded or a new name stored. It fails when such a
+  role is called by the other role's saved name, a waiting old name, or a new name about to be taken: two names
+  exchanged, whichever id is still stored. Following the ids was the alternative; failing changes nothing and says
+  what to rename.
+- **A return to an earlier name keeps the ids**, though it drops that name from the waiting ones: the role still
+  has the access it was given, so forgetting it would let the other role take it over. Only an applied change (down
+  to the id then in use), a change of server or Discord turned off forgets. A cleared role keeps all its ids; if its
+  waiting names were settled while it was cleared, only the server or Discord setting forgets them.
 - **A new name the other role had, while that change waits, is refused** like the other conflicts. Storing it
   would leave the course in the state SRV-17 refuses, with advice that could no longer work.
 - **Reports survive a retry** in the job's payload (`roleNames`).
 - **The editor re-reads the course** after a sync, failed ones included, and after a scaffold or roster import
   started from it, since any of them may have stored a new name. A field is changed only if not edited.
+  The status line says the course uses a new name only when the course read again has it.
 
 **Not covered.** An editor already open while a job run from elsewhere takes a new name still holds the old one,
-and saving it is an ordinary change of role (SRV-17). So is a save that lands after the job stored the new name.
-A job that fails after storing a new name does not list it in a result; the course shows it.
-
+and saving it is an ordinary change of role (SRV-17). So is a save that lands after the job stored the new name; the
+editor that started the sync says so (WEB-88). A role no job has recorded, on a course not run since this shipped
+for one, cannot be recognized. A job that fails after storing a new name does not list it in a result; the course
+shows it.

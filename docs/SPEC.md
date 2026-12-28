@@ -1660,19 +1660,28 @@ or imported course has none, nor has a course until a job has run after this shi
 Before it resolves or creates any role, a sync, a scaffold and roster import look up each stored id. If that role
 is still in the server under another name, and no role there has the saved name, the role was renamed: the course
 takes the new name, and no role is created. This is not a change of role: nothing is moved, the replaced name is
-not remembered as an old one, and changes already waiting (SRV-17) go on waiting. It is stored only if the name, id and server
-are still those the job read; otherwise the job fails and is retried.
+not remembered as an old one, and changes already waiting (SRV-17) go on waiting. It is stored only if the name, id
+and server are still those the job read; otherwise the job fails and is retried.
 
-If another role in the server has the saved name, the saved name is kept and that role is used, as before, and the
-result says so; but if a role's name is held by the Discord role stored for the course's other role (the two names
-exchanged, say), using it would give one group the other's access, and the job fails as below. If the new name cannot
-be the course's, because a save of it would be refused (its other role or another course has it), because the other
-role had it before a change still waiting (SRV-17), or because another role in the server also has it, the job fails
-without retrying, before it creates anything, and says which name and why. A role whose id is no longer in the server
-was deleted, and is found or created by name as before.
+The course also remembers every id each role has been used with, which a change of name does not forget. They are
+forgotten when that role's change has been applied (down to the id in use then), when the server changes, and when
+Discord is turned off. A cleared role keeps them.
+
+No job may resolve or take as one role a Discord role remembered for the other. If such a role is called by the
+other role's saved name, one of its old names still waiting, or a new name about to be taken for it (the two names
+exchanged, say, whichever id is still stored), the job fails without retrying and changes no access. The message
+names each role to rename in Discord, and putting the names back is one way to lift it.
+
+Otherwise, if another role in the server has the saved name, the saved name is kept and that role is used, as
+before, and the result says so. If the new name cannot be the course's, because a save of it would be refused (its
+other role or another course has it), because the other role had it before a change still waiting (SRV-17), or
+because another role in the server also has it, the job fails without retrying, before it creates anything, and
+says which name and why. A role whose id is no longer in the server was deleted, and is found or created by name
+as before.
 
 The result names each role renamed, with its earlier and new name. Nothing changes until a job runs: until then
-the bot goes by the saved name. An old role of a waiting change (SRV-17) is still known only by name.
+the bot goes by the saved name. An old role of a waiting change (SRV-17) is still found only by name. A role no
+job has recorded cannot be told apart from any other.
 
 
 ### 22. Roster Import on the Platform
@@ -4137,10 +4146,13 @@ see among them.
 #### WEB-88 The course editor shows a role name taken from Discord
 
 When a sync takes a renamed role's new name (SRV-19), the role field shows it without a reload and without
-counting as an unsaved change, and the status line gives the earlier and new names. If the person had edited that
-field meanwhile, their text stays, as an unsaved change. When the saved name was kept because another role has it,
-the status line says which role is used, what the earlier one is now called, and that entering that name switches
-to it.
+counting as an unsaved change, and the status line gives the earlier and new names. It says the course now uses the
+new name only if the course, read again, has it. If the course has the earlier one, a save made during the sync
+having put it back, it says to enter the new name and save before the next sync, since that sync would otherwise
+move access to a new role of the earlier name. If the course cannot be read again, it says to reload the page
+before saving. If the person had edited that field meanwhile, their text stays, as an unsaved change. When the
+saved name was kept because another role has it, the status line says which role is used, what the earlier one is
+now called, and that entering that name switches to it.
 
 #### WEB-89 Saving a change Discord does not have yet asks whether to sync too
 

@@ -5440,11 +5440,14 @@
   title: The course editor shows a role name taken from Discord
   full: When a sync takes a renamed role's new name (SRV-19), the role field shows
     it without a reload and without counting as an unsaved change, and the
-    status line gives the earlier and new names. If the person had edited that
-    field meanwhile, their text stays, as an unsaved change. When the saved name
-    was kept because another role has it, the status line says which role is
-    used, what the earlier one is now called, and that entering that name
-    switches to it.
+    status line gives the earlier and new names. It says the course now uses the
+    new name only if the course, read again, has it. If the course has the
+    earlier one, a save made during the sync having put it back, it says to
+    enter the new name and save before the next sync, since that sync would
+    otherwise move access to a new role of the earlier name. If the course
+    cannot be read again, it says to reload the page before saving. If the
+    person had edited that field meanwhile, their text stays, as an unsaved
+    change. When the saved name was kept because…
   section: §51 Courses Without Discord
   family: WEB
   phase: 58

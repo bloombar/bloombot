@@ -225,8 +225,10 @@ describe('runMigrations', () => {
     // by this slice.
     // DATA-7 — `deleted_at`/`deleted_by_account_id` added by this slice.
     // ADMIN-16 — `ai_approval_denied_at` added by this slice.
+    // SRV-19 — `admins_role_id`/`students_role_id` added by this slice.
     expect(schema.courses).toEqual([
       'admins_role',
+      'admins_role_id',
       'admins_role_used',
       'ai_approval_decided_at',
       'ai_approval_denied_at',
@@ -251,6 +253,7 @@ describe('runMigrations', () => {
       'prompt_id',
       'self_enrol_from_discord',
       'students_role',
+      'students_role_id',
       'students_role_used',
       'title',
       'vector_store_id',
@@ -1403,6 +1406,81 @@ describe('runMigrations', () => {
         { permissions: null },
       ])
     }
+  })
+
+  it('applies 0046 to a database that already has a course, keeping it with no role ids (SRV-19)', () => {
+    dir = mkdtempSync(join(tmpdir(), 'bloombot-db-migrate-'))
+    db = openDatabase(join(dir, 'test.db'))
+
+    const journal = JSON.parse(
+      readFileSync(join(REAL_MIGRATIONS_DIR, 'meta', '_journal.json'), 'utf8')
+    ) as { entries: { idx: number; tag: string }[] }
+    const entriesThrough0045 = journal.entries.filter(
+      (entry) => Number(entry.tag.slice(0, 4)) <= 45
+    )
+    const partialMigrationsDir = join(dir, 'partial-migrations')
+    mkdirSync(join(partialMigrationsDir, 'meta'), { recursive: true })
+    for (const entry of entriesThrough0045) {
+      copyFileSync(
+        join(REAL_MIGRATIONS_DIR, `${entry.tag}.sql`),
+        join(partialMigrationsDir, `${entry.tag}.sql`)
+      )
+    }
+    writeFileSync(
+      join(partialMigrationsDir, 'meta', '_journal.json'),
+      JSON.stringify({
+        version: '7',
+        dialect: 'sqlite',
+        entries: entriesThrough0045,
+      })
+    )
+    migrate(db, { migrationsFolder: partialMigrationsDir })
+
+    const organizationId = randomUUID()
+    const projectId = randomUUID()
+    const courseId = randomUUID()
+    const now = Date.now()
+    const run = (statement: string, ...values: unknown[]) =>
+      db!.$client.prepare(statement).run(...values)
+    run(
+      'insert into organizations (id, name, is_personal, created_at) values (?, ?, ?, ?)',
+      organizationId,
+      'Org A',
+      0,
+      now
+    )
+    run(
+      'insert into projects (id, organization_id, name, archived_at, created_at) values (?, ?, ?, null, ?)',
+      projectId,
+      organizationId,
+      'Fall 2026',
+      now
+    )
+    run(
+      `insert into courses (id, organization_id, project_id, title, enabled, admins_role, admins_role_used, conversation_scope, created_at)
+       values (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      courseId,
+      organizationId,
+      projectId,
+      'Web Design',
+      1,
+      'admins-wd',
+      1,
+      'course',
+      now
+    )
+
+    expect(() => runMigrations(db as Database)).not.toThrow()
+
+    expect(db.$client.prepare('select * from courses').all()).toMatchObject([
+      {
+        id: courseId,
+        admins_role: 'admins-wd',
+        admins_role_used: 1,
+        admins_role_id: null,
+        students_role_id: null,
+      },
+    ])
   })
 
   // PROJ-7: 0026 rebuilds `courses` itself (drizzle-kit's own SQLite

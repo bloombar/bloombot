@@ -237,12 +237,21 @@ export function revokeCourseApproval(
   return updated
 }
 
-type Course = Omit<typeof courses.$inferSelect, 'aiApprovalDeniedAt'>
+type Course = Omit<
+  typeof courses.$inferSelect,
+  'aiApprovalDeniedAt' | 'adminsRoleId' | 'studentsRoleId'
+>
 
-/** Drops the administrator-only denial column from a full `courses` row. */
+/** Drops the columns `courseColumns` leaves out from a full `courses` row. */
 function withoutDenial(row: typeof courses.$inferSelect): Course {
-  // eslint-disable-next-line @typescript-eslint/no-unused-vars
-  const { aiApprovalDeniedAt: _denied, ...course } = row
+  const {
+    /* eslint-disable @typescript-eslint/no-unused-vars */
+    aiApprovalDeniedAt: _denied,
+    adminsRoleId: _adminsRoleId,
+    studentsRoleId: _studentsRoleId,
+    /* eslint-enable @typescript-eslint/no-unused-vars */
+    ...course
+  } = row
   return course
 }
 

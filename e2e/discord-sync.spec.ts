@@ -465,10 +465,17 @@ test('the click or key press that opens the sync question cannot answer it (WEB-
   for (const at of ['top edge', 'centre']) {
     await page.getByRole('tab', { name: 'General' }).click()
     const box = (await saveChanges.boundingBox())!
-    await page.mouse.dblclick(
+    await page.mouse.move(
       box.x + box.width / 2,
       at === 'centre' ? box.y + box.height / 2 : box.y + 2
     )
+    // A double-click at a person's pace: by the second click the next dialog
+    // is open, which `mouse.dblclick`'s two together would not wait for.
+    for (const clickCount of [1, 2]) {
+      await page.mouse.down({ clickCount })
+      await page.mouse.up({ clickCount })
+      await page.waitForTimeout(100)
+    }
     await unanswered()
   }
 

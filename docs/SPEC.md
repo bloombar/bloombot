@@ -4167,4 +4167,5 @@ private channel, a setting unrelated to Discord, or rows a sync just brought fro
 save: Discord is off, no one connected server can be told, or a sync or a Discord deletion is unfinished. The
 dialog says that a renamed category or channel is created under its new name and the old one stays in Discord,
 when there is one. Saving from the prompt for leaving a tab (WEB-38) asks the same, and cancelling stays on the
-tab. The sync button's own "Save and sync" does not ask again.
+tab. The sync button's own "Save and sync" does not ask again. Going to the Discord tab does not ask about unsaved
+changes when the only ones are rows a sync added, since that is where they are reviewed.

@@ -15228,3 +15228,20 @@ and saving it is an ordinary change of role (SRV-17). So is a save that lands af
 editor that started the sync says so (WEB-88). A role no job has recorded, on a course not run since this shipped
 for one, cannot be recognized. A job that fails after storing a new name does not list it in a result; the course
 shows it.
+
+## D-163 — WEB-89: saving a change Discord lacks asks whether to sync too
+
+- **The editor decides, from what it holds** (`pages/sync-question.ts`): the form against the saved course, by the
+  names a sync compares. Sets of names, not rows by position, so swapped names or a name taken from a removed row
+  ask nothing. A row's stored name only tells a rename from an addition. Asking the server what Discord has was
+  the alternative; it would be a request and a wait on every save. So a change saved with "Save only" is not asked
+  about again.
+- **A row a sync adds remembers the name, and category, Discord has it under** (`discord-structure-merge.ts`), and
+  asks only once that no longer matches.
+- **A new server has nothing of the course**, so turning Discord on or changing server mentions neither a rename
+  nor a role move.
+- **The tab prompt asks before either half is written**, then saves, moves on and starts the sync. The sync's
+  outcome is kept with the editor and is on the Discord tab.
+- **Going to the Discord tab no longer asks when only rows a sync added are unsaved** (an exception to WEB-38).
+  Without it, seeing that outcome meant first saving or discarding what the sync found, and either clears the
+  message. Nothing is lost by switching tabs.

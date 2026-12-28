@@ -329,14 +329,33 @@ describe('CourseEditor: saving a change Discord lacks (WEB-89)', () => {
 
   it('does not ask over a form it is going to refuse', async () => {
     await open()
-    fireEvent.click(screen.getByRole('button', { name: 'Add category' }))
-    fireEvent.change(screen.getAllByLabelText('Category name')[1]!, {
-      target: { value: 'week1' },
-    })
+    // Two new categories of one name: a change, and a duplicate.
+    for (const at of [1, 2]) {
+      fireEvent.click(screen.getByRole('button', { name: 'Add category' }))
+      fireEvent.change(screen.getAllByLabelText('Category name')[at]!, {
+        target: { value: 'Week 3' },
+      })
+    }
     fireEvent.click(saveButton())
 
     await screen.findByText(/already named/)
     expect(question()).not.toBeInTheDocument()
+    expect(mocks.saveCourse).not.toHaveBeenCalled()
+  })
+
+  it('does not ask over a daily limit it is going to refuse', async () => {
+    await open()
+    // Visited while nothing is unsaved, so that it asks nothing.
+    fireEvent.click(tab('AI'))
+    const limit = screen.getByLabelText('Max requests per day')
+    fireEvent.click(tab('Discord'))
+    rename()
+    fireEvent.change(limit, { target: { value: 'lots' } })
+    fireEvent.click(saveButton())
+
+    await screen.findAllByText(/whole number greater than zero/)
+    expect(question()).not.toBeInTheDocument()
+    expect(mocks.saveCourse).not.toHaveBeenCalled()
   })
 
   it('does not ask for a new course', async () => {

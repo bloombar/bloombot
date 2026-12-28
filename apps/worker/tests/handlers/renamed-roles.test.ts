@@ -735,7 +735,7 @@ describe('a role that was the other one’s (SRV-19)', () => {
     save(seeded, { studentsRole: 'crew' })
     const count = roles(seeded).length
     await expect(sync(seeded)).rejects.toThrow(
-      'If you mean it to be the students role, turn Discord off for the course and save, then turn it on again and save'
+      'If you mean “crew” to be the students role, turn Discord off for the course and save, then turn it on again and save'
     )
 
     const { discordServerId } = course(seeded)
@@ -745,6 +745,35 @@ describe('a role that was the other one’s (SRV-19)', () => {
 
     expect(roleIds(seeded).students).toBe(admins)
     expect(roles(seeded)).toHaveLength(count)
+  })
+
+  it('leaves existing channels for the person to grant that role by hand', async () => {
+    const { seeded, students } = await synced()
+    rename(seeded, students, 'crew')
+    save(seeded, { studentsRole: null })
+    save(seeded, { adminsRole: 'crew' })
+    await expect(sync(seeded)).rejects.toThrow(
+      '“crew” keeps the access it has in Discord now, and existing channels are not changed, so give it access to them by hand in Discord where it lacks it.'
+    )
+
+    const { discordServerId } = course(seeded)
+    save(seeded, { discordEnabled: false })
+    save(seeded, { discordEnabled: true, discordServerId })
+    await sync(seeded)
+
+    expect(roleIds(seeded).admins).toBe(students)
+    expect(viewersOf(seeded, 'staff')).not.toContain(students)
+  })
+
+  it('does not offer that when only the other name was saved', async () => {
+    const { seeded, admins, students } = await synced()
+    IN_DISCORD.exchanged(seeded, admins, students)
+    save(seeded, { studentsRole: 'cohort' })
+    const refused = (await sync(seeded).catch(
+      (error: unknown) => error
+    )) as Error
+    expect(refused.message).toContain('which this course used for students')
+    expect(refused.message).not.toContain('turn Discord off')
   })
 
   it('does not offer that for names exchanged in Discord', async () => {

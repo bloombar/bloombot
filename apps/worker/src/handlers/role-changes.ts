@@ -149,8 +149,11 @@ function refuseOtherRolesIds(
         }
 
   const found: string[] = []
-  /** Roles someone may have meant to hand to the other role, by a save. */
-  const reused = new Set<Role>()
+  /**
+   * Discord roles someone may have meant for the other role: its name has no
+   * stored id, as after a save that entered it.
+   */
+  const reused: { name: string; role: Role }[] = []
   for (const role of ['admins', 'students'] as const) {
     const other = role === 'admins' ? 'students' : 'admins'
     const mine = of(role)
@@ -164,11 +167,12 @@ function refuseOtherRolesIds(
       if (!mine.used.includes(entry.id)) continue
       if (!theirNames.some((name) => isSameRoleName(name, entry.name))) continue
       if (
+        !theirs.current &&
         entry.id !== mine.current &&
         theirs.name !== null &&
         isSameRoleName(theirs.name, entry.name)
       ) {
-        reused.add(other)
+        reused.push({ name: entry.name.trim(), role: other })
       }
       // The name it had, where that can be told.
       const before =
@@ -188,10 +192,10 @@ function refuseOtherRolesIds(
   }
   if (found.length === 0) return
   // Renaming such a role would only have an empty one made in its place.
-  const onPurpose = [...reused]
+  const onPurpose = reused
     .map(
-      (role) =>
-        ` If you mean it to be the ${role} role, turn Discord off for the course and save, then turn it on again and save: this also forgets any role change still waiting, and the role keeps the access it has in Discord now.`
+      ({ name, role }) =>
+        ` If you mean “${name}” to be the ${role} role, turn Discord off for the course and save, then turn it on again and save: this also forgets any role change still waiting. “${name}” keeps the access it has in Discord now, and existing channels are not changed, so give it access to them by hand in Discord where it lacks it.`
     )
     .join('')
   throw permanent(

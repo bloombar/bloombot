@@ -15191,3 +15191,28 @@ could read but not post in came back writable.
 permissions. A course synced before this shipped has nothing recorded until its next sync. The permission table
 and the behaviour of a synced channel have been checked against the fake Discord only.
 
+## D-162 — SRV-19: a course follows a role renamed in Discord by its id
+
+**Choice.**
+
+- **The ids are on no read of a course.** `courses.admins_role_id` and `students_role_id` are left out of
+  `courseColumns`, so `courses.get`, lists, exports and copies never carry them. Jobs read them with
+  `courses.getRoleIds`.
+- **One reconcile step** (`role-changes.ts#reconcileRenamedRoles`) runs in the scaffold (and so the sync) and
+  roster import, before any role is resolved. A sync with a waiting role change also runs it before its own
+  earlier check.
+- **All new names are stored together or none** (`courses.adoptRoleNames`), with the checks a save makes.
+- **Exchanged names fail the job.** If a role's name is now held by the Discord role the course used for the
+  *other* one, "keep the saved name and use that role" would give one group the other's access. This covers two
+  names exchanged, and one role taking the other's earlier name. Following the ids was the alternative; failing
+  changes nothing and says what to rename.
+- **A new name the other role had, while that change waits, is refused** like the other conflicts. Storing it
+  would leave the course in the state SRV-17 refuses, with advice that could no longer work.
+- **Reports survive a retry** in the job's payload (`roleNames`).
+- **The editor re-reads the course** after a sync, failed ones included, and after a scaffold or roster import
+  started from it, since any of them may have stored a new name. A field is changed only if not edited.
+
+**Not covered.** An editor already open while a job run from elsewhere takes a new name still holds the old one,
+and saving it is an ordinary change of role (SRV-17). So is a save that lands after the job stored the new name.
+A job that fails after storing a new name does not list it in a result; the course shows it.
+

@@ -1664,10 +1664,12 @@ not remembered as an old one, and changes already waiting (SRV-17) go on waiting
 are still those the job read; otherwise the job fails and is retried.
 
 If another role in the server has the saved name, the saved name is kept and that role is used, as before, and the
-result says so. If the new name cannot be the course's, because a save of it would be refused (its other role or
-another course has it) or because another role in the server also has it, the job fails without retrying, before it
-creates anything, and says which name and why. A role whose id is no longer in the server was deleted, and is
-found or created by name as before.
+result says so; but if a role's name is held by the Discord role stored for the course's other role (the two names
+exchanged, say), using it would give one group the other's access, and the job fails as below. If the new name cannot
+be the course's, because a save of it would be refused (its other role or another course has it), because the other
+role had it before a change still waiting (SRV-17), or because another role in the server also has it, the job fails
+without retrying, before it creates anything, and says which name and why. A role whose id is no longer in the server
+was deleted, and is found or created by name as before.
 
 The result names each role renamed, with its earlier and new name. Nothing changes until a job runs: until then
 the bot goes by the saved name. An old role of a waiting change (SRV-17) is still known only by name.

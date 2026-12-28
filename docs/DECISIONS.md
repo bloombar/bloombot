@@ -15252,3 +15252,12 @@ shows it.
 - **Going to the Discord tab no longer asks when only rows a sync added are unsaved** (an exception to WEB-38).
   Without it, seeing that outcome meant first saving or discarding what the sync found, and either clears the
   message. Nothing is lost by switching tabs.
+- **The gesture that opens the question cannot answer it.** A sync has no undo, and a double-click or a held
+  `Enter` on "Save changes" or `Save course` could reach "Save and sync". The shared dialog has a `guarded` option,
+  used only here: focus on Cancel, repeated keys ignored, and the pointer ignored until pressed again after 500 ms
+  (also a later click of a double-click). Disabling the buttons for that time was the alternative; it flickers. A
+  guarded question that follows another dialog is closed and opened again, so it is announced.
+- **Role names still waiting are passed to the decision** (SRV-17). Putting a role back to the only one waiting
+  asks nothing. The editor cannot tell whether the saved name was ever used on Discord, so if a job did use it
+  without applying the change, that return is not asked about; the note beside the role fields still shows.
+  For the same reason the role sentence speaks of "any access the old role has".

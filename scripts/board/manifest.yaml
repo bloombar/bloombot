@@ -5463,8 +5463,8 @@
     Discord as it is. Saving and syncing starts the sync once the save has
     succeeded, and not if it is refused. It does not ask about changes a sync
     would not carry: a removal, an admins-only setting on an existing channel, a
-    private channel, a setting unrelated to Discord, or rows a sync just brought
-    from Discord. Nor…"
+    private channel, a setting unrelated to Discord, rows a sync just brought
+    from Discord, or a role…"
   section: §51 Courses Without Discord
   family: WEB
   phase: 59

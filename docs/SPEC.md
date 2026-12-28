@@ -4169,9 +4169,17 @@ nothing and keeps the edits. Saving only leaves Discord as it is. Saving and syn
 has succeeded, and not if it is refused.
 
 It does not ask about changes a sync would not carry: a removal, an admins-only setting on an existing channel, a
-private channel, a setting unrelated to Discord, or rows a sync just brought from Discord. Nor does it ask when a sync could not run after the
-save: Discord is off, no one connected server can be told, or a sync or a Discord deletion is unfinished. The
-dialog says that a renamed category or channel is created under its new name and the old one stays in Discord,
-when there is one. Saving from the prompt for leaving a tab (WEB-38) asks the same, and cancelling stays on the
-tab. The sync button's own "Save and sync" does not ask again. Going to the Discord tab does not ask about unsaved
-changes when the only ones are rows a sync added, since that is where they are reviewed.
+private channel, a setting unrelated to Discord, rows a sync just brought from Discord, or a role put back to the
+only earlier name still waiting for a sync (WEB-87). Nor does it ask when a sync could not run after the save:
+Discord is off, no one connected server can be told, or a sync or a Discord deletion is unfinished.
+
+The dialog says these changes may not be in Discord yet. For a renamed category or channel it says the new name is
+created and any with the old name stays. It says access an old role has moves to the new one only for categories
+that keep their saved names, and only when there is such a category and may be an old role. Neither is said when
+Discord is turned on or its server changed. The click or key press that opens the question cannot answer it: focus
+starts on Cancel, a held key does nothing, and the pointer is ignored until pressed again after half a second.
+`Escape` works at once.
+
+Saving from the prompt for leaving a tab (WEB-38) asks the same, before anything is written, and cancelling stays on
+the tab. The sync button's own "Save and sync" does not ask again. Going to the Discord tab does not ask about
+unsaved changes when the only ones are rows a sync added, since that is where they are reviewed.

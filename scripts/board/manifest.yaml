@@ -5434,7 +5434,7 @@
   section: §21 Server Scaffolding on the Platform
   family: SRV
   phase: 58
-  status: In progress
+  status: Done
   review: false
 - id: WEB-88
   title: The course editor shows a role name taken from Discord
@@ -5451,7 +5451,7 @@
   section: §51 Courses Without Discord
   family: WEB
   phase: 58
-  status: In progress
+  status: Done
   review: false
 - id: WEB-89
   title: Saving a change Discord does not have yet asks whether to sync too
@@ -5463,10 +5463,10 @@
     Discord as it is. Saving and syncing starts the sync once the save has
     succeeded, and not if it is refused. It does not ask about changes a sync
     would not carry: a removal, an admins-only setting on an existing channel, a
-    private channel, a setting unrelated to Discord, or rows a sync just brought
-    from Discord. Nor…"
+    private channel, a setting unrelated to Discord, rows a sync just brought
+    from Discord, or a role…"
   section: §51 Courses Without Discord
   family: WEB
   phase: 59
-  status: Backlog
+  status: Done
   review: false

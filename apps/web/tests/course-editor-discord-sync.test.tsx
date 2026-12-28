@@ -10,6 +10,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { Course, JobStatus, Project } from '../src/api/types.js'
 import { ApiError } from '../src/api/client.js'
 import { CourseEditor } from '../src/pages/CourseEditor.js'
+import { answerSyncQuestion } from './helpers/sync-question.js'
 import { renderWithModal, withModal } from './helpers/render-with-modal.js'
 
 const mocks = vi.hoisted(() => ({
@@ -349,6 +350,7 @@ describe('CourseEditor: Sync with Discord (WEB-84)', () => {
       target: { value: 'Week one' },
     })
     fireEvent.click(saveButton())
+    await answerSyncQuestion('Save only')
     await waitFor(() => expect(mocks.saveCourse).toHaveBeenCalled())
     expect(mocks.saveCourse.mock.calls[0]![1].categories[0].channels).toEqual([
       { name: 'team-a', adminsOnly: false, private: true },
@@ -776,6 +778,7 @@ describe('CourseEditor: a changed role (WEB-87)', () => {
       target: { value: 'cohort' },
     })
     fireEvent.click(saveButton())
+    await answerSyncQuestion('Save only')
 
     await waitFor(() => expect(note()).toBeInTheDocument())
   })

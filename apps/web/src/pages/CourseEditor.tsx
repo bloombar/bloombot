@@ -198,12 +198,14 @@ import {
 import {
   foundInDiscord,
   mergeDiscordStructure,
+  withoutSyncedRows,
 } from './discord-structure-merge.js'
 import { hasCustomPermissions } from './custom-permissions.js'
 import {
   pendingCourseWrite,
   trackCourseWrite,
 } from './pending-course-writes.js'
+import { syncQuestion, type SyncQuestion } from './sync-question.js'
 
 export interface CourseEditorProps {
   organizationId: string
@@ -338,6 +340,9 @@ interface EditableChannel {
   /** SRV-18 — carried, never edited. They hold only while `adminsOnly` is the value they came with. */
   permissions?: RecordedPermissions | undefined
   permissionsAdminsOnly?: boolean | undefined
+  /** WEB-89 — set on a row a sync brought, until it is saved. */
+  discordName?: string
+  discordCategory?: string
 }
 interface EditableCategory {
   key: string
@@ -345,6 +350,7 @@ interface EditableCategory {
   name: string
   channels: EditableChannel[]
   permissions?: RecordedPermissions | undefined
+  discordName?: string
 }
 
 /** SRV-18 — a channel's permissions, unless its admins-only choice has changed since. */
@@ -572,6 +578,10 @@ function pendingRoleChanges(course: Course) {
     .map((role) => ({
       role,
       cleared: !(role === 'admins' ? course.adminsRole : course.studentsRole),
+      names:
+        (role === 'admins'
+          ? course.pendingAdminsRoles
+          : course.pendingStudentsRoles) ?? [],
     }))
 }
 
@@ -1468,6 +1478,90 @@ export function CourseEditor({
     }
   }
 
+  /** WEB-89 — what saving the form now should ask, if anything. */
+  const questionForSave = (): SyncQuestion | undefined => {
+    if (courseId === undefined) return undefined
+    // A form `handleSave` will refuse says so instead of asking.
+    if (
+      !parseMaxRequestsPerDay(form.maxRequestsPerDay).ok ||
+      findCategoryDuplicates(form.categories).size > 0
+    ) {
+      return undefined
+    }
+    const after = resolveServerId(form)
+    return syncQuestion(baseline, form, {
+      serverBefore: resolveServerId(baseline),
+      serverAfter: activeBindings.find((binding) => binding.serverId === after)
+        ?.serverId,
+      syncBlocked:
+        sync.running ||
+        deleting ||
+        deletionUnfinished ||
+        unconfirmedDeletionRef.current,
+      waiting: Object.fromEntries(
+        roleChanges.map((change) => [change.role, change.names])
+      ),
+    })
+  }
+
+  // WEB-89 — true while the question is open, so it is not asked twice.
+  const askingRef = useRef(false)
+
+  /** WEB-89 — asks it, with the same three-answer dialog the tabs use. */
+  const askToSync = async ({
+    renamed,
+    roleMoved,
+  }: SyncQuestion): Promise<'sync' | 'save' | 'cancel'> => {
+    askingRef.current = true
+    try {
+      const choice = await choose({
+        title: 'Sync with Discord too?',
+        description: [
+          'Some of these changes may not be in Discord yet.',
+          ...(renamed
+            ? [
+                'A renamed category or channel is created under its new name, and any with the old name stays in Discord.',
+              ]
+            : []),
+          ...(roleMoved
+            ? [
+                'In categories that keep their names, any access the old role has moves to the new one.',
+              ]
+            : []),
+        ].join(' '),
+        confirmLabel: 'Save and sync',
+        altLabel: 'Save only',
+        cancelLabel: 'Cancel',
+        // A sync has no undo, so starting one takes a second, deliberate act.
+        guarded: true,
+      })
+      if (choice === 'cancel') return 'cancel'
+      return choice === 'confirm' ? 'sync' : 'save'
+    } finally {
+      askingRef.current = false
+    }
+  }
+
+  /** WEB-89 — the `Save course` button. */
+  const saveFromButton = async () => {
+    if (askingRef.current) return
+    const question = questionForSave()
+    // Nothing to ask: save at once, as before.
+    if (!question) {
+      await handleSave()
+      return
+    }
+    const answer = await askToSync(question)
+    if (answer === 'cancel' || !isCurrentVisit()) return
+    // The form may have changed while the dialog was open.
+    const now = latestRef.current
+    if (now.saving || now.switchSaving) return
+    const saved = await now.handleSave()
+    if (saved && answer === 'sync' && !now.syncRunning) {
+      await now.startSync(saved.categories)
+    }
+  }
+
   /**
    * Saves whatever is actually unsaved, and reports whether all of it
    * landed. Instructions first, then the course form: each is its own
@@ -1484,26 +1578,40 @@ export function CourseEditor({
    * the tab while the edit sat unsaved and unreachable. Refusing is the
    * answer that stays true if the mounting rule ever changes.
    */
-  const saveDirtyWork = async (): Promise<boolean> => {
+  const saveDirtyWork = async (): Promise<{ form?: FormState } | undefined> => {
     let instructionsWritten = false
     if (instructionsDirty) {
       const actions = instructionsActionsRef.current
-      if (!actions) return false
-      if (!(await actions.save())) return false
+      if (!actions) return undefined
+      if (!(await actions.save())) return undefined
       instructionsWritten = true
     }
     if (formDirty) {
       const savedForm = await handleSave()
-      if (!isCurrentVisit()) return false
+      if (!isCurrentVisit()) return undefined
       // The two halves are two requests, not one transaction (review
       // note): the instructions are already stored and no later "Discard"
       // can take them back, so a refusal of the *form* half says so
       // rather than leaving someone to assume nothing was written.
       setHalfSaved(!savedForm && instructionsWritten)
-      return savedForm !== undefined
+      return savedForm && { form: savedForm }
     }
-    return true
+    return {}
   }
+
+  // WEB-89 — this render's versions, for a save that resumes after a dialog.
+  const latest = {
+    handleSave,
+    saveDirtyWork,
+    questionForSave,
+    formDirty,
+    saving,
+    switchSaving,
+    syncRunning: sync.running,
+    startSync: sync.start,
+  }
+  const latestRef = useRef(latest)
+  latestRef.current = latest
 
   /** Throws away every unsaved edit on this screen, both halves. */
   const discardDirtyWork = () => {
@@ -1562,8 +1670,20 @@ export function CourseEditor({
     // silent dead end. Not opening the prompt at all is the honest
     // version of "a save is already running."
     if (saving || switchSaving || deletingFromDiscordRef.current) return
+    if (askingRef.current) return
     if (instructionsActionsRef.current?.isSaving()) return
-    if (!isDirty) {
+    // WEB-89 — rows a sync brought are reviewed on the Discord tab, so going
+    // there with nothing else unsaved loses nothing and asks nothing. A save
+    // or discard asked for on the way would take away what there is to see.
+    const onlySyncedRows =
+      next === 'discord' &&
+      !instructionsDirty &&
+      JSON.stringify(baseline) ===
+        JSON.stringify({
+          ...form,
+          categories: withoutSyncedRows(form.categories),
+        })
+    if (!isDirty || onlySyncedRows) {
       goToTab(next)
       return
     }
@@ -1577,21 +1697,38 @@ export function CourseEditor({
     })
     if (choice === 'cancel' || !isCurrentVisit()) return
     if (choice === 'confirm') {
+      // WEB-89 — asked before anything is written, so cancelling leaves the
+      // instructions unsaved too.
+      let syncToo = false
+      const question = latestRef.current.formDirty
+        ? latestRef.current.questionForSave()
+        : undefined
+      if (question) {
+        const answer = await askToSync(question)
+        if (answer === 'cancel' || !isCurrentVisit()) return
+        syncToo = answer === 'sync'
+      }
+      const now = latestRef.current
       // `switchSaving` covers the whole of `saveDirtyWork`, including the
       // stretch where it is awaiting the *instructions* save and the
       // form's own `saving` is still false — without it the `Save course`
       // button stayed live through that window (must-fix 1's own mirror).
       setSwitchSaving(true)
-      let saved: boolean
+      let saved: { form?: FormState } | undefined
       try {
-        saved = await saveDirtyWork()
+        saved = await now.saveDirtyWork()
       } finally {
         if (isCurrentVisit()) setSwitchSaving(false)
       }
       if (!saved || !isCurrentVisit()) return
-    } else {
-      discardDirtyWork()
+      goToTab(next)
+      // Its progress and outcome wait on the Discord tab, which stays mounted.
+      if (syncToo && saved.form && !now.syncRunning) {
+        await now.startSync(saved.form.categories)
+      }
+      return
     }
+    discardDirtyWork()
     goToTab(next)
   }
 
@@ -3221,7 +3358,7 @@ export function CourseEditor({
       <div className="flex flex-wrap items-center gap-2">
         <Button
           variant="primary"
-          onClick={() => void handleSave()}
+          onClick={() => void saveFromButton()}
           disabled={
             saving ||
             switchSaving ||

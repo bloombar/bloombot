@@ -39,6 +39,9 @@ import { textInputClasses } from '../fieldStyles.js'
 
 export type ModalKind = 'alert' | 'confirm' | 'prompt' | 'choice'
 
+/** WEB-89 — how long a guarded dialog ignores a press, long enough for a double-click to end. */
+const GUARD_MS = 500
+
 export interface ModalProps {
   open: boolean
   kind: ModalKind
@@ -60,6 +63,13 @@ export interface ModalProps {
   altLabel?: string
   /** `kind: 'choice'` only — activated by the `altLabel` button. */
   onAlt?: () => void
+  /**
+   * WEB-89 — for a question with an answer that cannot be undone, which the
+   * click or key press that opened it must not give. Focus starts on Cancel,
+   * a held key answers nothing, and the pointer is ignored until it is
+   * pressed again after a short wait. `Escape` still works at once.
+   */
+  guarded?: boolean
   /**
    * Arbitrary content between the description and the buttons — the one
    * escape hatch this component offers, for a dialog whose middle is not a
@@ -93,6 +103,7 @@ export function Modal({
   confirmLabel,
   cancelLabel,
   destructive = false,
+  guarded = false,
   body,
   confirmDisabled = false,
   altLabel,
@@ -109,12 +120,20 @@ export function Modal({
   const cancelRef = useRef<HTMLButtonElement>(null)
   const confirmRef = useRef<HTMLButtonElement>(null)
   const promptRef = useRef<HTMLInputElement>(null)
+  const openedAtRef = useRef(0)
+  // Whether the pointer was last pressed after the wait.
+  const pressedRef = useRef(false)
 
   useEffect(() => {
     const dialog = dialogRef.current
     if (!dialog) return
+    // WEB-89 — a guarded question that follows another dialog is opened anew:
+    // it is announced, and gets its own focus and wait.
+    if (open && guarded && dialog.open) dialog.close()
     if (open && !dialog.open) {
       dialog.showModal()
+      openedAtRef.current = performance.now()
+      pressedRef.current = false
       // Deliberate initial focus (this file's own module comment): a
       // prompt focuses its own field, a destructive confirm focuses
       // Cancel, and everything else focuses the confirm/acknowledge
@@ -123,7 +142,8 @@ export function Modal({
       // the field regardless, but is pinned explicitly rather than relied
       // on so a later reorder of this markup cannot silently change it.
       if (kind === 'prompt') promptRef.current?.focus()
-      else if (destructive || confirmDisabled) cancelRef.current?.focus()
+      else if (destructive || guarded || confirmDisabled)
+        cancelRef.current?.focus()
       else confirmRef.current?.focus()
     } else if (!open && dialog.open) {
       dialog.close()
@@ -133,7 +153,7 @@ export function Modal({
     // effect then would yank focus back to Cancel mid-interaction. It is read
     // only at the moment the dialog opens, which is the only moment initial
     // focus means anything.
-  }, [open, kind, destructive])
+  }, [open, kind, destructive, guarded])
 
   const id = useId()
   const titleId = `${id}-title`
@@ -174,6 +194,29 @@ export function Modal({
         event.preventDefault()
         onCancel()
       }}
+      // WEB-89 — see `guarded`. A click from the keyboard has no `detail`.
+      {...(guarded
+        ? {
+            onKeyDownCapture: (event) => {
+              if (event.repeat && (event.key === 'Enter' || event.key === ' '))
+                event.preventDefault()
+            },
+            onPointerDownCapture: () => {
+              pressedRef.current =
+                performance.now() - openedAtRef.current >= GUARD_MS
+            },
+            onClickCapture: (event) => {
+              // `detail` above 1 is the later click of a double-click.
+              if (
+                event.detail === 0 ||
+                (event.detail === 1 && pressedRef.current)
+              )
+                return
+              event.preventDefault()
+              event.stopPropagation()
+            },
+          }
+        : {})}
     >
       <form
         method="dialog"

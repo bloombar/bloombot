@@ -14,6 +14,7 @@ import type {
   Project,
 } from '../src/api/types.js'
 import { CourseEditor } from '../src/pages/CourseEditor.js'
+import { answerSyncQuestion } from './helpers/sync-question.js'
 import { renderWithModal } from './helpers/render-with-modal.js'
 
 const {
@@ -202,6 +203,7 @@ describe('CourseEditor Discord tab with a course that uses no Discord (TEN-11, W
       screen.getByText('Save to apply the server change first.')
     ).toBeInTheDocument()
     fireEvent.click(screen.getByRole('button', { name: 'Save course' }))
+    await answerSyncQuestion('Save only')
     await waitFor(() =>
       expect(saveCourse).toHaveBeenCalledWith(
         'org-1',

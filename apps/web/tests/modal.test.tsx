@@ -6,13 +6,14 @@
  */
 
 import {
+  act,
   fireEvent,
   render,
   screen,
   waitFor,
   within,
 } from '@testing-library/react'
-import { describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import {
   ModalProvider,
@@ -321,5 +322,132 @@ describe('Modal primitive (WEB-15/WEB-16/WEB-17)', () => {
     // keyboard test").
     fireEvent(dialog, new Event('cancel', { cancelable: true }))
     await waitFor(() => expect(onResult).toHaveBeenCalledWith(false))
+  })
+})
+
+/** A question after another, as saving from the course editor's tab prompt asks. */
+function GuardedHarness({ onResult }: { onResult: (result: string) => void }) {
+  const { choose } = useModal()
+  const labels = { confirmLabel: 'Go', altLabel: 'Other' }
+  return (
+    <button
+      type="button"
+      onClick={async () => {
+        await choose({ title: 'First?', ...labels })
+        onResult(await choose({ title: 'Second?', ...labels, guarded: true }))
+      }}
+    >
+      trigger guarded
+    </button>
+  )
+}
+
+describe('a guarded choice (WEB-89)', () => {
+  let now = 1000
+  const at = (ms: number) => {
+    now = 1000 + ms
+  }
+
+  beforeEach(() => {
+    at(0)
+    vi.spyOn(performance, 'now').mockImplementation(() => now)
+  })
+  afterEach(() => {
+    vi.restoreAllMocks()
+  })
+
+  async function openSecond() {
+    const onResult = vi.fn()
+    render(
+      <ModalProvider>
+        <GuardedHarness onResult={onResult} />
+      </ModalProvider>
+    )
+    fireEvent.click(screen.getByRole('button', { name: 'trigger guarded' }))
+    const first = await screen.findByRole('dialog', { name: 'First?' })
+    fireEvent.click(within(first).getByRole('button', { name: 'Go' }))
+    const dialog = await screen.findByRole('dialog', { name: 'Second?' })
+    const button = (name: string) =>
+      within(dialog).getByRole('button', { name })
+    return { onResult, button }
+  }
+  const press = (element: HTMLElement, detail = 1) => {
+    fireEvent.pointerDown(element)
+    fireEvent.click(element, { detail })
+  }
+  const settled = () => act(async () => {})
+
+  it('starts on Cancel, even straight after another choice', async () => {
+    const { button } = await openSecond()
+    expect(button('Cancel')).toHaveFocus()
+  })
+
+  it('ignores the pointer until the wait is over', async () => {
+    const { onResult, button } = await openSecond()
+    at(499)
+    press(button('Go'))
+    press(button('Other'))
+    press(button('Cancel'))
+    await settled()
+    expect(onResult).not.toHaveBeenCalled()
+
+    at(500)
+    press(button('Go'))
+    await settled()
+    expect(onResult).toHaveBeenCalledWith('confirm')
+  })
+
+  it('ignores a release after the wait of a press during it', async () => {
+    const { onResult, button } = await openSecond()
+    at(100)
+    fireEvent.pointerDown(button('Go'))
+    at(2000)
+    fireEvent.click(button('Go'), { detail: 1 })
+    await settled()
+    expect(onResult).not.toHaveBeenCalled()
+  })
+
+  it('ignores the later click of a slow double-click', async () => {
+    const { onResult, button } = await openSecond()
+    at(900)
+    press(button('Go'), 2)
+    await settled()
+    expect(onResult).not.toHaveBeenCalled()
+  })
+
+  it('ignores a held key, and takes a fresh one at once', async () => {
+    const { onResult, button } = await openSecond()
+    for (const key of ['Enter', ' ']) {
+      // `false`: the default, the button's activation, was prevented.
+      expect(fireEvent.keyDown(button('Go'), { key, repeat: true })).toBe(false)
+      expect(fireEvent.keyDown(button('Go'), { key })).toBe(true)
+    }
+    // A keyboard's click has no `detail`.
+    fireEvent.click(button('Other'))
+    await settled()
+    expect(onResult).toHaveBeenCalledWith('alt')
+  })
+
+  it('closes on Escape at once', async () => {
+    const { onResult } = await openSecond()
+    fireEvent(screen.getByRole('dialog'), new Event('cancel'))
+    await settled()
+    expect(onResult).toHaveBeenCalledWith('cancel')
+  })
+
+  it('leaves other choices as they were', async () => {
+    const { button } = await openSecond()
+    at(600)
+    press(button('Cancel'))
+    await settled()
+    fireEvent.click(screen.getByRole('button', { name: 'trigger guarded' }))
+    const first = await screen.findByRole('dialog', { name: 'First?' })
+    const go = within(first).getByRole('button', { name: 'Go' })
+    expect(go).toHaveFocus()
+    expect(fireEvent.keyDown(go, { key: 'Enter', repeat: true })).toBe(true)
+    press(go)
+    expect(
+      await screen.findByRole('dialog', { name: 'Second?' })
+    ).toBeInTheDocument()
   })
 })

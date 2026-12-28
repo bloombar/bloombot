@@ -18,6 +18,9 @@ interface MergeChannel {
   /** SRV-18 — likewise, with the admins-only choice they were seen with. */
   permissions?: RecordedPermissions | undefined
   permissionsAdminsOnly?: boolean | undefined
+  /** WEB-89 — on a row added here: the name, and category, Discord has it under. */
+  discordName?: string
+  discordCategory?: string
 }
 
 interface MergeCategory<Channel extends MergeChannel> {
@@ -25,6 +28,8 @@ interface MergeCategory<Channel extends MergeChannel> {
   name: string
   channels: Channel[]
   permissions?: RecordedPermissions | undefined
+  /** WEB-89 — likewise. */
+  discordName?: string
 }
 
 /** SRV-16 — the sync's two lists as one, the private channels marked so. */
@@ -96,6 +101,7 @@ export function mergeDiscordStructure<
       categories.push({
         key: newKey(),
         name: incoming.name,
+        discordName: incoming.name,
         channels: [],
         ...(incoming.permissions ? { permissions: incoming.permissions } : {}),
       })
@@ -112,6 +118,8 @@ export function mergeDiscordStructure<
       .map((channel) => ({
         key: newKey(),
         ...channel,
+        discordName: channel.name,
+        discordCategory: incoming.name,
         ...(channel.permissions
           ? { permissionsAdminsOnly: channel.adminsOnly }
           : {}),
@@ -125,4 +133,22 @@ export function mergeDiscordStructure<
   }
 
   return { categories, addedCategories, addedChannels, skipped }
+}
+
+/**
+ * WEB-89 — the list without what a sync added to it, so that it can be told
+ * whether anything else is unsaved.
+ */
+export function withoutSyncedRows<
+  Channel extends MergeChannel & { stored?: unknown },
+  Category extends MergeCategory<Channel> & { stored?: unknown },
+>(categories: Category[]): Category[] {
+  const added = (row: { discordName?: string; stored?: unknown }) =>
+    row.discordName !== undefined && row.stored === undefined
+  return categories
+    .filter((category) => !added(category))
+    .map((category) => ({
+      ...category,
+      channels: category.channels.filter((channel) => !added(channel)),
+    }))
 }

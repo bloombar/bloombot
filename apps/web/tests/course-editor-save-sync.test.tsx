@@ -592,6 +592,10 @@ describe('CourseEditor: saving a change Discord lacks (WEB-89)', () => {
       selected('Discord')
       expect(mocks.saveCourse).not.toHaveBeenCalled()
       expect(mocks.syncCourseDiscord).not.toHaveBeenCalled()
+      // The new course is not left saving, which would hold its tabs.
+      expect(screen.queryByText('Saving…')).not.toBeInTheDocument()
+      fireEvent.click(tab('General'))
+      selected('General')
     })
 
     it('saves only and moves on', async () => {

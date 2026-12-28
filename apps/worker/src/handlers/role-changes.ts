@@ -149,6 +149,8 @@ function refuseOtherRolesIds(
         }
 
   const found: string[] = []
+  /** Roles someone may have meant to hand to the other role, by a save. */
+  const reused = new Set<Role>()
   for (const role of ['admins', 'students'] as const) {
     const other = role === 'admins' ? 'students' : 'admins'
     const mine = of(role)
@@ -161,6 +163,13 @@ function refuseOtherRolesIds(
     for (const entry of roles) {
       if (!mine.used.includes(entry.id)) continue
       if (!theirNames.some((name) => isSameRoleName(name, entry.name))) continue
+      if (
+        entry.id !== mine.current &&
+        theirs.name !== null &&
+        isSameRoleName(theirs.name, entry.name)
+      ) {
+        reused.add(other)
+      }
       // The name it had, where that can be told.
       const before =
         entry.id === mine.current
@@ -178,8 +187,15 @@ function refuseOtherRolesIds(
     }
   }
   if (found.length === 0) return
+  // Renaming such a role would only have an empty one made in its place.
+  const onPurpose = [...reused]
+    .map(
+      (role) =>
+        ` If you mean it to be the ${role} role, turn Discord off for the course and save, then turn it on again and save: this also forgets any role change still waiting, and the role keeps the access it has in Discord now.`
+    )
+    .join('')
   throw permanent(
-    `${job}: using the course’s role names now would give one group the other’s access. In Discord, rename ${found.join(', and ')}, to a name this course does not use for its other role, then try again.`
+    `${job}: using the course’s role names now would give one group the other’s access. In Discord, rename ${found.join(', and ')}, to a name this course does not use for its other role, then try again.${onPurpose}`
   )
 }
 

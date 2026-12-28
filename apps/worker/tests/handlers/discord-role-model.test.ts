@@ -280,7 +280,10 @@ async function runSequence(seed: number): Promise<{ refusals: number }> {
       }
     } catch (error) {
       const { message } = error as Error
-      if (message.includes('role is now')) {
+      if (
+        message.includes('role is now') ||
+        message.includes('one group the other’s access')
+      ) {
         log.push(`${kind} refused`)
         return { failed: true, refusal: message }
       }
@@ -369,13 +372,16 @@ async function runSequence(seed: number): Promise<{ refusals: number }> {
   async function followAdvice(message: string) {
     refusals += 1
     const course = read()
+    // SRV-19: a role used for one, now wanted as the other, is let go of the
+    // same way.
+    const wanted = (role: 'admins' | 'students') =>
+      message.includes(`the ${role} role is now`) ||
+      message.includes(
+        `used for ${role === 'admins' ? 'students' : 'admins'} (`
+      )
     save(
-      message.includes('the admins role is now')
-        ? `t${++temporary}`
-        : course.adminsRole,
-      message.includes('the students role is now')
-        ? `t${++temporary}`
-        : course.studentsRole
+      wanted('admins') ? `t${++temporary}` : course.adminsRole,
+      wanted('students') ? `t${++temporary}` : course.studentsRole
     )
     const after = await run('sync')
     expect(after.refusal, `seed ${seed}: ${log.join(', ')}`).toBeUndefined()

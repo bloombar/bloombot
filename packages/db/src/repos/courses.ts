@@ -769,15 +769,16 @@ export function markRoleUsed(
 /**
  * SRV-17 — a sync has applied one role's changes. Cleared only if the names
  * are still the ones the job read, so a save made while it ran is left for the
- * next sync. Returns whether it cleared. SRV-19 — the role ids used before the
- * current one are forgotten with them; with no current one (a cleared role,
- * say) nothing was moved to it, so they are all kept.
+ * next sync. Returns whether it cleared. SRV-19 — of the role ids used before
+ * the current one, only those `mayForget` picks are forgotten: the caller knows
+ * which roles the change really reached.
  */
 export function clearPendingRole(
   organizationId: string,
   courseId: string,
   role: 'admins' | 'students',
   read: PendingRoleRead,
+  mayForget: (roleId: string) => boolean,
   db: Database
 ): boolean {
   const where = and(
@@ -789,18 +790,17 @@ export function clearPendingRole(
     if (!stored) return false
     const current =
       role === 'admins' ? stored.adminsRoleId : stored.studentsRoleId
-    const used = current === null ? {} : { used: [current] }
+    const kept = (
+      (role === 'admins'
+        ? stored.adminsUsedRoleIds
+        : stored.studentsUsedRoleIds) ?? []
+    ).filter((id) => id === current || !mayForget(id))
+    const used = kept.length > 0 ? kept : null
     tx.update(courses)
       .set(
         role === 'admins'
-          ? {
-              pendingAdminsRoles: null,
-              ...(used.used ? { adminsUsedRoleIds: used.used } : {}),
-            }
-          : {
-              pendingStudentsRoles: null,
-              ...(used.used ? { studentsUsedRoleIds: used.used } : {}),
-            }
+          ? { pendingAdminsRoles: null, adminsUsedRoleIds: used }
+          : { pendingStudentsRoles: null, studentsUsedRoleIds: used }
       )
       .where(where)
       .run()

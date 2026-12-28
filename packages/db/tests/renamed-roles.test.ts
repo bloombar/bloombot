@@ -304,7 +304,11 @@ describe('the ids a role has been used with', () => {
     const { usedAdmins, usedStudents } = ids(id)
     return { usedAdmins, usedStudents }
   }
-  const clear = (id: string, role: 'admins' | 'students') => {
+  const clear = (
+    id: string,
+    role: 'admins' | 'students',
+    mayForget: (roleId: string) => boolean = () => true
+  ) => {
     const course = read(id)
     return courses.clearPendingRole(
       organizationId,
@@ -316,9 +320,18 @@ describe('the ids a role has been used with', () => {
             pending: course.pendingStudentsRoles!,
             current: course.studentsRole,
           },
+      mayForget,
       testDb.db
     )
   }
+
+  it('keeps an applied change’s ids the caller cannot vouch for', () => {
+    const id = used()
+    save(id, { studentsRole: 'Cohort' })
+    use(id, 'students', 's2')
+    clear(id, 'students', (roleId) => roleId !== 's1')
+    expect(usedBy(id).usedStudents).toEqual(['s1', 's2'])
+  })
 
   it('are all kept through changes in a row, clearing and a return', () => {
     const id = used()
@@ -373,7 +386,7 @@ describe('the ids a role has been used with', () => {
   it('are kept when a change is settled with no new role', () => {
     const id = used()
     save(id, { studentsRole: null })
-    expect(clear(id, 'students')).toBe(true)
+    expect(clear(id, 'students', () => false)).toBe(true)
     expect(usedBy(id).usedStudents).toEqual(['s1'])
   })
 

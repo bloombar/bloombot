@@ -237,6 +237,9 @@ export async function transferRoleAccess(
     settled.push(change)
   }
 
+  /** SRV-19 — old roles that may still hold access after the move. */
+  const leftWithAccess = new Set<string>()
+
   const moved = movedEarlier(rawPayload)
   const countMoved = () => {
     report.moved = {
@@ -331,6 +334,7 @@ export async function transferRoleAccess(
         keptFromStudents.has(target.id) &&
         held.some(overwriteAllowsView)
       ) {
+        for (const old of held) leftWithAccess.add(old.id)
         if (isCategory) {
           // The course's own spelling, as for a skipped category.
           const listed = course.categories.find(
@@ -514,6 +518,16 @@ export async function transferRoleAccess(
       }
     }
 
+    // SRV-19 — what is not searched: skipped categories, another course's
+    // student channels, and anything the course does not list.
+    const searched = new Set([...channels, ...categories].map(({ id }) => id))
+    for (const channel of guild) {
+      if (searched.has(channel.id)) continue
+      for (const entry of channel.permissionOverwrites ?? []) {
+        if (entry.type === 0) leftWithAccess.add(entry.id)
+      }
+    }
+
     try {
       // Categories last: Discord carries a category's change into the channels
       // still synced with it, which would hide what each one had.
@@ -543,11 +557,21 @@ export async function transferRoleAccess(
       report.refused.categories + report.refused.channels === 0
     if (complete) {
       for (const change of settled) {
+        const movedFrom = new Set(
+          moves.find(({ role }) => role === change.role)?.from
+        )
         courses.clearPendingRole(
           organizationId,
           course.id,
           change.role,
           change,
+          // SRV-19 — a role still there is forgotten only if this change took
+          // all its access; one renamed out of sight was never reached.
+          (id) =>
+            !roles.some((role) => role.id === id) ||
+            (movedFrom.has(id) &&
+              !leftWithAccess.has(id) &&
+              report.unreachableChannels === 0),
           db
         )
       }

@@ -5434,7 +5434,7 @@
   section: §21 Server Scaffolding on the Platform
   family: SRV
   phase: 58
-  status: In progress
+  status: Done
   review: false
 - id: WEB-88
   title: The course editor shows a role name taken from Discord
@@ -5451,7 +5451,7 @@
   section: §51 Courses Without Discord
   family: WEB
   phase: 58
-  status: In progress
+  status: Done
   review: false
 - id: WEB-89
   title: Saving a change Discord does not have yet asks whether to sync too
@@ -5468,5 +5468,5 @@
   section: §51 Courses Without Discord
   family: WEB
   phase: 59
-  status: In progress
+  status: Done
   review: false

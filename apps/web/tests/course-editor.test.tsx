@@ -18,6 +18,7 @@ import type {
   Project,
 } from '../src/api/types.js'
 import { CourseEditor } from '../src/pages/CourseEditor.js'
+import { answerSyncQuestion } from './helpers/sync-question.js'
 import { renderWithModal, withModal } from './helpers/render-with-modal.js'
 
 const {
@@ -1994,6 +1995,7 @@ describe('CourseEditor Discord server selector (TEN-9)', () => {
     const select = await screen.findByLabelText('Discord server')
     fireEvent.change(select, { target: { value: 'guild-b' } })
     fireEvent.click(screen.getByRole('button', { name: 'Save course' }))
+    await answerSyncQuestion('Save only')
 
     await waitFor(() =>
       expect(saveCourse).toHaveBeenCalledWith(
@@ -2043,6 +2045,7 @@ describe('CourseEditor Discord server selector (TEN-9)', () => {
 
     fireEvent.change(select, { target: { value: 'guild-a' } })
     fireEvent.click(screen.getByRole('button', { name: 'Save course' }))
+    await answerSyncQuestion('Save only')
 
     await waitFor(() =>
       expect(saveCourse).toHaveBeenCalledWith(
@@ -2149,6 +2152,7 @@ describe('CourseEditor Discord server selector (TEN-9)', () => {
     // Re-pointing to the one active binding is possible, and is sent.
     fireEvent.change(select, { target: { value: 'guild-a' } })
     fireEvent.click(screen.getByRole('button', { name: 'Save course' }))
+    await answerSyncQuestion('Save only')
 
     await waitFor(() =>
       expect(saveCourse).toHaveBeenCalledWith(
@@ -3337,6 +3341,7 @@ describe('CourseEditor category-name uniqueness feedback (WEB-51)', () => {
       target: { value: 'Web Design - EXTRA' },
     })
     fireEvent.click(screen.getByRole('button', { name: 'Save course' }))
+    await answerSyncQuestion('Save only')
     await waitFor(() => expect(saveCourse).toHaveBeenCalledTimes(1))
 
     // `saveCourse` echoes back `COURSE` as-is (one category, "Web Design -

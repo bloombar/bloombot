@@ -13,6 +13,7 @@ import type {
   RecordedPermissions,
 } from '../src/api/types.js'
 import { CourseEditor } from '../src/pages/CourseEditor.js'
+import { answerSyncQuestion } from './helpers/sync-question.js'
 import { renderWithModal } from './helpers/render-with-modal.js'
 
 const mocks = vi.hoisted(() => ({
@@ -176,6 +177,7 @@ describe('CourseEditor: recorded permissions (SRV-18)', () => {
 
     rename('Channel name', 'updates')
     fireEvent.click(saveButton())
+    await answerSyncQuestion('Save only')
     await waitFor(() => expect(mocks.saveCourse).toHaveBeenCalled())
     expect(sent().permissions).toEqual(readOnly)
     expect(sent().channels[0].permissions).toEqual(readOnly)

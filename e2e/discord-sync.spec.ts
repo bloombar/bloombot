@@ -252,6 +252,54 @@ test('syncing creates what Discord lacks, pulls in what the course lacks to be s
     // Only the placeholder of the emptied category.
     expect(guildNames()).toEqual([...before, 'temp'])
     await expect(save).toBeDisabled()
+
+    // WEB-89 — a change Discord lacks asks whether to sync too.
+    const question = page.getByRole('dialog', {
+      name: 'Sync with Discord too?',
+    })
+    const addChannel = async (name: string) => {
+      await page.getByRole('button', { name: 'Add channel' }).first().click()
+      await page
+        .getByRole('group', { name: 'Category', exact: true })
+        .first()
+        .getByLabel('Channel name')
+        .last()
+        .fill(name)
+    }
+    await addChannel('saved-only')
+    await save.click()
+    await question.getByRole('button', { name: 'Cancel' }).click()
+    await expect(question).toHaveCount(0)
+    // Nothing saved, the edit kept, and focus back where it was.
+    await expect(save).toBeEnabled()
+    await expect(save).toBeFocused()
+
+    await save.click()
+    await question.getByRole('button', { name: 'Save only' }).click()
+    await expect(save).toBeDisabled()
+    await expect(page.getByText('Saved', { exact: true })).toBeVisible()
+    expect(guildNames()).not.toContain('saved-only')
+
+    // From the prompt for leaving the tab, and back to see what came of it.
+    await addChannel('saved-and-synced')
+    await page.getByRole('tab', { name: 'General' }).click()
+    await page
+      .getByRole('dialog', { name: 'Save your changes?' })
+      .getByRole('button', { name: 'Save changes' })
+      .click()
+    await question.getByRole('button', { name: 'Save and sync' }).click()
+    await expect(page.getByRole('tab', { name: 'General' })).toHaveAttribute(
+      'aria-selected',
+      'true'
+    )
+    await runSyncJob(email, discordServer)
+    expect(guildNames()).toContain('saved-only')
+    expect(guildNames()).toContain('saved-and-synced')
+    await page.getByRole('tab', { name: 'Discord' }).click()
+    await expect(page.getByText('Created 2 channels on Discord.')).toBeVisible({
+      timeout: 10_000,
+    })
+    await expect(save).toBeDisabled()
   } finally {
     await discordServer.stop()
   }
@@ -320,6 +368,10 @@ test('a changed students role is moved by the next sync, and one renamed in Disc
 
     await page.getByLabel('Students role').fill(after)
     await save.click()
+    await page
+      .getByRole('dialog', { name: 'Sync with Discord too?' })
+      .getByRole('button', { name: 'Save only' })
+      .click()
     await expect(note).toBeVisible()
     // Saving alone changes nothing on Discord.
     expect(rolesOnCategory()).toEqual([before])

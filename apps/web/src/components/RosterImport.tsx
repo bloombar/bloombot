@@ -115,6 +115,8 @@ export interface RosterImportProps {
    * does not care which account is viewing.
    */
   viewerAccountId?: string
+  /** SRV-19 — called when a job ends, either way: it may have renamed a role. */
+  onSettled?: () => void
   /** Test-only override of `DEFAULT_STILL_QUEUED_HINT_AFTER_MS`. */
   stillQueuedHintAfterMs?: number
   /** Test-only override of `DEFAULT_POLL_INTERVAL_MS`. */
@@ -159,6 +161,7 @@ export function RosterImport({
   courseTitle,
   discordEnabled = true,
   viewerAccountId,
+  onSettled,
   stillQueuedHintAfterMs = DEFAULT_STILL_QUEUED_HINT_AFTER_MS,
   pollIntervalMs = DEFAULT_POLL_INTERVAL_MS,
 }: RosterImportProps) {
@@ -244,6 +247,12 @@ export function RosterImport({
       setStillQueued(false)
     }
   }, [settled])
+
+  const onSettledRef = useRef(onSettled)
+  onSettledRef.current = onSettled
+  useEffect(() => {
+    if (settled) onSettledRef.current?.()
+  }, [settled, job?.id])
 
   const chooseFile = (file: File): void => {
     setError(undefined)

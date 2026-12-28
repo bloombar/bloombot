@@ -640,3 +640,17 @@ from admins-only. This phase has a sync record those permissions, the course fil
 them.
 
 **In scope:** SRV-18, PORT-9
+
+## Phase 58 — Recognizing roles renamed in Discord
+
+The app knew a course's roles only by name, so one renamed in Discord was taken for missing and a second, empty
+one was created. This phase stores each role's Discord id and has a sync take the new name.
+
+**In scope:** SRV-19, WEB-88
+
+## Phase 59 — Offering to sync when saving
+
+A saved category, channel or role reached Discord only if someone then remembered to sync. This phase asks at the
+moment of saving.
+
+**In scope:** WEB-89

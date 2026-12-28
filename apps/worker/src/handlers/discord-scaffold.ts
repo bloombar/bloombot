@@ -109,7 +109,11 @@ import {
   leftOutTally,
   recordedOverwrites,
 } from './channel-permissions.js'
-import { recordRoleUse, refuseSwappedRoles } from './role-changes.js'
+import {
+  reconcileRenamedRoles,
+  recordRoleUse,
+  type RoleNameReport,
+} from './role-changes.js'
 
 type CourseWithCategories = NonNullable<ReturnType<typeof courses.getCourse>>
 type CourseCategoryWithChannels = CourseWithCategories['categories'][number]
@@ -195,7 +199,7 @@ export interface ScaffoldCategoryReport {
 }
 
 /** SRV-6..8's own report — what `@bloombot/actions`' `jobs.get` read action hands back once a scaffold job succeeds. */
-export interface ScaffoldReport {
+export interface ScaffoldReport extends RoleNameReport {
   courseId: string
   guildId: string
   categories: ScaffoldCategoryReport[]
@@ -448,29 +452,35 @@ export interface ScaffoldRun {
 export async function runDiscordScaffold(
   deps: DiscordScaffoldHandlerDependencies,
   payload: { courseId: string },
-  context: JobContext
+  context: JobContext,
+  /** SRV-19 — the role names a caller already took or kept in this run. */
+  earlierRoleNames?: RoleNameReport
 ): Promise<ScaffoldRun> {
-  const course: CourseWithCategories | undefined = courses.getCourse(
+  const stored: CourseWithCategories | undefined = courses.getCourse(
     context.organizationId,
     payload.courseId,
     context.db
   )
-  if (!course) {
+  if (!stored) {
     throw new Error(
       `discordServers.scaffold: course "${payload.courseId}" was not found in this organization`
     )
   }
 
-  // SRV-17 — before anything is created.
-  refuseSwappedRoles(course, DISCORD_SCAFFOLD_JOB_KIND)
+  // SRV-19 — read with the course (`reconcileRenamedRoles`).
+  const storedRoleIds = courses.getRoleIds(
+    context.organizationId,
+    stored.id,
+    context.db
+  )
 
   // TEN-11 — a course with no Discord has no guild to scaffold into. The
   // web panel disables the button, but a queued or MCP-issued job still
   // gets here, so it is refused with a reason rather than falling through
   // to "the organization's one binding".
-  if (!course.discordEnabled) {
+  if (!stored.discordEnabled) {
     throw new Error(
-      `discordServers.scaffold: course "${course.id}" uses no Discord — choose a Discord server for it before scaffolding`
+      `discordServers.scaffold: course "${stored.id}" uses no Discord — choose a Discord server for it before scaffolding`
     )
   }
 
@@ -484,14 +494,14 @@ export async function runDiscordScaffold(
   // the job's failure can tell them apart.
   const serverResolution = discordServers.resolveCourseDiscordServer(
     context.organizationId,
-    course.discordServerId,
+    stored.discordServerId,
     context.db
   )
   if (!serverResolution.ok) {
     throw new Error(
       serverResolution.reason === 'ambiguous'
-        ? `discordServers.scaffold: organization "${context.organizationId}" has more than one active Discord server, and course "${course.id}" does not say which one it routes in`
-        : `discordServers.scaffold: course "${course.id}" is bound to a Discord server that is no longer active`
+        ? `discordServers.scaffold: organization "${context.organizationId}" has more than one active Discord server, and course "${stored.id}" does not say which one it routes in`
+        : `discordServers.scaffold: course "${stored.id}" is bound to a Discord server that is no longer active`
     )
   }
   if (!serverResolution.binding) {
@@ -506,6 +516,17 @@ export async function runDiscordScaffold(
     deps.discordRestClient.listGuildRoles(deps.botToken, guildId),
     deps.discordRestClient.getBotUserId(deps.botToken),
   ])
+
+  // SRV-19 — first, before anything is created: a role renamed in Discord is
+  // not a missing one, and SRV-17's and its refusals are made here.
+  const { course, report: roleNames } = reconcileRenamedRoles(
+    stored,
+    storedRoleIds,
+    roles,
+    context,
+    DISCORD_SCAFFOLD_JOB_KIND,
+    earlierRoleNames
+  )
 
   // SRV-18 — before anything, roles included, is created.
   const held = await checkRecordedPermissions({
@@ -638,10 +659,22 @@ export async function runDiscordScaffold(
 
   // SRV-17 — recorded before any write below can grant either role.
   if (adminsRoleId !== undefined) {
-    recordRoleUse(course, 'admins', context, DISCORD_SCAFFOLD_JOB_KIND)
+    recordRoleUse(
+      course,
+      'admins',
+      adminsRoleId,
+      context,
+      DISCORD_SCAFFOLD_JOB_KIND
+    )
   }
   if (studentsRoleId !== undefined) {
-    recordRoleUse(course, 'students', context, DISCORD_SCAFFOLD_JOB_KIND)
+    recordRoleUse(
+      course,
+      'students',
+      studentsRoleId,
+      context,
+      DISCORD_SCAFFOLD_JOB_KIND
+    )
   }
   const formerStudentsRoleIds = (course.pendingStudentsRoles ?? []).flatMap(
     (name) => resolveRoleId(roles, name) ?? []
@@ -1054,6 +1087,7 @@ export async function runDiscordScaffold(
       undeclaredPrivate,
       unresolvedRoles,
       rolesCreated,
+      ...roleNames,
       ...(leftOut.report().length > 0
         ? { leftOutAllows: leftOut.report() }
         : {}),

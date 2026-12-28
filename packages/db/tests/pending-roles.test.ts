@@ -348,7 +348,15 @@ describe('clearPendingRole', () => {
     courseId: string,
     read: { pending: string[]; current: string | null },
     org = organizationId
-  ) => courses.clearPendingRole(org, courseId, 'admins', read, testDb.db)
+  ) =>
+    courses.clearPendingRole(
+      org,
+      courseId,
+      'admins',
+      read,
+      () => true,
+      testDb.db
+    )
 
   it('clears only while the names are the ones read', () => {
     const id = seed()

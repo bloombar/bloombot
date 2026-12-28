@@ -5400,7 +5400,7 @@
   section: §35 Course Portability
   family: PORT
   phase: 57
-  status: In review
+  status: Done
   review: false
 - id: SRV-18
   title: A sync records channel permissions, and creation applies them
@@ -5417,5 +5417,56 @@
   section: §21 Server Scaffolding on the Platform
   family: SRV
   phase: 57
-  status: In review
+  status: Done
+  review: false
+- id: SRV-19
+  title: A sync recognizes a role renamed in Discord
+  full: "A course stores the Discord id of its admins and students roles beside
+    their names, recorded when a job uses the role (SRV-17) and has found or
+    made it in the server. The id belongs to the saved name and server: a save
+    that changes the name (other than by case or surrounding space), or a change
+    of server, forgets it. A new, duplicated or imported course has none, nor
+    has a course until a job has run after this shipped. Before it resolves or
+    creates any role, a sync, a scaffold and roster import look up each stored
+    id. If that role is still in the server under another name, and no role
+    there has the saved name, the role was renamed: the course takes the new
+    name, and no role is created. This…"
+  section: §21 Server Scaffolding on the Platform
+  family: SRV
+  phase: 58
+  status: In progress
+  review: false
+- id: WEB-88
+  title: The course editor shows a role name taken from Discord
+  full: When a sync takes a renamed role's new name (SRV-19), the role field shows
+    it without a reload and without counting as an unsaved change, and the
+    status line gives the earlier and new names. It says the course now uses the
+    new name only if the course, read again, has it. If the course has the
+    earlier one, a save made during the sync having put it back, it says to
+    enter the new name and save before the next sync, since that sync would
+    otherwise move access to a new role of the earlier name. If the course
+    cannot be read again, it says to reload the page before saving. If the
+    person had edited that field meanwhile, their text stays, as an unsaved
+    change. When the saved name was kept because…
+  section: §51 Courses Without Discord
+  family: WEB
+  phase: 58
+  status: In progress
+  review: false
+- id: WEB-89
+  title: Saving a change Discord does not have yet asks whether to sync too
+  full: "Saving an existing course asks whether to save only or to save and sync,
+    when the save holds a change a sync (SRV-14, SRV-17) would carry to Discord:
+    a new or renamed category or channel, a changed admins or students role that
+    is not empty, or Discord turned on or its server changed for a course with a
+    category. Cancelling saves nothing and keeps the edits. Saving only leaves
+    Discord as it is. Saving and syncing starts the sync once the save has
+    succeeded, and not if it is refused. It does not ask about changes a sync
+    would not carry: a removal, an admins-only setting on an existing channel, a
+    private channel, a setting unrelated to Discord, or rows a sync just brought
+    from Discord. Nor…"
+  section: §51 Courses Without Discord
+  family: WEB
+  phase: 59
+  status: Backlog
   review: false

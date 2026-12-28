@@ -4,6 +4,7 @@
  */
 
 import type { ApiError } from '../api/client.js'
+import type { Course } from '../api/types.js'
 import type { DiscordSyncOutcome } from '../hooks/useDiscordSync.js'
 import { SpinnerIcon, SyncIcon } from '../icons.js'
 import { Button } from './Button.js'
@@ -105,6 +106,54 @@ function permissionSentences({
     )
   }
   return sentences
+}
+
+/**
+ * The course as read after the sync, `failed` if that read failed, and
+ * `undefined` until it answers.
+ */
+export type CourseAfterSync = Course | 'failed' | undefined
+
+/**
+ * SRV-19/WEB-88 — one renamed role. That the course uses the new name is said
+ * only of the course as read again: a save made during the sync can have put
+ * the old one back.
+ */
+function renamedSentence(
+  {
+    role,
+    from,
+    to,
+  }: NonNullable<DiscordSyncOutcome['notes']['renamedRoles']>[number],
+  course: CourseAfterSync
+): string {
+  const renamed = `The ${role} role “${from}” was renamed “${to}” in Discord`
+  if (course === undefined) return `${renamed}.`
+  if (course === 'failed') {
+    return `${renamed}, but the course could not be read again. Reload the page before saving.`
+  }
+  const stored = role === 'admins' ? course.adminsRole : course.studentsRole
+  const same = (name: string) =>
+    stored?.trim().toLowerCase() === name.trim().toLowerCase()
+  if (same(to)) return `${renamed}, and the course now uses that name.`
+  if (same(from)) {
+    return `${renamed}, but the course still has “${from}”: a save made during the sync put it back. Enter “${to}” as the ${role} role and save before the next sync; otherwise the sync moves access to a new role named “${from}”.`
+  }
+  return `${renamed}, but the course’s ${role} role has since been saved as something else.`
+}
+
+/** SRV-19/WEB-88 — role names taken from Discord, or kept though renamed there. */
+function roleNameSentences(
+  { renamedRoles = [], keptRoleNames = [] }: DiscordSyncOutcome['notes'],
+  course: CourseAfterSync
+): string[] {
+  return [
+    ...renamedRoles.map((entry) => renamedSentence(entry, course)),
+    ...keptRoleNames.map(
+      ({ role, name, nowCalled }) =>
+        `The course’s ${role} role is now the Discord role named “${name}”. The one it used before is now called “${nowCalled}”; enter that name as the ${role} role to switch to it.`
+    ),
+  ]
 }
 
 /**
@@ -211,23 +260,27 @@ function roleSentences({
  * With nothing to report, it says what a sync always leaves out rather than
  * that both sides agree: the job does not count everything it skips.
  */
-function outcomeSentence({
-  addedCategories,
-  addedChannels,
-  skipped,
-  notListed,
-  serverChanged,
-  created,
-  leftOutAllows,
-  notes,
-  roleTransfer,
-}: DiscordSyncOutcome): string {
+function outcomeSentence(
+  {
+    addedCategories,
+    addedChannels,
+    skipped,
+    notListed,
+    serverChanged,
+    created,
+    leftOutAllows,
+    notes,
+    roleTransfer,
+  }: DiscordSyncOutcome,
+  course: CourseAfterSync
+): string {
   const sentences: string[] = []
   if (created.categories + created.channels > 0) {
     sentences.push(
       `Created ${counted(created.categories, created.channels)} on Discord.`
     )
   }
+  sentences.push(...roleNameSentences(notes, course))
   if (leftOutAllows?.length) sentences.push(leftOutSentence(leftOutAllows))
   sentences.push(...permissionSentences(notes))
   if (addedCategories + addedChannels > 0) {
@@ -255,12 +308,14 @@ export function DiscordSyncStatus({
   running,
   stillQueued,
   outcome,
+  course,
   failure,
   error,
 }: {
   running: boolean
   stillQueued: boolean
   outcome: DiscordSyncOutcome | undefined
+  course: CourseAfterSync
   failure: string | undefined
   error: ApiError | undefined
 }) {
@@ -268,7 +323,9 @@ export function DiscordSyncStatus({
     <>
       {(running || outcome) && (
         <p role="status" className="text-sm text-neutral-700">
-          {running ? 'Syncing with Discord…' : outcomeSentence(outcome!)}
+          {running
+            ? 'Syncing with Discord…'
+            : outcomeSentence(outcome!, course)}
         </p>
       )}
       {stillQueued && (

@@ -314,6 +314,22 @@ export const courses = sqliteTable(
     // role-less courses never collide with each other).
     adminsRole: text('admins_role'),
     studentsRole: text('students_role'),
+    // SRV-19 — the Discord ids of those two roles, so that one renamed in
+    // Discord is recognized. Recorded when a job uses the role; a save that
+    // changes the name or the server forgets it. Left out of `courseColumns`
+    // below: no read of a course, or export, carries them.
+    adminsRoleId: text('admins_role_id'),
+    studentsRoleId: text('students_role_id'),
+    // Every Discord role id each has been used with, the current one included,
+    // so that no job hands one of them to the other role: a role keeps its
+    // access in Discord until a change of it has been applied, whatever it is
+    // renamed. Kept through saves; `repos/courses.ts` says when it is forgotten.
+    adminsUsedRoleIds: text('admins_used_role_ids', { mode: 'json' }).$type<
+      string[]
+    >(),
+    studentsUsedRoleIds: text('students_used_role_ids', {
+      mode: 'json',
+    }).$type<string[]>(),
     // SRV-17 — per role, the earlier names whose channel access a Discord sync
     // has yet to move to the current one, earliest remembered first; `null`
     // when there are none. Written by `repos/courses.ts` alone: a save adds
@@ -453,9 +469,18 @@ export const courses = sqliteTable(
 // ADMIN-16 — every `courses` column an ordinary read returns. The denial is
 // the platform administrator's own note, so it is left out here and read only
 // through `repos/course-approval.ts`.
-// eslint-disable-next-line @typescript-eslint/no-unused-vars
-const { aiApprovalDeniedAt: _aiApprovalDeniedAt, ...ownerVisibleColumns } =
-  getTableColumns(courses)
+// SRV-19 — the role ids are the jobs' own, read through
+// `repos/courses.ts#getRoleIds`.
+const {
+  /* eslint-disable @typescript-eslint/no-unused-vars */
+  aiApprovalDeniedAt: _aiApprovalDeniedAt,
+  adminsRoleId: _adminsRoleId,
+  studentsRoleId: _studentsRoleId,
+  adminsUsedRoleIds: _adminsUsedRoleIds,
+  studentsUsedRoleIds: _studentsUsedRoleIds,
+  /* eslint-enable @typescript-eslint/no-unused-vars */
+  ...ownerVisibleColumns
+} = getTableColumns(courses)
 export const courseColumns = ownerVisibleColumns
 
 /** SRV-18 — one subject's allowed and denied permission names. */

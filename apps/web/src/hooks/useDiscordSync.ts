@@ -25,7 +25,12 @@ export interface DiscordSyncOutcome {
   /** SRV-18 — what else was not applied or read as recorded. */
   notes: Pick<
     DiscordSyncResult,
-    'unresolvedRoles' | 'unnamedRoleDenies' | 'closedInCategory' | 'partlyRead'
+    | 'unresolvedRoles'
+    | 'unnamedRoleDenies'
+    | 'closedInCategory'
+    | 'partlyRead'
+    | 'renamedRoles'
+    | 'keptRoleNames'
   >
   /** SRV-17 — what was done about a changed role, if one was pending. */
   roleTransfer: DiscordSyncResult['roleTransfer']
@@ -44,6 +49,8 @@ export interface UseDiscordSyncOptions<Asked> {
     DiscordSyncOutcome,
     'created' | 'roleTransfer' | 'leftOutAllows' | 'notes'
   >
+  /** A failed job may have stored something first (SRV-19). */
+  onFailed: () => void
   pollIntervalMs: number
   stillQueuedHintAfterMs: number
 }
@@ -55,6 +62,7 @@ export function useDiscordSync<Asked>({
   courseId,
   holdResult,
   apply,
+  onFailed,
   pollIntervalMs,
   stillQueuedHintAfterMs,
 }: UseDiscordSyncOptions<Asked>) {
@@ -103,6 +111,7 @@ export function useDiscordSync<Asked>({
     if (job.status === 'failed') {
       setFailure(job.lastError ?? 'The sync did not finish.')
       setJob(undefined)
+      onFailed()
     } else if (job.status === 'succeeded' && !holdResult) {
       const result = job.result as DiscordSyncResult
       setOutcome({

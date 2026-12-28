@@ -43,6 +43,7 @@ import type { JobContext, JobHandler } from '@bloombot/jobs'
 
 import { permissionReading } from './channel-permissions.js'
 import { namesAPerson, readCategory } from './channel-privacy.js'
+import { reconcileRenamedRoles, type RoleNameReport } from './role-changes.js'
 import { DISCORD_DELETE_JOB_KIND } from './discord-delete.js'
 import {
   hasPendingRole,
@@ -92,7 +93,7 @@ export interface ImportableCategory {
   permissions?: schema.StoredPermissions
 }
 
-export interface DiscordSyncReport {
+export interface DiscordSyncReport extends RoleNameReport {
   courseId: string
   /** The server read, so the panel can tell it is still the course's. */
   guildId: string
@@ -178,14 +179,26 @@ export function createDiscordSyncHandler(
     const serverId = resolution?.ok ? resolution.binding?.serverId : undefined
     refuseDuringDeletion(serverId)
     // SRV-17 — still before anything is created.
+    let roleNames: RoleNameReport = {}
     if (before && serverId && hasPendingRole(before)) {
-      refuseAmbiguousRoles(
-        before,
-        await deps.discordRestClient.listGuildRoles(deps.botToken, serverId)
+      const ids = courses.getRoleIds(organizationId, before.id, db)
+      const roles = await deps.discordRestClient.listGuildRoles(
+        deps.botToken,
+        serverId
       )
+      // SRV-19 — first, so that the check is of the names now in force.
+      const reconciled = reconcileRenamedRoles(
+        before,
+        ids,
+        roles,
+        context,
+        DISCORD_SYNC_JOB_KIND
+      )
+      roleNames = reconciled.report
+      refuseAmbiguousRoles(reconciled.course, roles)
     }
 
-    const run = await runDiscordScaffold(deps, payload, context)
+    const run = await runDiscordScaffold(deps, payload, context, roleNames)
     const { report, course, guildId, botUserId, studentsRoleId } = run
 
     // SRV-17 — before the server is read again, so that what is imported
@@ -317,6 +330,8 @@ export function createDiscordSyncHandler(
       courseId: course.id,
       guildId,
       created: countCreated(report),
+      ...(report.renamedRoles ? { renamedRoles: report.renamedRoles } : {}),
+      ...(report.keptRoleNames ? { keptRoleNames: report.keptRoleNames } : {}),
       ...(report.leftOutAllows ? { leftOutAllows: report.leftOutAllows } : {}),
       ...(report.unnamedRoleDenies
         ? { unnamedRoleDenies: report.unnamedRoleDenies }

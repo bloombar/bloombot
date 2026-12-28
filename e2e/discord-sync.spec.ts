@@ -257,7 +257,7 @@ test('syncing creates what Discord lacks, pulls in what the course lacks to be s
   }
 })
 
-test('a changed students role is moved to the new role by the next sync (SRV-17, WEB-87)', async ({
+test('a changed students role is moved by the next sync, and one renamed in Discord is taken up (SRV-17, SRV-19, WEB-87, WEB-88)', async ({
   page,
 }) => {
   const suffix = randomUUID().slice(0, 8)
@@ -333,6 +333,31 @@ test('a changed students role is moved to the new role by the next sync (SRV-17,
     ).toBeVisible({ timeout: 10_000 })
     expect(rolesOnCategory()).toEqual([after])
     await expect(note).toHaveCount(0)
+
+    // SRV-19/WEB-88 — renamed in Discord: the course takes the name.
+    const renamed = `renamed-${suffix}`
+    const roles = () =>
+      discordServer.guildRolesFor(guildId) as { id: string; name: string }[]
+    discordServer.setGuildRoles(
+      guildId,
+      roles().map((role) =>
+        role.name === after ? { ...role, name: renamed } : role
+      )
+    )
+    const count = roles().length
+    await syncButton.click()
+    await runSyncJob(email, discordServer)
+    await expect(
+      page.getByText(
+        `The students role “${after}” was renamed “${renamed}” in Discord, and the course now uses that name.`
+      )
+    ).toBeVisible({ timeout: 10_000 })
+    await expect(page.getByLabel('Students role')).toHaveValue(renamed)
+    await expect(save).toBeDisabled()
+    // No empty role was made under the old name.
+    expect(roles()).toHaveLength(count)
+    await page.reload()
+    await expect(page.getByLabel('Students role')).toHaveValue(renamed)
   } finally {
     await discordServer.stop()
   }

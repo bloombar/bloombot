@@ -19,6 +19,9 @@ const mocks = vi.hoisted(() => ({
   getJobStatus: vi.fn(),
   syncCourseDiscord: vi.fn(),
   deleteDiscordChannel: vi.fn(),
+  scaffoldCourseDiscord: vi.fn(),
+  importRoster: vi.fn(),
+  listRosterAcknowledgements: vi.fn(),
 }))
 
 vi.mock('../src/api/client.js', async () => ({
@@ -110,13 +113,16 @@ afterEach(() => {
   vi.resetAllMocks()
 })
 
-const editor = (courseId: string | undefined) => (
+const editor = (
+  courseId: string | undefined,
+  tab: 'discord' | 'roster' = 'discord'
+) => (
   <CourseEditor
     navigate={vi.fn()}
     organizationId="org-1"
     project={PROJECT}
     courseId={courseId}
-    tab="discord"
+    tab={tab}
     onSaved={vi.fn()}
     onOpenChat={vi.fn()}
     onCancel={vi.fn()}
@@ -943,5 +949,144 @@ describe('CourseEditor: a changed role (WEB-87)', () => {
 
     expect(screen.getByText(clearedNote('admins'))).toBeInTheDocument()
     expect(note()).toBeInTheDocument()
+  })
+})
+
+describe('CourseEditor: a role renamed in Discord (SRV-19, WEB-88)', () => {
+  const RENAMED = { ...COURSE, adminsRole: 'crew' }
+  const adminsField = () =>
+    screen.getByLabelText<HTMLInputElement>('Admins role')
+  const renamed = {
+    ...FOUND,
+    categories: [],
+    renamedRoles: [{ role: 'admins', from: 'admins', to: 'crew' }],
+  }
+  const sentence =
+    'The admins role “admins” was renamed “crew” in Discord, and the course now uses that name.'
+
+  /** Ends the running job, the course by then reading as `after`. */
+  const end = (ended: JobStatus, after: Course = RENAMED) => {
+    mocks.getCourse.mockResolvedValue(after)
+    mocks.getJobStatus.mockResolvedValue(ended)
+  }
+
+  it('shows the new name as saved, and says what changed', async () => {
+    await open()
+    await startSync()
+    end(job('succeeded', renamed))
+
+    expect(await screen.findByText(sentence)).toBeInTheDocument()
+    await waitFor(() => expect(adminsField().value).toBe('crew'))
+    expect(saveButton()).toBeDisabled()
+    expect(screen.queryByText(/Nothing to add/)).not.toBeInTheDocument()
+  })
+
+  it('leaves what was typed into the field meanwhile, as unsaved', async () => {
+    await open()
+    await startSync()
+    fireEvent.change(adminsField(), { target: { value: 'tutors' } })
+    end(job('succeeded', renamed))
+
+    await screen.findByText(sentence)
+    await waitFor(() => expect(mocks.getCourse).toHaveBeenCalledTimes(2))
+    expect(adminsField().value).toBe('tutors')
+    expect(saveButton()).toBeEnabled()
+    // Against the new name now: typing it back leaves nothing to save.
+    fireEvent.change(adminsField(), { target: { value: 'crew' } })
+    expect(saveButton()).toBeDisabled()
+  })
+
+  it('says which role is used when the saved name was kept', async () => {
+    await open()
+    await startSync()
+    end(
+      job('succeeded', {
+        ...FOUND,
+        categories: [],
+        keptRoleNames: [
+          { role: 'students', name: 'students', nowCalled: 'last-term' },
+        ],
+      }),
+      COURSE
+    )
+
+    expect(
+      await screen.findByText(
+        'The course’s students role is now the Discord role named “students”. The one it used before is now called “last-term”; enter that name as the students role to switch to it.'
+      )
+    ).toBeInTheDocument()
+  })
+
+  it('shows a name taken before the sync failed', async () => {
+    await open()
+    await startSync()
+    end(job('failed'))
+
+    await screen.findByRole('alert')
+    await waitFor(() => expect(adminsField().value).toBe('crew'))
+    expect(saveButton()).toBeDisabled()
+  })
+
+  it('shows a name a scaffold took', async () => {
+    mocks.scaffoldCourseDiscord.mockResolvedValue({ jobId: 'job-1' })
+    await open()
+    end(job('succeeded', {}))
+    fireEvent.click(
+      screen.getByRole('button', { name: 'Create Discord channels' })
+    )
+
+    await waitFor(() => expect(adminsField().value).toBe('crew'))
+    expect(saveButton()).toBeDisabled()
+  })
+
+  it('says the old name was put back, and what to do before the next sync', async () => {
+    await open()
+    await startSync()
+    // The course as a save during the sync left it.
+    end(job('succeeded', renamed), COURSE)
+
+    expect(
+      await screen.findByText(
+        'The admins role “admins” was renamed “crew” in Discord, but the course still has “admins”: a save made during the sync put it back. Enter “crew” as the admins role and save before the next sync; otherwise the sync moves access to a new role named “admins”.'
+      )
+    ).toBeInTheDocument()
+    expect(screen.queryByText(/now uses that name/)).not.toBeInTheDocument()
+  })
+
+  it('says to reload when the course could not be read again', async () => {
+    await open()
+    await startSync()
+    mocks.getCourse.mockRejectedValue(new ApiError(500, { error: 'boom' }))
+    mocks.getJobStatus.mockResolvedValue(job('succeeded', renamed))
+
+    expect(
+      await screen.findByText(
+        'The admins role “admins” was renamed “crew” in Discord, but the course could not be read again. Reload the page before saving.'
+      )
+    ).toBeInTheDocument()
+    expect(screen.queryByText(/now uses that name/)).not.toBeInTheDocument()
+  })
+
+  it('shows a name a roster import took', async () => {
+    mocks.listRosterAcknowledgements.mockResolvedValue([])
+    mocks.importRoster.mockResolvedValue({ jobId: 'job-1' })
+    renderWithModal(editor('course-1', 'roster'))
+    const drop = await screen.findByRole('button', { name: /Roster CSV/ })
+    end(job('succeeded', {}))
+    fireEvent.drop(drop, {
+      dataTransfer: {
+        files: [new File(['First,Last,Email,Discord,GitHub\n'], 'r.csv')],
+        types: ['Files'],
+      },
+    })
+    fireEvent.click(
+      screen.getByRole('checkbox', { name: /Uploading my students' names/ })
+    )
+    fireEvent.click(screen.getByRole('button', { name: 'Import roster' }))
+
+    // Read once on opening, and again when the import finished.
+    await waitFor(() => expect(mocks.getCourse).toHaveBeenCalledTimes(2))
+    fireEvent.click(screen.getByRole('tab', { name: 'Discord' }))
+    await waitFor(() => expect(adminsField().value).toBe('crew'))
   })
 })

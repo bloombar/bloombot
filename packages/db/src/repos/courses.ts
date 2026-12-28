@@ -60,8 +60,16 @@ export {
   type ObservedPermissions,
 } from './course-permissions.js'
 
-// ADMIN-16 — without the denial column (`schema.ts#courseColumns`).
-export type Course = Omit<typeof courses.$inferSelect, 'aiApprovalDeniedAt'>
+// ADMIN-16, SRV-19 — without the denial column and the role ids
+// (`schema.ts#courseColumns`).
+export type Course = Omit<
+  typeof courses.$inferSelect,
+  | 'aiApprovalDeniedAt'
+  | 'adminsRoleId'
+  | 'studentsRoleId'
+  | 'adminsUsedRoleIds'
+  | 'studentsUsedRoleIds'
+>
 export type CourseCategory = typeof courseCategories.$inferSelect
 export type CourseChannel = typeof courseChannels.$inferSelect
 type ProjectRow = typeof projects.$inferSelect
@@ -562,8 +570,19 @@ function pendingRole(
   }
 }
 
+/** SRV-19 — the columns `courseColumns` leaves to the jobs. */
+const roleIdColumns = {
+  adminsRoleId: courses.adminsRoleId,
+  studentsRoleId: courses.studentsRoleId,
+  adminsUsedRoleIds: courses.adminsUsedRoleIds,
+  studentsUsedRoleIds: courses.studentsUsedRoleIds,
+}
+
 /**
- * SRV-17 — the pending role columns a save writes. Read inside the save's own
+ * SRV-17/SRV-19 — the pending role and role id columns a save writes. A role id
+ * belongs to the saved name and server, so it is kept only while both are; the
+ * ids a role has been used with are kept while the server is, whatever the
+ * names (a return to a name included: that role still has the access). Read inside the save's own
  * transaction, since a sync may be marking or clearing them from another
  * process. Nothing is kept across a change of Discord server (turning Discord
  * off or on included): the old roles belong to the server left behind.
@@ -579,20 +598,28 @@ function pendingRoleColumns(
   },
   tx: Executor
 ): Pick<
-  Course,
+  typeof courses.$inferSelect,
   | 'pendingAdminsRoles'
   | 'pendingStudentsRoles'
   | 'adminsRoleUsed'
   | 'studentsRoleUsed'
+  | 'adminsRoleId'
+  | 'studentsRoleId'
+  | 'adminsUsedRoleIds'
+  | 'studentsUsedRoleIds'
 > {
   const none = {
+    adminsRoleId: null,
+    studentsRoleId: null,
+    adminsUsedRoleIds: null,
+    studentsUsedRoleIds: null,
     pendingAdminsRoles: null,
     pendingStudentsRoles: null,
     adminsRoleUsed: false,
     studentsRoleUsed: false,
   }
   const stored = tx
-    .select(courseColumns)
+    .select({ ...courseColumns, ...roleIdColumns })
     .from(courses)
     .where(
       and(
@@ -640,6 +667,14 @@ function pendingRoleColumns(
     next.studentsRole
   )
   return {
+    adminsRoleId: isSameRoleName(stored.adminsRole, next.adminsRole)
+      ? stored.adminsRoleId
+      : null,
+    studentsRoleId: isSameRoleName(stored.studentsRole, next.studentsRole)
+      ? stored.studentsRoleId
+      : null,
+    adminsUsedRoleIds: stored.adminsUsedRoleIds,
+    studentsUsedRoleIds: stored.studentsUsedRoleIds,
     pendingAdminsRoles: admins.names,
     pendingStudentsRoles: students.names,
     adminsRoleUsed: admins.used,
@@ -678,56 +713,299 @@ function stillAsRead(
  * Recorded before the first write that could, so that a later change moves what
  * it was given, even if the job only partly succeeds. `false`, writing nothing,
  * if a save has changed the name or the course's server since the job read them.
+ * SRV-19 — `roleId`, the role found or made, is recorded with it, and `false`
+ * too if the other role has been used with that id.
  */
 export function markRoleUsed(
   organizationId: string,
   courseId: string,
   role: 'admins' | 'students',
-  read: { name: string; discordServerId: string | null },
-  db: Executor
+  read: { name: string; discordServerId: string | null; roleId?: string },
+  db: Database
 ): boolean {
   const name = role === 'admins' ? courses.adminsRole : courses.studentsRole
-  const result = db
-    .update(courses)
-    .set(
-      role === 'admins' ? { adminsRoleUsed: true } : { studentsRoleUsed: true }
-    )
-    .where(
-      and(
-        eq(courses.id, courseId),
-        eq(courses.organizationId, organizationId),
-        eq(name, read.name),
-        read.discordServerId === null
-          ? isNull(courses.discordServerId)
-          : eq(courses.discordServerId, read.discordServerId)
+  const where = and(
+    eq(courses.id, courseId),
+    eq(courses.organizationId, organizationId),
+    isNull(courses.deletedAt),
+    eq(name, read.name),
+    read.discordServerId === null
+      ? isNull(courses.discordServerId)
+      : eq(courses.discordServerId, read.discordServerId)
+  )
+  return writeTransaction(db, (tx) => {
+    const stored = tx.select(roleIdColumns).from(courses).where(where).get()
+    if (!stored) return false
+    const { roleId } = read
+    const theirs =
+      role === 'admins' ? stored.studentsUsedRoleIds : stored.adminsUsedRoleIds
+    if (roleId !== undefined && theirs?.includes(roleId)) return false
+    const mine =
+      (role === 'admins'
+        ? stored.adminsUsedRoleIds
+        : stored.studentsUsedRoleIds) ?? []
+    const used =
+      roleId === undefined || mine.includes(roleId) ? mine : [...mine, roleId]
+    tx.update(courses)
+      .set(
+        role === 'admins'
+          ? {
+              adminsRoleUsed: true,
+              adminsRoleId: roleId,
+              adminsUsedRoleIds: used.length > 0 ? used : null,
+            }
+          : {
+              studentsRoleUsed: true,
+              studentsRoleId: roleId,
+              studentsUsedRoleIds: used.length > 0 ? used : null,
+            }
       )
-    )
-    .run()
-  return result.changes > 0
+      .where(where)
+      .run()
+    return true
+  })
 }
 
 /**
  * SRV-17 — a sync has applied one role's changes. Cleared only if the names
  * are still the ones the job read, so a save made while it ran is left for the
- * next sync. Returns whether it cleared.
+ * next sync. Returns whether it cleared. SRV-19 — of the role ids used before
+ * the current one, only those `mayForget` picks are forgotten: the caller knows
+ * which roles the change really reached.
  */
 export function clearPendingRole(
   organizationId: string,
   courseId: string,
   role: 'admins' | 'students',
   read: PendingRoleRead,
-  db: Executor
+  mayForget: (roleId: string) => boolean,
+  db: Database
 ): boolean {
-  const result = db
-    .update(courses)
-    .set(
-      role === 'admins'
-        ? { pendingAdminsRoles: null }
-        : { pendingStudentsRoles: null }
+  const where = and(
+    stillAsRead(organizationId, courseId, role, read),
+    isNull(courses.deletedAt)
+  )
+  return writeTransaction(db, (tx) => {
+    const stored = tx.select(roleIdColumns).from(courses).where(where).get()
+    if (!stored) return false
+    const current =
+      role === 'admins' ? stored.adminsRoleId : stored.studentsRoleId
+    const kept = (
+      (role === 'admins'
+        ? stored.adminsUsedRoleIds
+        : stored.studentsUsedRoleIds) ?? []
+    ).filter((id) => id === current || !mayForget(id))
+    const used = kept.length > 0 ? kept : null
+    tx.update(courses)
+      .set(
+        role === 'admins'
+          ? { pendingAdminsRoles: null, adminsUsedRoleIds: used }
+          : { pendingStudentsRoles: null, studentsUsedRoleIds: used }
+      )
+      .where(where)
+      .run()
+    return true
+  })
+}
+
+/**
+ * SRV-19 — the Discord role ids recorded for a course, for the jobs alone: each
+ * role's current one, and every one it has been used with (`used…`).
+ */
+export function getRoleIds(
+  organizationId: string,
+  courseId: string,
+  db: Executor
+):
+  | {
+      admins: string | null
+      students: string | null
+      usedAdmins: string[]
+      usedStudents: string[]
+    }
+  | undefined {
+  const stored = db
+    .select(roleIdColumns)
+    .from(courses)
+    .where(
+      and(
+        eq(courses.id, courseId),
+        eq(courses.organizationId, organizationId),
+        isNull(courses.deletedAt)
+      )
     )
-    .where(stillAsRead(organizationId, courseId, role, read))
-    .run()
-  return result.changes > 0
+    .get()
+  return (
+    stored && {
+      admins: stored.adminsRoleId,
+      students: stored.studentsRoleId,
+      usedAdmins: stored.adminsUsedRoleIds ?? [],
+      usedStudents: stored.studentsUsedRoleIds ?? [],
+    }
+  )
+}
+
+/** SRV-19 — one role renamed in Discord: its id, the saved name and the new one. */
+export interface RoleRename {
+  role: 'admins' | 'students'
+  id: string
+  from: string
+  to: string
+}
+
+export type AdoptRoleNamesResult =
+  | {
+      ok: true
+      course: Pick<
+        Course,
+        | 'adminsRole'
+        | 'studentsRole'
+        | 'pendingAdminsRoles'
+        | 'pendingStudentsRoles'
+        | 'adminsRoleUsed'
+        | 'studentsRoleUsed'
+      >
+    }
+  /** A save changed a name, id or the server since they were read. */
+  | { ok: false; reason: 'changed' }
+  /** The course cannot take the new names. */
+  | { ok: false; reason: 'refused'; conflict: CourseNameConflict }
+
+/**
+ * SRV-19 — takes the new names of roles renamed in Discord, all or none, only
+ * while each saved name, role id and the course's server are those read. Refused
+ * where a save of the names would be, and for a name the other role had before a
+ * change still waiting (SRV-17). Not a change of role: the replaced name is not
+ * remembered. A new name that is one of the role's own waiting names stops being
+ * one, as in `pendingRole`.
+ */
+export function adoptRoleNames(
+  organizationId: string,
+  courseId: string,
+  read: { discordServerId: string | null; renames: RoleRename[] },
+  db: Database
+): AdoptRoleNamesResult {
+  return writeTransaction(db, (tx): AdoptRoleNamesResult => {
+    const stored = tx
+      .select({ ...courseColumns, ...roleIdColumns })
+      .from(courses)
+      .where(
+        and(
+          eq(courses.id, courseId),
+          eq(courses.organizationId, organizationId),
+          isNull(courses.deletedAt)
+        )
+      )
+      .get()
+    const unchanged =
+      stored?.discordEnabled &&
+      stored.discordServerId === read.discordServerId &&
+      read.renames.every(({ role, id, from }) =>
+        role === 'admins'
+          ? stored.adminsRole === from && stored.adminsRoleId === id
+          : stored.studentsRole === from && stored.studentsRoleId === id
+      )
+    if (!stored || !unchanged) return { ok: false, reason: 'changed' }
+
+    const next = {
+      adminsRole: stored.adminsRole,
+      studentsRole: stored.studentsRole,
+      pendingAdminsRoles: stored.pendingAdminsRoles,
+      pendingStudentsRoles: stored.pendingStudentsRoles,
+      adminsRoleUsed: stored.adminsRoleUsed,
+      studentsRoleUsed: stored.studentsRoleUsed,
+    }
+    for (const { role, id, to } of read.renames) {
+      const other = role === 'admins' ? 'students' : 'admins'
+      const theirIds =
+        role === 'admins'
+          ? stored.studentsUsedRoleIds
+          : stored.adminsUsedRoleIds
+      if (theirIds?.includes(id)) {
+        return {
+          ok: false,
+          reason: 'refused',
+          conflict: {
+            field: `${role}Role`,
+            name: to,
+            message: `Role "${to}" is one this course used for ${other}.`,
+          },
+        }
+      }
+      const theirs =
+        role === 'admins'
+          ? stored.pendingStudentsRoles
+          : stored.pendingAdminsRoles
+      if (theirs?.some((name) => isSameRoleName(name, to))) {
+        return {
+          ok: false,
+          reason: 'refused',
+          conflict: {
+            field: `${role}Role`,
+            name: to,
+            message: `Role name "${to}" is one the ${other} role had, and that change has not reached Discord.`,
+          },
+        }
+      }
+      const mine =
+        (role === 'admins'
+          ? stored.pendingAdminsRoles
+          : stored.pendingStudentsRoles) ?? []
+      const remaining = mine.filter((name) => !isSameRoleName(name, to))
+      const returned = remaining.length < mine.length
+      next[`${role}Role`] = to
+      if (returned) {
+        next[
+          role === 'admins' ? 'pendingAdminsRoles' : 'pendingStudentsRoles'
+        ] = remaining.length > 0 ? remaining : null
+        next[`${role}RoleUsed`] = true
+      }
+    }
+
+    // The checks a save of these names runs (`updateCourse`).
+    const names = {
+      adminsRole: next.adminsRole,
+      studentsRole: next.studentsRole,
+      categories: [],
+    }
+    let conflictFound = findSelfConflict(names)
+    const project = loadOwnedProject(organizationId, stored.projectId, tx)
+    if (
+      !conflictFound &&
+      stored.enabled &&
+      project.ok &&
+      project.project.archivedAt === null
+    ) {
+      const server = resolveCourseDiscordServer(
+        organizationId,
+        stored.discordServerId,
+        tx
+      )
+      conflictFound = server.ok
+        ? findCourseNameConflict(
+            organizationId,
+            names,
+            server.binding?.serverId,
+            tx,
+            { excludeCourseId: courseId }
+          )
+        : serverResolutionConflict(server.reason, stored.title)
+    }
+    if (conflictFound) {
+      return { ok: false, reason: 'refused', conflict: conflictFound }
+    }
+
+    tx.update(courses)
+      .set(next)
+      .where(
+        and(
+          eq(courses.id, courseId),
+          eq(courses.organizationId, organizationId)
+        )
+      )
+      .run()
+    return { ok: true, course: next }
+  })
 }
 
 /**

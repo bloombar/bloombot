@@ -382,6 +382,30 @@ describe('RosterImport (WEB-21)', () => {
       )
     })
 
+    it('tells the editor when the job ends, which may have renamed a role (SRV-19)', async () => {
+      importRoster.mockResolvedValue({ jobId: 'job-1' })
+      getJobStatus.mockResolvedValue(
+        job({ status: 'succeeded', result: emptyReport({}) })
+      )
+      const onSettled = vi.fn()
+
+      render(
+        <RosterImport
+          organizationId="org-1"
+          courseId="course-1"
+          courseTitle="Test Course"
+          onSettled={onSettled}
+        />
+      )
+      chooseFile(rosterFile('First,Last,Email,Discord,GitHub\n'))
+      acknowledge()
+      expect(onSettled).not.toHaveBeenCalled()
+      fireEvent.click(screen.getByRole('button', { name: 'Import roster' }))
+
+      await screen.findByTestId('roster-import-report')
+      expect(onSettled).toHaveBeenCalledTimes(1)
+    })
+
     it('a finished report names a student category created because the roster needed more room', async () => {
       importRoster.mockResolvedValue({ jobId: 'job-1' })
       getJobStatus.mockResolvedValue(

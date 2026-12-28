@@ -17,7 +17,7 @@
  * from a hang.
  */
 
-import { useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 
 import {
   ApiError,
@@ -56,6 +56,8 @@ export interface ScaffoldButtonProps {
   onConnectDiscord: () => void
   /** WEB-80 — shown but not usable while the course has no Discord server selected (TEN-11). */
   disabled?: boolean
+  /** SRV-19 — called when a job ends, either way: it may have renamed a role. */
+  onSettled?: () => void
   /** Test-only override of `DEFAULT_STILL_QUEUED_HINT_AFTER_MS`. */
   stillQueuedHintAfterMs?: number
   /** Test-only override of `DEFAULT_POLL_INTERVAL_MS`. */
@@ -108,6 +110,7 @@ export function ScaffoldButton({
   courseId,
   onConnectDiscord,
   disabled = false,
+  onSettled,
   stillQueuedHintAfterMs = DEFAULT_STILL_QUEUED_HINT_AFTER_MS,
   pollIntervalMs = DEFAULT_POLL_INTERVAL_MS,
 }: ScaffoldButtonProps) {
@@ -124,6 +127,12 @@ export function ScaffoldButton({
     pollIntervalMs,
     stillQueuedHintAfterMs,
   })
+
+  const onSettledRef = useRef(onSettled)
+  onSettledRef.current = onSettled
+  useEffect(() => {
+    if (settled) onSettledRef.current?.()
+  }, [settled, job?.id])
 
   const handleClick = async () => {
     setError(undefined)

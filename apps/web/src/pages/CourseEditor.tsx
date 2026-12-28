@@ -388,6 +388,21 @@ function withRecordedPermissions<
   }
 }
 
+/**
+ * SRV-19/WEB-88 — `state`'s role names as `course`, just read, has them. A
+ * field is changed only while it still says what was agreed (`before`), so an
+ * edit, and a save made meanwhile, are left alone.
+ */
+function withRoleNames<
+  Form extends { adminsRole: string; studentsRole: string },
+>(state: Form, before: Form, course: Course): Form {
+  const next = { ...state }
+  for (const field of ['adminsRole', 'studentsRole'] as const) {
+    if (state[field] === before[field]) next[field] = course[field] ?? ''
+  }
+  return next
+}
+
 // WEB-43 — how long the "Saved" confirmation beside `Save course` stays up
 // once a save lands, before it clears on its own; it also clears
 // immediately if the form is edited again first (`isDirty`'s own effect,
@@ -1038,6 +1053,39 @@ export function CourseEditor({
     ReturnType<typeof pendingRoleChanges>
   >([])
 
+  /**
+   * After a sync, or a job that may have renamed a role, the course is read
+   * again rather than trust the job's answer, which a save made since may have
+   * overtaken: its waiting role changes (SRV-17), its role names (SRV-19) and
+   * the permissions a sync stored (SRV-18).
+   */
+  const rereadCourse = () => {
+    if (courseId === undefined) return
+    const agreed = baseline
+    getCourse(organizationId, courseId).then(
+      (course) => {
+        if (!isCurrentVisit()) return
+        setRoleChanges(pendingRoleChanges(course))
+        setForm((current) =>
+          withRoleNames(
+            withRecordedPermissions(current, course),
+            agreed,
+            course
+          )
+        )
+        setBaseline((current) =>
+          withRoleNames(
+            withRecordedPermissions(current, course),
+            agreed,
+            course
+          )
+        )
+      },
+      // The form stays as it was; reloading the page reads it again.
+      () => undefined
+    )
+  }
+
   // SRV-14/WEB-84
   const sync = useDiscordSync<EditableCategory[]>({
     organizationId,
@@ -1049,22 +1097,9 @@ export function CourseEditor({
       switchSaving ||
       deletingFromDiscord ||
       unconfirmedDeletion !== undefined,
+    onFailed: rereadCourse,
     apply: (result, asked) => {
-      // SRV-17 — read the course again rather than trust the job's answer,
-      // which a save made since may have overtaken.
-      // SRV-18 — the same read brings the permissions the sync stored.
-      if (courseId !== undefined) {
-        getCourse(organizationId, courseId).then(
-          (course) => {
-            if (!isCurrentVisit()) return
-            if (result.roleTransfer) setRoleChanges(pendingRoleChanges(course))
-            setForm((current) => withRecordedPermissions(current, course))
-            setBaseline((current) => withRecordedPermissions(current, course))
-          },
-          // The note stays as it was; reloading the page reads it again.
-          () => undefined
-        )
-      }
+      rereadCourse()
       const merge = (categories: EditableCategory[]) =>
         mergeDiscordStructure(categories, asked, foundInDiscord(result), newKey)
       // Another server's channels must not be listed for this one.
@@ -3017,6 +3052,7 @@ export function CourseEditor({
                     // a server" is clicked, unlike every other way out of
                     // this form.
                     onConnectDiscord={goToConnectDiscord}
+                    onSettled={rereadCourse}
                   />
                   {serverEditedSinceSave && (
                     <p className="text-sm text-neutral-600">
@@ -3059,6 +3095,7 @@ export function CourseEditor({
                     courseId={courseId}
                     courseTitle={form.title}
                     discordEnabled={baseline.discordEnabled}
+                    onSettled={rereadCourse}
                     {...(viewerAccountId !== undefined
                       ? { viewerAccountId }
                       : {})}

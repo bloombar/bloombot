@@ -107,6 +107,23 @@ function permissionSentences({
   return sentences
 }
 
+/** SRV-19/WEB-88 — role names taken from Discord, or kept though renamed there. */
+function roleNameSentences({
+  renamedRoles = [],
+  keptRoleNames = [],
+}: DiscordSyncOutcome['notes']): string[] {
+  return [
+    ...renamedRoles.map(
+      ({ role, from, to }) =>
+        `The ${role} role “${from}” was renamed “${to}” in Discord, and the course now uses that name.`
+    ),
+    ...keptRoleNames.map(
+      ({ role, name, nowCalled }) =>
+        `The course’s ${role} role is now the Discord role named “${name}”. The one it used before is now called “${nowCalled}”; enter that name as the ${role} role to switch to it.`
+    ),
+  ]
+}
+
 /**
  * SRV-17/WEB-87 — what a sync did about a changed role: always at least one
  * sentence, so that "nothing to add" is never said of such a sync.
@@ -228,6 +245,7 @@ function outcomeSentence({
       `Created ${counted(created.categories, created.channels)} on Discord.`
     )
   }
+  sentences.push(...roleNameSentences(notes))
   if (leftOutAllows?.length) sentences.push(leftOutSentence(leftOutAllows))
   sentences.push(...permissionSentences(notes))
   if (addedCategories + addedChannels > 0) {

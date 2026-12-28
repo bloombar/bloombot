@@ -553,6 +553,14 @@ export interface DiscordSyncResult {
   unresolvedRoles?: string[]
   /** SRV-18 — places whose permissions could not be read in full. */
   partlyRead?: number
+  /** SRV-19 — roles renamed in Discord, whose new names the course took. */
+  renamedRoles?: { role: 'admins' | 'students'; from: string; to: string }[]
+  /** SRV-19 — renamed roles whose saved name another role has, so was kept. */
+  keptRoleNames?: {
+    role: 'admins' | 'students'
+    name: string
+    nowCalled: string
+  }[]
   /** SRV-17 — what was done about a changed role; absent when none was pending. */
   roleTransfer?: {
     moved: { categories: number; channels: number }
@@ -681,6 +689,9 @@ export interface RosterImportReport {
    * create is not here — see `rolesCreated` below.
    */
   unresolvedRoles: { role: string; reason: string }[]
+  /** SRV-19 — as a sync's (`DiscordSyncResult`). */
+  renamedRoles?: DiscordSyncResult['renamedRoles']
+  keptRoleNames?: DiscordSyncResult['keptRoleNames']
   /** SRV-10: a course role name the server lacked, created by this run — never one that already existed (an existing role is used exactly as it is, untouched). */
   rolesCreated: string[]
   /** ROST-15: a student category created because the roster needed more room than already existed under the base name the import asked for — never one this run merely reused. Empty unless the import turned this on and the roster did not already fit. */

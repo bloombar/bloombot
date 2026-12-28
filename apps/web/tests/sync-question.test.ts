@@ -37,7 +37,7 @@ const FACTS: SyncFacts = {
   serverBefore: 'guild-1',
   serverAfter: 'guild-1',
   syncBlocked: false,
-  waitingRoles: [],
+  waiting: {},
 }
 const PLAIN = { renamed: false, roleMoved: false }
 
@@ -185,11 +185,50 @@ describe('syncQuestion', () => {
     expect(ask({ studentsRole: '  ' })).toBeUndefined()
   })
 
-  it('says channels move only where there was, or is waiting, an old role', () => {
+  it('says access moves only where there was, or is waiting, an old role', () => {
     const none = { adminsRole: '' }
     expect(ask({ adminsRole: 'staff' }, {}, none)).toEqual(PLAIN)
     expect(
-      ask({ adminsRole: 'staff' }, { waitingRoles: ['admins'] }, none)
+      ask({ adminsRole: 'staff' }, { waiting: { admins: ['tas'] } }, none)
+    ).toEqual({ renamed: false, roleMoved: true })
+  })
+
+  it('says no access moves where no category keeps its saved name', () => {
+    const staff = { adminsRole: 'staff' }
+    expect(
+      ask({ ...staff, categories: [{ ...week2, name: 'Unit 2' }] })
+    ).toEqual({ renamed: true, roleMoved: false })
+    expect(ask({ ...staff, categories: [] })).toEqual(PLAIN)
+    // A new category is not one the old role has access to.
+    expect(
+      ask({ ...staff, categories: [{ name: 'Unit 2', channels: [] }] } as never)
+    ).toEqual(PLAIN)
+    expect(
+      ask({ ...staff, categories: [{ ...week2, name: 'week 2' }] })
+    ).toEqual({ renamed: false, roleMoved: true })
+  })
+
+  it('does not ask on going back to the one name still waiting', () => {
+    const waiting = { waiting: { students: ['Cohort'] } }
+    expect(ask({ studentsRole: 'cohort' }, waiting)).toBeUndefined()
+    // Nor mention it beside a change that is asked about.
+    expect(
+      ask(
+        {
+          studentsRole: 'cohort',
+          categories: [...SAVED.categories, { name: 'Week 3', channels: [] }],
+        } as never,
+        waiting
+      )
+    ).toEqual(PLAIN)
+  })
+
+  it('asks on going back to a waiting name while another still waits', () => {
+    expect(
+      ask(
+        { studentsRole: 'cohort' },
+        { waiting: { students: ['cohort', 'class'] } }
+      )
     ).toEqual({ renamed: false, roleMoved: true })
   })
 

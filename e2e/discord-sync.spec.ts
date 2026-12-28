@@ -37,6 +37,7 @@ import { FakeDiscordGuildServer } from './support/fake-discord-guild-server.js'
 import { createFakeLogger } from './support/fake-logger.js'
 import { navigateTo } from './support/navigate.js'
 import { signIn } from './support/sign-in.js'
+import { answerSyncQuestion, syncQuestion } from './support/sync-question.js'
 
 /** Waits for this organization's next sync job to be queued, then runs it. */
 async function runSyncJob(
@@ -254,9 +255,7 @@ test('syncing creates what Discord lacks, pulls in what the course lacks to be s
     await expect(save).toBeDisabled()
 
     // WEB-89 — a change Discord lacks asks whether to sync too.
-    const question = page.getByRole('dialog', {
-      name: 'Sync with Discord too?',
-    })
+    const question = syncQuestion(page)
     const addChannel = async (name: string) => {
       await page.getByRole('button', { name: 'Add channel' }).first().click()
       await page
@@ -268,14 +267,14 @@ test('syncing creates what Discord lacks, pulls in what the course lacks to be s
     }
     await addChannel('saved-only')
     await save.click()
-    await question.getByRole('button', { name: 'Cancel' }).click()
+    await answerSyncQuestion(page, 'Cancel')
     await expect(question).toHaveCount(0)
     // Nothing saved, the edit kept, and focus back where it was.
     await expect(save).toBeEnabled()
     await expect(save).toBeFocused()
 
     await save.click()
-    await question.getByRole('button', { name: 'Save only' }).click()
+    await answerSyncQuestion(page, 'Save only')
     await expect(save).toBeDisabled()
     await expect(page.getByText('Saved', { exact: true })).toBeVisible()
     expect(guildNames()).not.toContain('saved-only')
@@ -287,7 +286,7 @@ test('syncing creates what Discord lacks, pulls in what the course lacks to be s
       .getByRole('dialog', { name: 'Save your changes?' })
       .getByRole('button', { name: 'Save changes' })
       .click()
-    await question.getByRole('button', { name: 'Save and sync' }).click()
+    await answerSyncQuestion(page, 'Save and sync')
     await expect(page.getByRole('tab', { name: 'General' })).toHaveAttribute(
       'aria-selected',
       'true'
@@ -368,10 +367,7 @@ test('a changed students role is moved by the next sync, and one renamed in Disc
 
     await page.getByLabel('Students role').fill(after)
     await save.click()
-    await page
-      .getByRole('dialog', { name: 'Sync with Discord too?' })
-      .getByRole('button', { name: 'Save only' })
-      .click()
+    await answerSyncQuestion(page, 'Save only')
     await expect(note).toBeVisible()
     // Saving alone changes nothing on Discord.
     expect(rolesOnCategory()).toEqual([before])
@@ -413,6 +409,90 @@ test('a changed students role is moved by the next sync, and one renamed in Disc
   } finally {
     await discordServer.stop()
   }
+})
+
+test('the click or key press that opens the sync question cannot answer it (WEB-89)', async ({
+  page,
+}) => {
+  const suffix = randomUUID().slice(0, 8)
+  const email = `web89-${suffix}@example.edu`
+  const writes: string[] = []
+
+  await signIn(page, email)
+  await bindDiscordServer(email)
+  await expect(page.getByTestId('organization-switcher')).toBeVisible()
+  await navigateTo(page, 'Projects')
+  await page.getByRole('button', { name: 'New project' }).click()
+  const newProject = page.getByRole('dialog', { name: 'New project' })
+  await newProject.getByLabel('Project name').fill(`Fall ${suffix}`)
+  await newProject.getByRole('button', { name: 'Create' }).click()
+  await page
+    .getByRole('button', { name: `Fall ${suffix}`, exact: true })
+    .click()
+  await page.getByRole('button', { name: 'New course' }).click()
+  await page.getByLabel('Title').fill(`Gestures ${suffix}`)
+  await chooseDiscordServer(page)
+  await page.getByLabel('Students role').fill(`students-${suffix}`)
+  await page.getByRole('button', { name: 'Add category' }).click()
+  await page.getByLabel('Category name').fill(`Week ${suffix}`)
+  await page.getByRole('button', { name: 'Save course' }).click()
+  await page.getByRole('tab', { name: 'Discord' }).click()
+
+  // A rename and a new role: the longest question.
+  await page.getByLabel('Category name').fill(`Unit ${suffix}`)
+  await page.getByLabel('Students role').fill(`cohort-${suffix}`)
+  page.on('request', (request) => {
+    if (/courses\.save|discordServers\.sync/.test(request.url())) {
+      writes.push(request.url())
+    }
+  })
+
+  const question = syncQuestion(page)
+  const cancel = question.getByRole('button', { name: 'Cancel' })
+  /** The question is still open and nothing was sent; then backs out. */
+  const unanswered = async () => {
+    await expect(question).toBeVisible()
+    await page.waitForTimeout(300)
+    await expect(question).toBeVisible()
+    expect(writes).toEqual([])
+    await page.keyboard.press('Escape')
+    await expect(question).toHaveCount(0)
+  }
+
+  const saveChanges = page
+    .getByRole('dialog', { name: 'Save your changes?' })
+    .getByRole('button', { name: 'Save changes' })
+  for (const at of ['top edge', 'centre']) {
+    await page.getByRole('tab', { name: 'General' }).click()
+    const box = (await saveChanges.boundingBox())!
+    await page.mouse.dblclick(
+      box.x + box.width / 2,
+      at === 'centre' ? box.y + box.height / 2 : box.y + 2
+    )
+    await unanswered()
+  }
+
+  const save = page.getByRole('button', { name: 'Save course' })
+  const holdEnter = async () => {
+    // A second `down` without an `up` is a held key's repeat.
+    for (let times = 0; times < 4; times++) await page.keyboard.down('Enter')
+    await page.keyboard.up('Enter')
+  }
+  await save.focus()
+  await holdEnter()
+  await expect(cancel).toBeFocused()
+  await unanswered()
+  await page.getByRole('tab', { name: 'General' }).click()
+  await saveChanges.focus()
+  await holdEnter()
+  await expect(cancel).toBeFocused()
+  await unanswered()
+
+  // A second, deliberate act does answer it.
+  await save.click()
+  await answerSyncQuestion(page, 'Save only')
+  await expect(save).toBeDisabled()
+  expect(writes.filter((url) => url.includes('courses.save'))).toHaveLength(1)
 })
 
 test('a synced read-only channel travels in the exported file to an imported course (SRV-18, PORT-9)', async ({

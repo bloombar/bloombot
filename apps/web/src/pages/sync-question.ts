@@ -37,14 +37,14 @@ export interface SyncFacts {
   serverAfter: string | undefined
   /** A sync or a Discord deletion is unfinished. */
   syncBlocked: boolean
-  /** SRV-17 — roles with a saved change no sync has applied. */
-  waitingRoles: readonly ('admins' | 'students')[]
+  /** SRV-17 — each role's earlier names that no sync has applied yet. */
+  waiting: Partial<Record<'admins' | 'students', readonly string[]>>
 }
 
 export interface SyncQuestion {
   /** A renamed category or channel would be created beside the old one. */
   renamed: boolean
-  /** Existing channels would move to a new role. */
+  /** An old role's access, in categories keeping their names, would move. */
   roleMoved: boolean
 }
 
@@ -115,7 +115,7 @@ export function syncQuestion(
   form: Course,
   facts: SyncFacts
 ): SyncQuestion | undefined {
-  const { serverBefore, serverAfter, syncBlocked, waitingRoles } = facts
+  const { serverBefore, serverAfter, syncBlocked, waiting } = facts
   if (!form.discordEnabled || serverAfter === undefined || syncBlocked) {
     return undefined
   }
@@ -139,13 +139,26 @@ export function syncQuestion(
   }
 
   const { added, renamed } = newNames(saved.categories, form.categories)
-  if (!added && changedRoles.length === 0) return undefined
-  return {
-    renamed,
-    // A role that had no name has no channels to move, unless one is waiting.
-    roleMoved: changedRoles.some(
-      (role) =>
-        roleName(saved[`${role}Role`]) !== '' || waitingRoles.includes(role)
-    ),
-  }
+  const moves = changedRoles.map((role) => {
+    const next = roleName(form[`${role}Role`])
+    const names = (waiting[role] ?? []).map(roleName)
+    const others = names.filter((name) => name !== next)
+    // Going back to a waiting name: the saved one was never applied, so only
+    // other waiting names have anything to move.
+    if (names.includes(next)) {
+      return { carried: others.length > 0, from: others.length > 0 }
+    }
+    const before = roleName(saved[`${role}Role`])
+    return { carried: true, from: others.length > 0 || before !== '' }
+  })
+  if (!added && !moves.some((move) => move.carried)) return undefined
+
+  // A sync moves access in the categories the course lists (SRV-17).
+  const listed = new Set(
+    form.categories.map((category) => normalizeCategoryName(category.name))
+  )
+  const kept = saved.categories.some((category) =>
+    listed.has(normalizeCategoryName(category.name))
+  )
+  return { renamed, roleMoved: kept && moves.some((move) => move.from) }
 }

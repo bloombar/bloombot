@@ -3,7 +3,7 @@
  * Which changes those are is `sync-question.test.ts`'s; this is the editor.
  */
 
-import { act, fireEvent, screen, waitFor } from '@testing-library/react'
+import { act, fireEvent, screen, waitFor, within } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import type { Course, JobStatus, Project } from '../src/api/types.js'
@@ -21,6 +21,9 @@ const mocks = vi.hoisted(() => ({
   scaffoldCourseDiscord: vi.fn(),
   listCourseInstructionRevisions: vi.fn(),
   saveCourseInstructions: vi.fn(),
+  deleteDiscordChannel: vi.fn(),
+  previewDeleteCourse: vi.fn(),
+  softDeleteCourse: vi.fn(),
 }))
 
 vi.mock('../src/api/client.js', async () => ({
@@ -125,8 +128,9 @@ afterEach(() => {
   vi.resetAllMocks()
 })
 
-const editor = (courseId: string | undefined) => (
+const editor = (courseId: string | undefined, isOwner = false) => (
   <CourseEditor
+    isOwner={isOwner}
     navigate={vi.fn()}
     organizationId="org-1"
     project={PROJECT}
@@ -166,12 +170,12 @@ describe('CourseEditor: saving a change Discord lacks (WEB-89)', () => {
 
     const dialog = await screen.findByRole('dialog', { name: SYNC_QUESTION })
     expect(dialog).toHaveAccessibleDescription(
-      'Some of these changes are not in Discord yet. A renamed category or channel is created under its new name, and the old one stays in Discord.'
+      'Some of these changes may not be in Discord yet. A renamed category or channel is created under its new name, and any with the old name stays in Discord.'
     )
     expect(mocks.saveCourse).not.toHaveBeenCalled()
   })
 
-  it('mentions moving channels for a changed role only', async () => {
+  it('mentions moving access for a changed role only', async () => {
     await open()
     fireEvent.change(screen.getByLabelText('Admins role'), {
       target: { value: 'staff' },
@@ -181,7 +185,7 @@ describe('CourseEditor: saving a change Discord lacks (WEB-89)', () => {
     expect(
       await screen.findByRole('dialog', { name: SYNC_QUESTION })
     ).toHaveAccessibleDescription(
-      'Some of these changes are not in Discord yet. Existing channels move to the new role.'
+      'Some of these changes may not be in Discord yet. In categories that keep their names, any access the old role has moves to the new one.'
     )
   })
 
@@ -313,7 +317,7 @@ describe('CourseEditor: saving a change Discord lacks (WEB-89)', () => {
 
     expect(
       await screen.findByRole('dialog', { name: SYNC_QUESTION })
-    ).toHaveAccessibleDescription(/old one stays in Discord/)
+    ).toHaveAccessibleDescription(/old name stays in Discord/)
   })
 
   it('does not ask while a sync is running', async () => {
@@ -368,6 +372,114 @@ describe('CourseEditor: saving a change Discord lacks (WEB-89)', () => {
     })
     fireEvent.click(screen.getByRole('button', { name: 'Add category' }))
     rename()
+    fireEvent.click(saveButton())
+
+    await waitFor(() => expect(mocks.saveCourse).toHaveBeenCalled())
+    expect(question()).not.toBeInTheDocument()
+  })
+
+  it('starts the question on Cancel, so a key press changes nothing', async () => {
+    await open()
+    rename()
+    fireEvent.click(saveButton())
+    const dialog = await screen.findByRole('dialog', { name: SYNC_QUESTION })
+
+    expect(within(dialog).getByRole('button', { name: 'Cancel' })).toHaveFocus()
+  })
+
+  it('does not ask on going back to a role name still waiting', async () => {
+    mocks.getCourse.mockResolvedValue({
+      ...COURSE,
+      pendingStudentsRoles: ['cohort'],
+    })
+    await open()
+    fireEvent.change(screen.getByLabelText('Students role'), {
+      target: { value: 'cohort' },
+    })
+    fireEvent.click(saveButton())
+
+    await waitFor(() => expect(mocks.saveCourse).toHaveBeenCalled())
+    expect(question()).not.toBeInTheDocument()
+  })
+
+  it("does not ask when the course's server is no longer connected", async () => {
+    mocks.getCourse.mockResolvedValue({ ...COURSE, discordServerId: 'gone' })
+    renderWithModal(editor('course-1'))
+    await screen.findByText(/no longer active/)
+    rename()
+    fireEvent.click(saveButton())
+
+    await waitFor(() => expect(mocks.saveCourse).toHaveBeenCalled())
+    expect(question()).not.toBeInTheDocument()
+  })
+
+  /** Deletes "general" from Discord, confirming both dialogs. */
+  const deleteGeneral = async () => {
+    fireEvent.click(
+      screen.getByRole('button', { name: 'Remove channel general' })
+    )
+    fireEvent.click(
+      await screen.findByRole('button', { name: 'Also delete from Discord' })
+    )
+    fireEvent.click(
+      await screen.findByRole('button', { name: 'Delete from Discord' })
+    )
+  }
+
+  it('does not ask while a Discord deletion is unfinished', async () => {
+    mocks.deleteDiscordChannel.mockResolvedValue({ jobId: 'job-1' })
+    await open()
+    await deleteGeneral()
+    // Accepted, and its job still running.
+    await waitFor(() =>
+      expect(screen.queryByLabelText('Channel name')).not.toBeInTheDocument()
+    )
+    rename()
+    await waitFor(() => expect(saveButton()).toBeEnabled())
+    fireEvent.click(saveButton())
+
+    await waitFor(() => expect(mocks.saveCourse).toHaveBeenCalled())
+    expect(question()).not.toBeInTheDocument()
+  })
+
+  it('does not ask after a deletion that was never answered', async () => {
+    mocks.deleteDiscordChannel.mockRejectedValue(
+      new ApiError(0, { error: 'network_error' })
+    )
+    await open()
+    await deleteGeneral()
+    await screen.findByRole('button', { name: 'Reload course' })
+    rename()
+    // `Save course` is disabled; the tab prompt still offers to save.
+    fireEvent.click(tab('General'))
+    fireEvent.click(await screen.findByRole('button', { name: 'Save changes' }))
+    await act(async () => {})
+
+    expect(question()).not.toBeInTheDocument()
+    expect(mocks.saveCourse).not.toHaveBeenCalled()
+  })
+
+  it('does not ask while the course is being deleted', async () => {
+    mocks.previewDeleteCourse.mockResolvedValue({})
+    mocks.softDeleteCourse.mockReturnValue(new Promise(() => {}))
+    renderWithModal(editor('course-1', true))
+    await screen.findByLabelText('Category name')
+    await waitFor(() => expect(syncButton()).toBeEnabled())
+    fireEvent.click(tab('General'))
+    const remove = screen.getByRole('button', { name: 'Delete course' })
+    fireEvent.click(tab('Discord'))
+    rename()
+    fireEvent.click(remove)
+    const prompt = await screen.findByRole('dialog', {
+      name: 'Delete Web Design?',
+    })
+    fireEvent.change(within(prompt).getByLabelText('Course title'), {
+      target: { value: 'Web Design' },
+    })
+    fireEvent.click(
+      within(prompt).getByRole('button', { name: 'Delete course' })
+    )
+    await waitFor(() => expect(mocks.softDeleteCourse).toHaveBeenCalled())
     fireEvent.click(saveButton())
 
     await waitFor(() => expect(mocks.saveCourse).toHaveBeenCalled())
@@ -437,6 +549,49 @@ describe('CourseEditor: saving a change Discord lacks (WEB-89)', () => {
         await screen.findByRole('dialog', { name: 'Save your changes?' })
       ).toBeInTheDocument()
       selected('General')
+    })
+
+    it('saves the form as it is when the question is answered', async () => {
+      mocks.scaffoldCourseDiscord.mockResolvedValue({ jobId: 'job-1' })
+      await open()
+      fireEvent.click(
+        screen.getByRole('button', { name: 'Create Discord channels' })
+      )
+      await waitFor(() => expect(mocks.getJobStatus).toHaveBeenCalled())
+      rename()
+      await leave('General')
+      await screen.findByRole('dialog', { name: SYNC_QUESTION })
+      mocks.getCourse.mockResolvedValue({ ...COURSE, adminsRole: 'faculty' })
+      mocks.getJobStatus.mockResolvedValue(job('succeeded', {}))
+      await waitFor(
+        () =>
+          expect(screen.getByLabelText('Admins role')).toHaveValue('faculty'),
+        { timeout: 5_000 }
+      )
+      await answerSyncQuestion('Save only')
+
+      await waitFor(() => expect(mocks.saveCourse).toHaveBeenCalled())
+      expect(mocks.saveCourse.mock.calls[0]![1].adminsRole).toBe('faculty')
+    }, 15_000)
+
+    it('does nothing when another course was opened meanwhile', async () => {
+      const view = await open()
+      rename()
+      await leave('General')
+      await screen.findByRole('dialog', { name: SYNC_QUESTION })
+      mocks.getCourse.mockResolvedValue({
+        ...COURSE,
+        id: 'course-2',
+        title: 'Other',
+      })
+      view.rerender(withModal(editor('course-2')))
+      await screen.findByRole('heading', { name: 'Other', level: 1 })
+      await answerSyncQuestion('Save and sync')
+      await act(async () => {})
+
+      selected('Discord')
+      expect(mocks.saveCourse).not.toHaveBeenCalled()
+      expect(mocks.syncCourseDiscord).not.toHaveBeenCalled()
     })
 
     it('saves only and moves on', async () => {

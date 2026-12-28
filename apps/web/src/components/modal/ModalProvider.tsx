@@ -59,6 +59,8 @@ export interface ChooseOptions {
   altLabel: string
   /** The back-out answer, also what `Escape` resolves to. Defaults to "Cancel". */
   cancelLabel?: string
+  /** WEB-89: the click or key press that opened the question cannot answer it (`Modal.tsx`'s `guarded`). */
+  guarded?: boolean
 }
 
 /** What `choose()` resolves to: the confirm button, the alternate button, or backing out (Cancel/`Escape`). */
@@ -102,6 +104,7 @@ interface Request {
   confirmLabel: string
   cancelLabel?: string
   destructive?: boolean
+  guarded?: boolean
   altLabel?: string
   promptLabel?: string
   promptValue?: string
@@ -220,6 +223,7 @@ export function ModalProvider({ children }: { children: ReactNode }) {
         confirmLabel: options.confirmLabel,
         altLabel: options.altLabel,
         cancelLabel: options.cancelLabel ?? 'Cancel',
+        guarded: options.guarded ?? false,
       }).then((result) => {
         if (result === true) return 'confirm'
         return result === ALT_RESULT ? 'alt' : 'cancel'
@@ -326,6 +330,7 @@ export function ModalProvider({ children }: { children: ReactNode }) {
             ? { cancelLabel: renderedRequest.cancelLabel }
             : {})}
           destructive={renderedRequest.destructive ?? false}
+          guarded={renderedRequest.guarded ?? false}
           {...(renderedRequest.altLabel !== undefined
             ? { altLabel: renderedRequest.altLabel }
             : {})}

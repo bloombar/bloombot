@@ -578,6 +578,10 @@ function pendingRoleChanges(course: Course) {
     .map((role) => ({
       role,
       cleared: !(role === 'admins' ? course.adminsRole : course.studentsRole),
+      names:
+        (role === 'admins'
+          ? course.pendingAdminsRoles
+          : course.pendingStudentsRoles) ?? [],
     }))
 }
 
@@ -1493,9 +1497,10 @@ export function CourseEditor({
         sync.running ||
         deleting ||
         deletionUnfinished ||
-        deletingFromDiscordRef.current ||
         unconfirmedDeletionRef.current,
-      waitingRoles: roleChanges.map((change) => change.role),
+      waiting: Object.fromEntries(
+        roleChanges.map((change) => [change.role, change.names])
+      ),
     })
   }
 
@@ -1512,17 +1517,23 @@ export function CourseEditor({
       const choice = await choose({
         title: 'Sync with Discord too?',
         description: [
-          'Some of these changes are not in Discord yet.',
+          'Some of these changes may not be in Discord yet.',
           ...(renamed
             ? [
-                'A renamed category or channel is created under its new name, and the old one stays in Discord.',
+                'A renamed category or channel is created under its new name, and any with the old name stays in Discord.',
               ]
             : []),
-          ...(roleMoved ? ['Existing channels move to the new role.'] : []),
+          ...(roleMoved
+            ? [
+                'In categories that keep their names, any access the old role has moves to the new one.',
+              ]
+            : []),
         ].join(' '),
         confirmLabel: 'Save and sync',
         altLabel: 'Save only',
         cancelLabel: 'Cancel',
+        // A sync has no undo, so starting one takes a second, deliberate act.
+        guarded: true,
       })
       if (choice === 'cancel') return 'cancel'
       return choice === 'confirm' ? 'sync' : 'save'
@@ -1693,8 +1704,6 @@ export function CourseEditor({
         ? latestRef.current.questionForSave()
         : undefined
       if (question) {
-        // Lets the first dialog close, so this one opens as its own.
-        await new Promise((resolve) => setTimeout(resolve, 0))
         const answer = await askToSync(question)
         if (answer === 'cancel' || !isCurrentVisit()) return
         syncToo = answer === 'sync'

@@ -624,4 +624,135 @@ describe('a role that was the other one’s (SRV-19)', () => {
       }
     }
   }
+
+  // A change applied while the old role was out of sight never reached it.
+  const OUT_OF_SIGHT = [
+    { role: 'students', saved: { studentsRole: 'cohort' } },
+    { role: 'admins', saved: { adminsRole: 'tutors' } },
+  ] as const
+  for (const { role, saved } of OUT_OF_SIGHT) {
+    for (const job of ['sync', 'scaffold'] as const) {
+      it(`remembers a ${role} role renamed before the change was applied, ${job}`, async () => {
+        const { seeded, admins, students } = await synced()
+        const [old, other, taken] =
+          role === 'students'
+            ? [students, admins, ADMINS]
+            : [admins, students, STUDENTS]
+        save(seeded, saved)
+        rename(seeded, old, 'out-of-sight')
+        await JOBS[job](seeded)
+        await sync(seeded)
+
+        rename(seeded, other, 'x')
+        rename(seeded, old, taken)
+        addStaffChannel(seeded, 'secret')
+        const before = writes()
+
+        await expect(JOBS[job](seeded)).rejects.toMatchObject({
+          permanent: true,
+        })
+        expect(writes()).toBe(before)
+      })
+    }
+  }
+
+  it('remembers an old role left with access outside the course', async () => {
+    const { seeded, students } = await synced()
+    const channels = discordServer.guildChannelsFor(seeded.guildId)
+    discordServer.setGuildChannels(seeded.guildId, [
+      ...channels,
+      {
+        id: 'by-hand',
+        name: 'by-hand',
+        type: 0,
+        permission_overwrites: [
+          { id: students, type: 0, allow: '1024', deny: '0' },
+        ],
+      },
+    ])
+    save(seeded, { studentsRole: 'cohort' })
+    await sync(seeded)
+    expect(roleIds(seeded).usedStudents).toContain(students)
+  })
+
+  it('forgets an old role a change took all access from, and one deleted', async () => {
+    const { seeded, students } = await synced()
+    save(seeded, { studentsRole: 'cohort' })
+    await sync(seeded)
+    const cohort = roleIds(seeded).students!
+    expect(roleIds(seeded).usedStudents).toEqual([cohort])
+    // So it can be given the other role's name.
+    rename(seeded, roleIds(seeded).admins!, 'x')
+    rename(seeded, students, ADMINS)
+    await sync(seeded)
+    expect(roleIds(seeded).admins).toBe(students)
+
+    save(seeded, { studentsRole: 'year-two' })
+    dropRole(seeded, cohort)
+    await sync(seeded)
+    expect(roleIds(seeded).usedStudents).not.toContain(cohort)
+  })
+
+  it('lets a change be undone', async () => {
+    const { seeded, students } = await synced()
+    save(seeded, { studentsRole: 'cohort' })
+    await sync(seeded)
+    save(seeded, { studentsRole: STUDENTS })
+    await sync(seeded)
+    expect(roleIds(seeded).usedStudents).toEqual([students])
+    expect(course(seeded).pendingStudentsRoles).toBeNull()
+  })
+
+  it('does not hinder a new term’s course on the same server', async () => {
+    const { seeded } = await synced()
+    const project = projects.createProject(
+      seeded.organizationId,
+      { name: 'Spring 2027' },
+      testDb.db
+    )
+    const made = courses.createCourse(
+      seeded.organizationId,
+      {
+        projectId: project.id,
+        title: 'Next term',
+        enabled: true,
+        adminsRole: 'spring-admins',
+        studentsRole: 'spring-students',
+        categories: [{ name: 'Week 1 spring', channels: [] }],
+      },
+      testDb.db
+    )
+    if (!made.ok) throw new Error(made.conflict.message)
+    const next = { ...seeded, courseId: made.course.id }
+    await sync(next)
+    expect(roleIds(next).usedStudents).toEqual([roleIds(next).students])
+  })
+
+  it('says how to use a cleared role’s Discord role as the other one', async () => {
+    const { seeded, admins } = await synced()
+    rename(seeded, admins, 'crew')
+    save(seeded, { adminsRole: null })
+    save(seeded, { studentsRole: 'crew' })
+    const count = roles(seeded).length
+    await expect(sync(seeded)).rejects.toThrow(
+      'If you mean it to be the students role, turn Discord off for the course and save, then turn it on again and save'
+    )
+
+    const { discordServerId } = course(seeded)
+    save(seeded, { discordEnabled: false })
+    save(seeded, { discordEnabled: true, discordServerId })
+    await sync(seeded)
+
+    expect(roleIds(seeded).students).toBe(admins)
+    expect(roles(seeded)).toHaveLength(count)
+  })
+
+  it('does not offer that for names exchanged in Discord', async () => {
+    const { seeded, admins, students } = await synced()
+    IN_DISCORD.exchanged(seeded, admins, students)
+    const refused = (await sync(seeded).catch(
+      (error: unknown) => error
+    )) as Error
+    expect(refused.message).not.toContain('turn Discord off')
+  })
 })

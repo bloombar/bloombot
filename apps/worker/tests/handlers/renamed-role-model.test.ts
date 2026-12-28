@@ -7,7 +7,8 @@
  *
  * The oracle knows the groups by Discord role id, read from what jobs write in
  * Discord and never from the ids the course stores. It forgets who was what
- * only when Discord is turned off and on, or a role change has been applied.
+ * only when Discord is turned off and on, or when, a role change applied, the
+ * role has no access left anywhere in the server.
  */
 
 import { randomUUID } from 'node:crypto'
@@ -227,7 +228,7 @@ async function runSequence(seed: number): Promise<{ refusals: number }> {
     for (const id of students) {
       expect(been.admins.has(id), `${where}: ${id} became students`).toBe(false)
     }
-    // A change applied: only the new role is that group's from now on.
+    // A change applied: a role left with nothing is no longer that group's.
     for (const [group, ids] of [
       ['admins', admins],
       ['students', students],
@@ -238,7 +239,14 @@ async function runSequence(seed: number): Promise<{ refusals: number }> {
           ? [course.adminsRole, course.pendingAdminsRoles]
           : [course.studentsRole, course.pendingStudentsRoles]
       if (report.roleTransfer && waiting[group] && !pending && now !== null) {
-        been[group].clear()
+        const holding = new Set(
+          channels().flatMap((entry) =>
+            (entry.permission_overwrites ?? []).map((overwrite) => overwrite.id)
+          )
+        )
+        for (const id of been[group]) {
+          if (!holding.has(id)) been[group].delete(id)
+        }
       }
       for (const id of ids) been[group].add(id)
     }
@@ -247,7 +255,7 @@ async function runSequence(seed: number): Promise<{ refusals: number }> {
   await run('scaffold')
 
   for (let step = 0; step < STEPS; step++) {
-    const choice = rng.below(20)
+    const choice = rng.below(28)
     const list = roles()
     if (choice < 4) {
       const role = rng.pick(list)
@@ -281,6 +289,37 @@ async function runSequence(seed: number): Promise<{ refusals: number }> {
       been.admins.clear()
       been.students.clear()
       log.push('off and on')
+    } else if (choice < 16) {
+      // A change of role whose old one is renamed before the job sees it.
+      const role = rng.pick(['adminsRole', 'studentsRole'] as const)
+      const before = read()[role]
+      const to = rng.pick(NAMES)
+      if (before !== null && save({ [role]: to })) {
+        const away = rng.pick([...NAMES, `old-${step}`])
+        setRoles(
+          roles().map((entry) =>
+            entry.name === before ? { ...entry, name: away } : entry
+          )
+        )
+        log.push(`save ${role} ${to}, rename ${before} ${away}`)
+        await run(rng.pick(['sync', 'scaffold']))
+      }
+    } else if (choice < 20) {
+      // Another role takes over a saved name, whose holder is renamed away.
+      const name = read()[rng.pick(['adminsRole', 'studentsRole'] as const)]
+      const taker = rng.pick(list)
+      if (name !== null && taker.name !== name) {
+        setRoles(
+          list.map((entry) =>
+            entry.id === taker.id
+              ? { ...entry, name }
+              : entry.name === name
+                ? { ...entry, name: `old-${step}` }
+                : entry
+          )
+        )
+        log.push(`${taker.name} takes over ${name}`)
+      }
     } else {
       await run(rng.pick(['sync', 'sync', 'scaffold', 'import']))
     }

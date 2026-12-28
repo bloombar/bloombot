@@ -320,6 +320,16 @@ export const courses = sqliteTable(
     // below: no read of a course, or export, carries them.
     adminsRoleId: text('admins_role_id'),
     studentsRoleId: text('students_role_id'),
+    // Every Discord role id each has been used with, the current one included,
+    // so that no job hands one of them to the other role: a role keeps its
+    // access in Discord until a change of it has been applied, whatever it is
+    // renamed. Kept through saves; `repos/courses.ts` says when it is forgotten.
+    adminsUsedRoleIds: text('admins_used_role_ids', { mode: 'json' }).$type<
+      string[]
+    >(),
+    studentsUsedRoleIds: text('students_used_role_ids', {
+      mode: 'json',
+    }).$type<string[]>(),
     // SRV-17 — per role, the earlier names whose channel access a Discord sync
     // has yet to move to the current one, earliest remembered first; `null`
     // when there are none. Written by `repos/courses.ts` alone: a save adds
@@ -466,6 +476,8 @@ const {
   aiApprovalDeniedAt: _aiApprovalDeniedAt,
   adminsRoleId: _adminsRoleId,
   studentsRoleId: _studentsRoleId,
+  adminsUsedRoleIds: _adminsUsedRoleIds,
+  studentsUsedRoleIds: _studentsUsedRoleIds,
   /* eslint-enable @typescript-eslint/no-unused-vars */
   ...ownerVisibleColumns
 } = getTableColumns(courses)

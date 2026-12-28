@@ -231,7 +231,7 @@ describe('a role renamed in Discord (SRV-19)', () => {
       adminsRole: ADMINS,
       studentsRole: STUDENTS,
     })
-    expect(roleIds(seeded)).toEqual({ admins, students })
+    expect(roleIds(seeded)).toMatchObject({ admins, students })
   })
 
   it('stops when the students’ role takes the name of a renamed admins one', async () => {
@@ -457,4 +457,171 @@ describe('a role renamed in Discord (SRV-19)', () => {
     expect(course(seeded).adminsRole).toBe('crew')
     expect(roleIds(seeded).admins).toBe(admins)
   })
+})
+
+describe('a role that was the other one’s (SRV-19)', () => {
+  type Overwrite = { id: string; allow: string }
+  type Channel = { name: string; permission_overwrites?: Overwrite[] }
+  const viewersOf = (seeded: SeededCourse, name: string) =>
+    (discordServer.guildChannelsFor(seeded.guildId) as Channel[])
+      .find((entry) => entry.name === name)!
+      .permission_overwrites!.filter(
+        (entry) => (BigInt(entry.allow) & 1024n) !== 0n
+      )
+      .map((entry) => entry.id)
+
+  const addStaffChannel = (seeded: SeededCourse, name: string) =>
+    save(seeded, {
+      categories: [
+        {
+          name: 'Week 1',
+          channels: [
+            ...course(seeded).categories[0]!.channels,
+            { name, adminsOnly: true },
+          ],
+        },
+      ],
+    })
+
+  const JOBS = {
+    sync,
+    scaffold,
+    'roster import': async (seeded: SeededCourse) =>
+      createRosterImportHandler(deps())(
+        {
+          courseId: seeded.courseId,
+          csvText: 'First,Last,Email,Discord,GitHub\n',
+        },
+        context(seeded)
+      ),
+  }
+
+  /** What each case does in Discord to the two roles, before anything is saved. */
+  const IN_DISCORD = {
+    exchanged: (seeded: SeededCourse, admins: string, students: string) => {
+      rename(seeded, admins, STUDENTS)
+      rename(seeded, students, ADMINS)
+    },
+    'one renamed away': (
+      seeded: SeededCourse,
+      admins: string,
+      students: string
+    ) => {
+      rename(seeded, admins, 'x')
+      rename(seeded, students, ADMINS)
+    },
+  }
+
+  for (const [what, change] of Object.entries(IN_DISCORD)) {
+    for (const studentsRole of ['cohort', null]) {
+      for (const [job, run] of Object.entries(JOBS)) {
+        it(`never becomes admins: names ${what}, students saved as ${studentsRole}, ${job}`, async () => {
+          const { seeded, admins, students } = await synced()
+          change(seeded, admins, students)
+          save(seeded, { studentsRole })
+          addStaffChannel(seeded, 'secret')
+          const before = writes()
+
+          await expect(run(seeded)).rejects.toMatchObject({ permanent: true })
+
+          expect(writes()).toBe(before)
+          expect(roleIds(seeded).usedAdmins).not.toContain(students)
+        })
+      }
+    }
+  }
+
+  it('never becomes students, the other way round', async () => {
+    const { seeded, admins, students } = await synced()
+    rename(seeded, students, 'x')
+    rename(seeded, admins, STUDENTS)
+    save(seeded, { adminsRole: 'tutors' })
+    const before = writes()
+    await expect(sync(seeded)).rejects.toMatchObject({ permanent: true })
+    expect(writes()).toBe(before)
+    expect(roleIds(seeded).usedStudents).not.toContain(admins)
+  })
+
+  it('stays refused through several changes in a row', async () => {
+    const { seeded, students } = await synced()
+    save(seeded, { studentsRole: 'cohort' })
+    await scaffold(seeded)
+    save(seeded, { studentsRole: 'year-two' })
+    rename(seeded, students, 'tutors')
+    save(seeded, { adminsRole: 'tutors' })
+    await expect(sync(seeded)).rejects.toMatchObject({ permanent: true })
+  })
+
+  for (const only of ['admins', 'students'] as const) {
+    it(`is found with only the ${only} id stored`, async () => {
+      const { seeded, admins, students } = await synced()
+      testDb.db.$client
+        .prepare(
+          `update courses set ${only === 'admins' ? 'students' : 'admins'}_role_id = null, ${only === 'admins' ? 'students' : 'admins'}_used_role_ids = null`
+        )
+        .run()
+      rename(seeded, admins, STUDENTS)
+      rename(seeded, students, ADMINS)
+      const before = writes()
+      await expect(sync(seeded)).rejects.toMatchObject({ permanent: true })
+      expect(writes()).toBe(before)
+      expect(course(seeded)).toMatchObject({
+        adminsRole: ADMINS,
+        studentsRole: STUDENTS,
+      })
+    })
+  }
+
+  /** Renames every role a refusal names, as it says to. */
+  const follow = (
+    seeded: SeededCourse,
+    message: string,
+    name: (suggested: string | undefined) => string
+  ) => {
+    const named = [
+      ...message.matchAll(
+        /the role named “([^”]+)”, which this course used for \w+ \(to (?:“([^”]+)”|a new name), for instance\)/g
+      ),
+    ]
+    expect(named.length).toBeGreaterThan(0)
+    const ids = named.map(([, now, suggested]) => ({
+      id: roles(seeded).find((role) => role.name === now)!.id,
+      to: name(suggested),
+    }))
+    for (const { id, to } of ids) rename(seeded, id, to)
+  }
+
+  let fresh = 0
+  const WAYS = {
+    'the suggested names': (suggested: string | undefined) =>
+      suggested ?? `other-${++fresh}`,
+    'new names': () => `other-${++fresh}`,
+  }
+  for (const [what, change] of Object.entries(IN_DISCORD)) {
+    for (const studentsRole of [STUDENTS, 'cohort', null]) {
+      for (const [way, name] of Object.entries(WAYS)) {
+        // Unchanged and only renamed away is the same refusal as exchanged.
+        it(`can be put right with ${way}: names ${what}, students ${studentsRole}`, async () => {
+          const { seeded, admins, students } = await synced()
+          change(seeded, admins, students)
+          if (studentsRole !== STUDENTS) save(seeded, { studentsRole })
+          addStaffChannel(seeded, 'secret')
+          const refused = (await sync(seeded).catch(
+            (error: unknown) => error
+          )) as Error
+          follow(seeded, refused.message, name)
+
+          await sync(seeded)
+
+          const now = roleIds(seeded)
+          expect(now.admins).toBe(admins)
+          expect(viewersOf(seeded, 'secret')).toContain(admins)
+          expect(viewersOf(seeded, 'secret')).not.toContain(students)
+          expect(viewersOf(seeded, 'staff')).not.toContain(students)
+          expect(now.usedAdmins).not.toContain(students)
+          expect(now.usedStudents).not.toContain(admins)
+        })
+      }
+    }
+  }
 })

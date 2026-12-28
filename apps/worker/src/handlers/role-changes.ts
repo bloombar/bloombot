@@ -16,7 +16,7 @@ type RoleIds = ReturnType<typeof courses.getRoleIds>
  * other's access, or take it away. Refusing before a role is used also keeps
  * one name from being remembered for both, so the advice below always works.
  */
-export function refuseSwappedRoles(course: Course, job: string): void {
+function refuseSwappedRoles(course: Course, job: string): void {
   const admins = course.pendingAdminsRoles ?? []
   const students = course.pendingStudentsRoles ?? []
   const among = (name: string | null, others: string[]) =>
@@ -120,6 +120,70 @@ function rememberRoleNames(
 }
 
 /**
+ * SRV-19 — fails for good where a Discord role this course has used for one
+ * role would be found or adopted for the other: where it now has a name the
+ * other has, or had before a change still waiting. That holds whether or not
+ * the other role has an id, and whatever has been saved for either since. The
+ * way out is in Discord, so the message says which roles to rename.
+ */
+function refuseOtherRolesIds(
+  course: Course,
+  ids: RoleIds,
+  roles: { id: string; name: string }[],
+  renames: courses.RoleRename[],
+  job: string
+): void {
+  const of = (role: Role) =>
+    role === 'admins'
+      ? {
+          name: course.adminsRole,
+          earlier: course.pendingAdminsRoles ?? [],
+          current: ids?.admins,
+          used: ids?.usedAdmins ?? [],
+        }
+      : {
+          name: course.studentsRole,
+          earlier: course.pendingStudentsRoles ?? [],
+          current: ids?.students,
+          used: ids?.usedStudents ?? [],
+        }
+
+  const found: string[] = []
+  for (const role of ['admins', 'students'] as const) {
+    const other = role === 'admins' ? 'students' : 'admins'
+    const mine = of(role)
+    const theirs = of(other)
+    const theirNames = [
+      theirs.name,
+      ...theirs.earlier,
+      renames.find((entry) => entry.role === other)?.to ?? null,
+    ].filter((name) => name !== null)
+    for (const entry of roles) {
+      if (!mine.used.includes(entry.id)) continue
+      if (!theirNames.some((name) => isSameRoleName(name, entry.name))) continue
+      // The name it had, where that can be told.
+      const before =
+        entry.id === mine.current
+          ? mine.name
+          : mine.current
+            ? undefined
+            : (mine.earlier.at(-1) ?? mine.name)
+      const suggestion =
+        before && !theirNames.some((name) => isSameRoleName(name, before))
+          ? `“${before}”, for instance`
+          : 'a new name, for instance'
+      found.push(
+        `the role named “${entry.name.trim()}”, which this course used for ${role} (to ${suggestion})`
+      )
+    }
+  }
+  if (found.length === 0) return
+  throw permanent(
+    `${job}: using the course’s role names now would give one group the other’s access. In Discord, rename ${found.join(', and ')}, to a name this course does not use for its other role, then try again.`
+  )
+}
+
+/**
  * SRV-19 — takes the new name of a role renamed in Discord, so it is not taken
  * for missing and made again. Call before any role is resolved, created or
  * granted, and use the course returned. `ids` must be read with the course,
@@ -127,10 +191,9 @@ function rememberRoleNames(
  * unseen. `roles` are the server's, and `earlierInRun` what an earlier call in
  * this run reported.
  *
- * Fails for good, storing nothing, where the course cannot take a new name, or
- * where a role's name is now held by the Discord role the course used for the
- * other one (two names exchanged, say): using it would hand one group the
- * other's access.
+ * Fails for good, storing nothing, where the course cannot take a new name,
+ * where `refuseSwappedRoles` does, or `refuseOtherRolesIds` (two names
+ * exchanged, say): using the names would hand one group the other's access.
  */
 export function reconcileRenamedRoles(
   course: Course,
@@ -141,6 +204,8 @@ export function reconcileRenamedRoles(
   earlierInRun: RoleNameReport = {}
 ): { course: Course; report: RoleNameReport } {
   const { organizationId, db } = context
+  // SRV-17 — first, so that its own advice is given for its own state.
+  refuseSwappedRoles(course, job)
   const saved = { admins: course.adminsRole, students: course.studentsRole }
   const named = (name: string) =>
     roles.filter((role) => isSameRoleName(role.name, name))
@@ -161,23 +226,13 @@ export function reconcileRenamedRoles(
     }
   }
 
+  refuseOtherRolesIds(course, ids, roles, renames, job)
+
   const shared = renames.find((entry) => named(entry.to).length > 1)
   if (shared) {
     throw permanent(
       `${job}: the ${shared.role} role “${shared.from}” was renamed “${shared.to}” in Discord, but more than one role in the server has that name. Rename one of them, then try again.`
     )
-  }
-
-  for (const role of ['admins', 'students'] as const) {
-    const other = role === 'admins' ? 'students' : 'admins'
-    const name = renames.find((entry) => entry.role === role)?.to ?? saved[role]
-    const theirs = ids?.[other]
-    if (name === null || !theirs || theirs === ids?.[role]) continue
-    if (named(name).some((entry) => entry.id === theirs)) {
-      throw permanent(
-        `${job}: the Discord role this course used for ${other} is now named “${name.trim()}”, which is the ${role} role’s name, so using it would give one group the other’s access. In Discord, give each role a name the course does not use for the other one (their earlier names, “${saved.admins}” and “${saved.students}”, for instance), then try again.`
-      )
-    }
   }
 
   // Written before the names are stored, so that no crash between loses them.

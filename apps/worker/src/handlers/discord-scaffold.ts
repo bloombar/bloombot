@@ -112,7 +112,6 @@ import {
 import {
   reconcileRenamedRoles,
   recordRoleUse,
-  refuseSwappedRoles,
   type RoleNameReport,
 } from './role-changes.js'
 
@@ -518,7 +517,8 @@ export async function runDiscordScaffold(
     deps.discordRestClient.getBotUserId(deps.botToken),
   ])
 
-  // SRV-19 — first: a role renamed in Discord is not a missing one.
+  // SRV-19 — first, before anything is created: a role renamed in Discord is
+  // not a missing one, and SRV-17's and its refusals are made here.
   const { course, report: roleNames } = reconcileRenamedRoles(
     stored,
     storedRoleIds,
@@ -527,8 +527,6 @@ export async function runDiscordScaffold(
     DISCORD_SCAFFOLD_JOB_KIND,
     earlierRoleNames
   )
-  // SRV-17 — before anything is created.
-  refuseSwappedRoles(course, DISCORD_SCAFFOLD_JOB_KIND)
 
   // SRV-18 — before anything, roles included, is created.
   const held = await checkRecordedPermissions({

@@ -239,7 +239,11 @@ export function revokeCourseApproval(
 
 type Course = Omit<
   typeof courses.$inferSelect,
-  'aiApprovalDeniedAt' | 'adminsRoleId' | 'studentsRoleId'
+  | 'aiApprovalDeniedAt'
+  | 'adminsRoleId'
+  | 'studentsRoleId'
+  | 'adminsUsedRoleIds'
+  | 'studentsUsedRoleIds'
 >
 
 /** Drops the columns `courseColumns` leaves out from a full `courses` row. */
@@ -249,6 +253,8 @@ function withoutDenial(row: typeof courses.$inferSelect): Course {
     aiApprovalDeniedAt: _denied,
     adminsRoleId: _adminsRoleId,
     studentsRoleId: _studentsRoleId,
+    adminsUsedRoleIds: _adminsUsedRoleIds,
+    studentsUsedRoleIds: _studentsUsedRoleIds,
     /* eslint-enable @typescript-eslint/no-unused-vars */
     ...course
   } = row

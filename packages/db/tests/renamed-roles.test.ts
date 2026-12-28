@@ -140,7 +140,7 @@ const staff = (to: string): courses.RoleRename => ({
 describe('the role ids', () => {
   it('are on no read of a course', () => {
     const id = used()
-    expect(ids(id)).toEqual({ admins: 'a1', students: 's1' })
+    expect(ids(id)).toMatchObject({ admins: 'a1', students: 's1' })
     for (const course of [
       read(id),
       ...courses.listCourses(organizationId, testDb.db),
@@ -167,13 +167,13 @@ describe('the role ids', () => {
   it('stay through a save that keeps the name, or changes only its case', () => {
     const id = used()
     save(id, { title: 'Renamed', adminsRole: 'STAFF ' })
-    expect(ids(id)).toEqual({ admins: 'a1', students: 's1' })
+    expect(ids(id)).toMatchObject({ admins: 'a1', students: 's1' })
   })
 
   it('are forgotten by a save that changes the name', () => {
     const id = used()
     save(id, { adminsRole: 'Crew' })
-    expect(ids(id)).toEqual({ admins: null, students: 's1' })
+    expect(ids(id)).toMatchObject({ admins: null, students: 's1' })
     courses.updateCourseSettings(
       organizationId,
       id,
@@ -193,23 +193,23 @@ describe('the role ids', () => {
       },
       testDb.db
     )
-    expect(ids(id)).toEqual({ admins: null, students: null })
+    expect(ids(id)).toMatchObject({ admins: null, students: null })
   })
 
   it('are forgotten by a change of server, not by naming the same one', () => {
     bind('g1')
     const id = used()
     save(id, { discordServerId: 'g1' })
-    expect(ids(id)).toEqual({ admins: 'a1', students: 's1' })
+    expect(ids(id)).toMatchObject({ admins: 'a1', students: 's1' })
     bind('g2')
     save(id, { discordServerId: 'g2' })
-    expect(ids(id)).toEqual({ admins: null, students: null })
+    expect(ids(id)).toMatchObject({ admins: null, students: null })
   })
 
   it('are forgotten when Discord is turned off', () => {
     const id = used()
     save(id, { discordEnabled: false })
-    expect(ids(id)).toEqual({ admins: null, students: null })
+    expect(ids(id)).toMatchObject({ admins: null, students: null })
   })
 })
 
@@ -229,7 +229,7 @@ describe('adoptRoleNames', () => {
       pendingAdminsRoles: null,
       pendingStudentsRoles: null,
     })
-    expect(ids(id)).toEqual({ admins: 'a1', students: 's1' })
+    expect(ids(id)).toMatchObject({ admins: 'a1', students: 's1' })
   })
 
   it('leaves a change already waiting as it is', () => {
@@ -296,5 +296,91 @@ describe('adoptRoleNames', () => {
       ok: false,
       reason: 'refused',
     })
+  })
+})
+
+describe('the ids a role has been used with', () => {
+  const usedBy = (id: string) => {
+    const { usedAdmins, usedStudents } = ids(id)
+    return { usedAdmins, usedStudents }
+  }
+  const clear = (id: string, role: 'admins' | 'students') => {
+    const course = read(id)
+    return courses.clearPendingRole(
+      organizationId,
+      id,
+      role,
+      role === 'admins'
+        ? { pending: course.pendingAdminsRoles!, current: course.adminsRole }
+        : {
+            pending: course.pendingStudentsRoles!,
+            current: course.studentsRole,
+          },
+      testDb.db
+    )
+  }
+
+  it('are all kept through changes in a row, clearing and a return', () => {
+    const id = used()
+    save(id, { studentsRole: 'Cohort' })
+    use(id, 'students', 's2')
+    save(id, { studentsRole: null })
+    save(id, { studentsRole: 'Pupils' })
+    expect(usedBy(id)).toEqual({
+      usedAdmins: ['a1'],
+      usedStudents: ['s1', 's2'],
+    })
+  })
+
+  it('cannot be recorded for the other role', () => {
+    const id = used()
+    save(id, { studentsRole: 'Cohort' })
+    expect(
+      courses.markRoleUsed(
+        organizationId,
+        id,
+        'admins',
+        { name: 'Staff', discordServerId: null, roleId: 's1' },
+        testDb.db
+      )
+    ).toBe(false)
+    expect(ids(id).admins).toBe('a1')
+  })
+
+  it('or adopted for it', () => {
+    const id = create()
+    use(id, 'students', 's1')
+    save(id, { studentsRole: 'Cohort' })
+    use(id, 'admins', 'a1')
+    // As if an id got there before this check existed.
+    testDb.db.$client
+      .prepare('update courses set admins_role_id = ? where id = ?')
+      .run('s1', id)
+    expect(adopt(id, [{ ...staff('Crew'), id: 's1' }])).toMatchObject({
+      ok: false,
+      reason: 'refused',
+    })
+  })
+
+  it('are forgotten once a change has been applied to a new role', () => {
+    const id = used()
+    save(id, { studentsRole: 'Cohort' })
+    use(id, 'students', 's2')
+    expect(clear(id, 'students')).toBe(true)
+    expect(usedBy(id)).toEqual({ usedAdmins: ['a1'], usedStudents: ['s2'] })
+  })
+
+  it('are kept when a change is settled with no new role', () => {
+    const id = used()
+    save(id, { studentsRole: null })
+    expect(clear(id, 'students')).toBe(true)
+    expect(usedBy(id).usedStudents).toEqual(['s1'])
+  })
+
+  it('are forgotten with a change of server, and by Discord off and on', () => {
+    bind('g1')
+    const id = used()
+    save(id, { discordEnabled: false })
+    expect(usedBy(id)).toEqual({ usedAdmins: [], usedStudents: [] })
   })
 })

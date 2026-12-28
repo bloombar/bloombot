@@ -201,7 +201,6 @@ import {
 import {
   reconcileRenamedRoles,
   recordRoleUse,
-  refuseSwappedRoles,
   type RoleNameReport,
 } from './role-changes.js'
 import { studentCategoryNumber } from './student-categories.js'
@@ -1556,7 +1555,8 @@ export function createRosterImportHandler(
       deps.discordRestClient.listGuildMembers(deps.botToken, guildId),
     ])
 
-    // SRV-19 — before the admins role is found or made.
+    // SRV-19/SRV-17 — before the admins role, which this run grants on student
+    // channels, is found or made.
     const reconciled = reconcileRenamedRoles(
       course,
       roleIds,
@@ -1565,8 +1565,6 @@ export function createRosterImportHandler(
       'roster.import'
     )
     course = reconciled.course
-    // SRV-17 — this run grants the admins role on student channels.
-    refuseSwappedRoles(course, 'roster.import')
 
     // SRV-10: a role named in the config but absent from the guild is
     // created, not skipped — with an empty permission bitfield of its own

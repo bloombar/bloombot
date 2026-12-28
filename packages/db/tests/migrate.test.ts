@@ -225,11 +225,12 @@ describe('runMigrations', () => {
     // by this slice.
     // DATA-7 — `deleted_at`/`deleted_by_account_id` added by this slice.
     // ADMIN-16 — `ai_approval_denied_at` added by this slice.
-    // SRV-19 — `admins_role_id`/`students_role_id` added by this slice.
+    // SRV-19 — the role id columns added by this slice.
     expect(schema.courses).toEqual([
       'admins_role',
       'admins_role_id',
       'admins_role_used',
+      'admins_used_role_ids',
       'ai_approval_decided_at',
       'ai_approval_denied_at',
       'ai_approved_at',
@@ -255,6 +256,7 @@ describe('runMigrations', () => {
       'students_role',
       'students_role_id',
       'students_role_used',
+      'students_used_role_ids',
       'title',
       'vector_store_id',
     ])
@@ -1479,6 +1481,8 @@ describe('runMigrations', () => {
         admins_role_used: 1,
         admins_role_id: null,
         students_role_id: null,
+        admins_used_role_ids: null,
+        students_used_role_ids: null,
       },
     ])
   })

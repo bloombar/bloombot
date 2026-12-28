@@ -1,7 +1,7 @@
 {
   "version": "6",
   "dialect": "sqlite",
-  "id": "a1abf769-d00b-46fe-b180-ec9b770ef714",
+  "id": "ca9dca3b-b7ff-4cdc-8843-76b784278687",
   "prevId": "9fb2e47a-c79a-4b76-90db-b97f9aa5280c",
   "tables": {
     "accounts": {
@@ -1656,6 +1656,20 @@
         },
         "students_role_id": {
           "name": "students_role_id",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false,
+          "autoincrement": false
+        },
+        "admins_used_role_ids": {
+          "name": "admins_used_role_ids",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false,
+          "autoincrement": false
+        },
+        "students_used_role_ids": {
+          "name": "students_used_role_ids",
           "type": "text",
           "primaryKey": false,
           "notNull": false,

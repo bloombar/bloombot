@@ -1663,14 +1663,20 @@ takes the new name, and no role is created. This is not a change of role: nothin
 not remembered as an old one, and changes already waiting (SRV-17) go on waiting. It is stored only if the name, id
 and server are still those the job read; otherwise the job fails and is retried.
 
-The course also remembers every id each role has been used with, which a change of name does not forget. They are
-forgotten when that role's change has been applied (down to the id in use then), when the server changes, and when
-Discord is turned off. A cleared role keeps them.
+The course also remembers every id each role has been used with, which a change of name does not forget. When a
+change of that role is applied, an earlier id is forgotten only if that role is gone from the server, or the change
+found it, moved its access and left it none: no access on any channel the bot can see, and no recorded student
+channel unreachable. A role renamed before the change was applied, or left with access (a category skipped, an
+admins-only place, a channel outside the course), stays remembered. All are forgotten when the server changes or
+Discord is turned off.
 
 No job may resolve or take as one role a Discord role remembered for the other. If such a role is called by the
 other role's saved name, one of its old names still waiting, or a new name about to be taken for it (the two names
 exchanged, say, whichever id is still stored), the job fails without retrying and changes no access. The message
-names each role to rename in Discord, and putting the names back is one way to lift it.
+names each role to rename in Discord, and putting the names back is one way to lift it. Where a save entered such a
+role's name for the other role, meaning it, renaming would only have an empty role made instead; the message also
+says that turning Discord off for the course and saving, then on again, lets the role be used, with the access it
+has in Discord, and forgets any change still waiting.
 
 Otherwise, if another role in the server has the saved name, the saved name is kept and that role is used, as
 before, and the result says so. If the new name cannot be the course's, because a save of it would be refused (its

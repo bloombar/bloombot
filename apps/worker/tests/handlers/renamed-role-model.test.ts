@@ -255,7 +255,7 @@ async function runSequence(seed: number): Promise<{ refusals: number }> {
   await run('scaffold')
 
   for (let step = 0; step < STEPS; step++) {
-    const choice = rng.below(24)
+    const choice = rng.below(28)
     const list = roles()
     if (choice < 4) {
       const role = rng.pick(list)
@@ -303,6 +303,22 @@ async function runSequence(seed: number): Promise<{ refusals: number }> {
         )
         log.push(`save ${role} ${to}, rename ${before} ${away}`)
         await run(rng.pick(['sync', 'scaffold']))
+      }
+    } else if (choice < 20) {
+      // Another role takes over a saved name, whose holder is renamed away.
+      const name = read()[rng.pick(['adminsRole', 'studentsRole'] as const)]
+      const taker = rng.pick(list)
+      if (name !== null && taker.name !== name) {
+        setRoles(
+          list.map((entry) =>
+            entry.id === taker.id
+              ? { ...entry, name }
+              : entry.name === name
+                ? { ...entry, name: `old-${step}` }
+                : entry
+          )
+        )
+        log.push(`${taker.name} takes over ${name}`)
       }
     } else {
       await run(rng.pick(['sync', 'sync', 'scaffold', 'import']))

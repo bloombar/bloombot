@@ -15213,9 +15213,16 @@ and the behaviour of a synced channel have been checked against the fake Discord
   exchanged, whichever id is still stored. Following the ids was the alternative; failing changes nothing and says
   what to rename.
 - **A return to an earlier name keeps the ids**, though it drops that name from the waiting ones: the role still
-  has the access it was given, so forgetting it would let the other role take it over. Only an applied change (down
-  to the id then in use), a change of server or Discord turned off forgets. A cleared role keeps all its ids; if its
-  waiting names were settled while it was cleared, only the server or Discord setting forgets them.
+  has the access it was given, so forgetting it would let the other role take it over.
+- **An applied change forgets only what it reached** (`discord-role-transfer.ts`). A change counts as settled when
+  its old name matches no role, so clearing the ids with it forgot a role renamed out of sight, access and all. An
+  earlier id is now forgotten only if its role is gone, or was one of those moved from and holds nothing afterwards
+  on any listed channel, with no recorded student channel unreachable. It errs towards remembering: a students role
+  keeping a hand-made channel or an admins-only place stays one. That includes a staff role entered as the students
+  role by mistake and then corrected, which is then refused as admins until Discord is turned off and on. Moving
+  access by id instead stays out of scope.
+- **The refusal offers Discord off and on** where a save entered the name. Renaming in Discord would lift it only by
+  having an empty role made and given the access.
 - **A new name the other role had, while that change waits, is refused** like the other conflicts. Storing it
   would leave the course in the state SRV-17 refuses, with advice that could no longer work.
 - **Reports survive a retry** in the job's payload (`roleNames`).

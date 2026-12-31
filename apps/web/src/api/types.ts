@@ -1392,4 +1392,6 @@ export interface DiscordRemovalList {
   removals: DiscordRemoval[]
   /** Cannot be deleted now, and why. */
   blocked: (DiscordRemoval & { reason: string })[]
+  /** A deletion is unfinished, so nothing can be asked of these yet. */
+  deletionInProgress: boolean
 }

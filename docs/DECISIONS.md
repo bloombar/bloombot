@@ -15310,8 +15310,15 @@ shows it.
 - **Any successful deletion job forgets its target**, not only one from this question.
 - **"Keep" forgets what was offered**, not what was listed as impossible to delete now.
 - **The editor waits for the jobs**, as it follows other deletions. Leaving the course drops the sync, not the
-  deletions. A removal whose job is still queued is still listed; asking again queues a second job, which finds
-  nothing.
+  deletions.
+- **Nothing is asked while a deletion is unfinished** (the same test the sync request uses). Its targets are still
+  remembered until it runs, so "keep" would be accepted and then undone, and a second "delete" would queue a job with
+  no recorded id that could delete a newcomer of the same name. `deleteRemoved` and `forgetRemoved` check inside their
+  transaction; the list says so, so the editor does not ask. A finally failed job no longer counts.
+- **SRV-13's two actions refuse only an overlapping target** (the same one, or a channel's category), so unrelated
+  deletions can still be queued together. A course deletion (SRV-15) does not check this.
+- **A delete request with no answer blocks syncing until the course is reloaded**, with its own notice beside Save.
+  Saving stays allowed: that request removes no rows, so a save cannot write one back.
 - **The dialog is `choose`**, which gained `body` for the list.
 - **Every category and single-channel job records the target's id before deleting** (D-165 did so only with
   `temp`), since one answer now queues several. A retry goes by that id: a recorded category that has been renamed

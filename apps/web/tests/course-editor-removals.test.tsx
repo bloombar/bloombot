@@ -87,6 +87,7 @@ const FOUND: DiscordRemovalList = {
     { categoryName: 'Week 1', channelName: 'office' },
   ],
   blocked: [],
+  deletionInProgress: false,
 }
 
 const job = (id: string, status: JobStatus['status']) =>
@@ -394,17 +395,96 @@ describe('the question a sync asks (WEB-91)', () => {
     expect(mocks.deleteRemovedFromDiscord).not.toHaveBeenCalled()
   })
 
-  it('syncs at once when nothing can be deleted', async () => {
+  it('syncs at once when nothing can be deleted, naming what stays', async () => {
     mocks.listDiscordRemovals.mockResolvedValue({
       ...FOUND,
       removals: [],
-      blocked: [{ categoryName: 'Old', reason: 'declared' }],
+      blocked: [
+        { categoryName: 'Old', reason: 'course “Other” still declares it' },
+        {
+          categoryName: 'Week 1',
+          channelName: 'office',
+          reason: 'course “Third” still declares it',
+        },
+      ],
     })
     await open()
     fireEvent.click(syncButton())
 
     await waitFor(() => expect(mocks.syncCourseDiscord).toHaveBeenCalled())
     expect(screen.queryByRole('dialog', { name: QUESTION })).toBeNull()
+    expect(
+      screen.getByText(
+        'Still in Discord: the category “Old” and every channel in it: course “Other” still declares it; the channel “office” in “Week 1”: course “Third” still declares it.'
+      )
+    ).toHaveAttribute('role', 'status')
+  })
+
+  it('asks nothing and does not sync while a deletion is unfinished', async () => {
+    mocks.listDiscordRemovals.mockResolvedValue({
+      ...FOUND,
+      deletionInProgress: true,
+    })
+    await open()
+    fireEvent.click(syncButton())
+
+    await screen.findByText(
+      'The sync did not start: a deletion from Discord is still in progress. Sync again once it has finished.'
+    )
+    expect(screen.queryByRole('dialog', { name: QUESTION })).toBeNull()
+    expect(mocks.syncCourseDiscord).not.toHaveBeenCalled()
+    await waitFor(() => expect(syncButton()).toBeEnabled())
+  })
+
+  it.each([
+    [
+      'the connection drops',
+      () => Promise.reject(new ApiError(0, { error: 'network_error' })),
+    ],
+    ['the answer is cut off', () => Promise.resolve(undefined)],
+  ])(
+    'says it is not known whether a deletion started when %s, until a reload',
+    async (_case, respond) => {
+      mocks.deleteRemovedFromDiscord.mockImplementation(respond)
+      await open()
+      fireEvent.click(syncButton())
+      await answer('Delete from Discord and sync')
+
+      await screen.findByText(
+        'No answer arrived, so it is not known whether the deletion was started. The sync did not start. Reload the course before trying again.'
+      )
+      expect(screen.queryByText('The sync did not start.')).toBeNull()
+      expect(syncButton()).toBeDisabled()
+      expect(mocks.syncCourseDiscord).not.toHaveBeenCalled()
+
+      click('Reload course')
+      await waitFor(() => expect(syncButton()).toBeEnabled())
+      expect(screen.queryByText(/it is not known whether/)).toBeNull()
+    }
+  )
+
+  // WEB-89 — the click or key that opened the question must not answer it.
+  it('ignores a press that comes too soon, and a key held down', async () => {
+    const now = vi.spyOn(performance, 'now').mockReturnValue(1000)
+    try {
+      await open()
+      fireEvent.click(syncButton())
+      const confirm = within(await question()).getByRole('button', {
+        name: 'Delete from Discord and sync',
+      })
+
+      fireEvent.pointerDown(confirm)
+      fireEvent.click(confirm, { detail: 1 })
+      // `false`: the key's default, pressing the button, was prevented.
+      expect(fireEvent.keyDown(confirm, { key: 'Enter', repeat: true })).toBe(
+        false
+      )
+      await new Promise((resolve) => setTimeout(resolve, 50))
+      expect(mocks.deleteRemovedFromDiscord).not.toHaveBeenCalled()
+      expect(screen.getByRole('dialog', { name: QUESTION })).toBeInTheDocument()
+    } finally {
+      now.mockRestore()
+    }
   })
 
   it('shows the error, and does not sync, when the removals cannot be read', async () => {

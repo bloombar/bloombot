@@ -161,6 +161,61 @@ function requireUndeclared(
   }
 }
 
+/** Refuses a second deletion of what is already queued to go (SRV-13). */
+function requireNotQueued(
+  organizationId: string,
+  target: Parameters<typeof discordDeclarations.hasUnfinishedDeletionOf>[2],
+  db: Executor
+): void {
+  if (
+    discordDeclarations.hasUnfinishedDeletionOf(
+      organizationId,
+      DISCORD_DELETE_JOB_KIND,
+      target,
+      db
+    )
+  ) {
+    throw new ActionConflictError({
+      message:
+        'Nothing was changed: a deletion from Discord is still in progress for this. Try again once it has finished.',
+    })
+  }
+}
+
+/** Whether a deletion asked for by this course, or aimed at its server, is unfinished. */
+function deletionInProgress(
+  organizationId: string,
+  courseId: string,
+  guildId: string | undefined,
+  db: Executor
+): boolean {
+  return discordDeclarations.hasUnfinishedDiscordDeletion(
+    organizationId,
+    DISCORD_DELETE_JOB_KIND,
+    { courseId, guildId },
+    db
+  )
+}
+
+/**
+ * SRV-21: refuses while any such deletion is unfinished. What it is about to
+ * delete is still remembered: asking again could delete a newcomer of the same
+ * name, and keeping it would not stop the deletion.
+ */
+function requireNoDeletionInProgress(
+  organizationId: string,
+  courseId: string,
+  guildId: string,
+  db: Executor
+): void {
+  if (deletionInProgress(organizationId, courseId, guildId, db)) {
+    throw new ActionConflictError({
+      message:
+        'Nothing was changed: a deletion from Discord is still in progress. Sync again once it has finished.',
+    })
+  }
+}
+
 /** Queue the Discord half. The payload is a snapshot: the rows are about to be gone. */
 function enqueueDeletion(
   organizationId: string,
@@ -247,6 +302,11 @@ export const deleteDiscordCategoryAction: Action<
         },
         tx
       )
+      requireNotQueued(
+        organizationId,
+        { guildId, categoryName: category.name },
+        tx
+      )
 
       // SRV-21 — deleted from Discord here, so nothing to remember.
       courses.removeCourseCategory(organizationId, category.id, tx, {
@@ -319,6 +379,11 @@ export const deleteDiscordChannelAction: Action<
           channelName: channel.name,
           excludeChannelId: channel.id,
         },
+        tx
+      )
+      requireNotQueued(
+        organizationId,
+        { guildId, categoryName: category.name, channelName: channel.name },
         tx
       )
 
@@ -522,6 +587,9 @@ export interface DiscordRemoval {
   channelName?: string
 }
 
+/** What is remembered, sorted by whether it can be deleted. */
+type RemovalRows = Omit<DiscordRemovalList, 'deletionInProgress'>
+
 export interface DiscordRemovalList {
   /** `null` when there is no one server to delete from; both lists are then empty. */
   serverId: string | null
@@ -530,6 +598,8 @@ export interface DiscordRemovalList {
   removals: DiscordRemoval[]
   /** Cannot be deleted now, and why. */
   blocked: (DiscordRemoval & { reason: string })[]
+  /** Neither can be asked for until the unfinished deletion has ended. */
+  deletionInProgress: boolean
 }
 
 function toRemoval(row: courseDiscordRemovals.CourseDiscordRemoval) {
@@ -544,7 +614,7 @@ function readRemovals(
   organizationId: string,
   course: Course,
   db: Executor
-): DiscordRemovalList {
+): RemovalRows {
   const none = { serverId: null, serverName: null, removals: [], blocked: [] }
   if (!course.discordEnabled) return none
   const guild = resolveGuild(organizationId, course, db)
@@ -610,8 +680,18 @@ export const listDiscordRemovalsAction: Action<
     resolve: (input, context) =>
       courses.getCourse(context.organizationId, input.courseId, context.db),
   },
-  execute: ({ organizationId, entity, db }) =>
-    readRemovals(organizationId, entity, db),
+  execute: ({ organizationId, entity, db }) => {
+    const found = readRemovals(organizationId, entity, db)
+    return {
+      ...found,
+      deletionInProgress: deletionInProgress(
+        organizationId,
+        entity.id,
+        found.serverId ?? undefined,
+        db
+      ),
+    }
+  },
 }
 
 const removalsInputSchema = z.strictObject({
@@ -680,6 +760,7 @@ export const deleteRemovedFromDiscordAction: Action<
       const course = courses.getCourse(organizationId, input.courseId, tx)
       if (!course) throw new ActionRefusedError()
       const guildId = requireGuildId(organizationId, course, tx)
+      requireNoDeletionInProgress(organizationId, course.id, guildId, tx)
       const items = requireStillListed(
         input,
         guildId,
@@ -724,6 +805,7 @@ export const forgetDiscordRemovalsAction: Action<
       const course = courses.getCourse(organizationId, input.courseId, tx)
       if (!course) throw new ActionRefusedError()
       const guildId = requireGuildId(organizationId, course, tx)
+      requireNoDeletionInProgress(organizationId, course.id, guildId, tx)
       const { removals, blocked } = readRemovals(organizationId, course, tx)
       // The extra `reason` on a blocked one plays no part in matching.
       const items = requireStillListed(input, guildId, [

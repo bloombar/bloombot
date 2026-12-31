@@ -1443,22 +1443,22 @@ Discord server too is a separate action, requiring the same access as editing th
 stored declaration and queues the Discord deletion together, so neither happens without the other being
 requested, and the deletion runs as a job (JOB-1) whose outcome is reported.
 
-Deleting a category deletes every channel inside it in Discord, including channels the course does not
-declare, and then the category. Deleting a channel deletes only that channel, found inside its own category.
-The request states the names and the server the person confirmed, and is refused if any of them is no longer
-what is stored. Finding nothing by that name succeeds, so a retry is safe, and is reported as not found rather
-than as deleted: a channel renamed in Discord is still there. Nothing is deleted when the target is uncertain:
-when more than one category or channel in the server matches the name, when the server is no longer connected,
-or when a course using that server, including the one being edited, still declares the same category, or the
-same channel in it (a category with no channels, or only private ones, declares `temp`). A course whose server cannot be told counts
-as using it. Nor is anything deleted when a channel about to go is recorded by roster import as a student's own
-in another course that is not deleted (that import need not list the category it uses); the failure names the
-category and that course, never the channel. The job asks these again immediately before each deletion, on every attempt, and fails without
-retrying if any now holds; what an earlier attempt deleted stays deleted. A category or channel job records the Discord id it is about to delete,
-and a retry deletes only that one, under the same name, never a namesake made since. A rate limit is waited out
-as Discord asks, within a bound, or left to a later attempt. The job keeps a count of deleted channels, not their
-names.
-The action is not offered to assistants over MCP.
+Deleting a category deletes every channel inside it in Discord, including channels the course does not declare, and
+then the category. Deleting a channel deletes only that channel, found inside its own category. The request states
+the names and the server the person confirmed, and is refused if any of them is no longer what is stored, or while
+an earlier deletion of the same target, or of a channel's whole category, is unfinished. Finding nothing by that
+name succeeds, so a retry is safe, and is reported as not found rather than as deleted: a channel renamed in Discord
+is still there. Nothing is deleted when the target is uncertain: when more than one category or channel in the
+server matches the name, when the server is no longer connected, or when a course using that server, including the
+one being edited, still declares the same category, or the same channel in it (a category with no channels, or only
+private ones, declares `temp`). A course whose server cannot be told counts as using it. Nor is anything deleted
+when a channel about to go is recorded by roster import as a student's own in another course that is not deleted
+(that import need not list the category it uses); the failure names the category and that course, never the channel.
+The job asks these again immediately before each deletion, on every attempt, and fails without retrying if any now
+holds; what an earlier attempt deleted stays deleted. A category or channel job records the Discord id it is about
+to delete, and a retry deletes only that one, under the same name, never a namesake made since. A rate limit is
+waited out as Discord asks, within a bound, or left to a later attempt. The job keeps a count of deleted channels,
+not their names. The action is not offered to assistants over MCP.
 
 #### SRV-14 A course's categories and channels can be synced with Discord
 
@@ -1718,10 +1718,13 @@ found there, when a person chooses to keep it, and when the course's server chan
 duplicated or imported course has none, and an export carries none. Nothing removed before this shipped is known.
 
 A person with the same access as editing the course can read what is remembered, ask for some or all of it to be
-deleted from Discord, or have it forgotten. The request names each one and the server, as the person confirmed
-them, and is refused if any is no longer remembered. Each deletion follows SRV-13 in full, with its checks when
-asked and again before each deletion, and runs as its own job. One that could not be deleted now, because another
-course lists it, say, is reported with the reason and not offered. None of this is offered to assistants over MCP.
+deleted from Discord, or have it forgotten. The request names each one and the server, as the person confirmed them,
+and is refused if any is no longer remembered. Neither can be asked while a deletion asked for by the course, or
+from its server, is unfinished; one that has finally failed is finished. A deletion asked for at once (WEB-83)
+removes the course's row as it is asked, and is not remembered if it then fails. Each deletion follows SRV-13 in
+full, with its checks when asked and again before each deletion, and runs as its own job. One that could not be
+deleted now, because another course lists it, say, is reported with the reason and not offered. None of this is
+offered to assistants over MCP.
 
 
 ### 22. Roster Import on the Platform
@@ -4244,6 +4247,9 @@ does not answer it, and there is no second confirmation.
 
 Deleting comes first and the sync starts once every deletion has finished, since a sync would list again what is
 still there. If a deletion is refused or fails, the sync does not start and the screen says why; what was not
-deleted is asked about again next time. Keeping them forgets the removals, so they are not asked about again, and the
-question says that the sync may list them again here as unsaved rows. Removals that cannot be deleted are named with
-the reason. With nothing to ask, a sync starts at once, as before.
+deleted is asked about again next time. Keeping them forgets the removals, so they are not asked about again, and
+the question says that the sync may list them again here as unsaved rows. Removals that cannot be deleted are named
+with the reason. With nothing to ask, a sync starts at once, as before, and the screen names what cannot be deleted
+as still in Discord, and why. While an earlier deletion is unfinished nothing is asked and no sync starts: the
+screen says to sync again once it has finished. If a request to delete gets no readable answer, the screen says it
+is not known whether the deletion was started, and nothing more can be asked until the course is reloaded.

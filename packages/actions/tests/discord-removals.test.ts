@@ -16,6 +16,7 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 
 import { saveCourseAction } from '../src/actions/courses.js'
 import {
+  deleteDiscordCategoryAction,
   deleteDiscordChannelAction,
   deleteRemovedFromDiscordAction,
   forgetDiscordRemovalsAction,
@@ -198,6 +199,7 @@ describe('discordServers.listRemovals (SRV-21)', () => {
       serverName: null,
       removals: [],
       blocked: [],
+      deletionInProgress: false,
     })
   })
 })
@@ -295,6 +297,127 @@ describe('discordServers.forgetRemoved (SRV-21)', () => {
       forget([OFFICE, { categoryName: 'Week 1', channelName: 'nope' }])
     ).rejects.toThrow(/changed since/)
     expect(remembered()).toBe(2)
+  })
+})
+
+/** Claims the next queued deletion and fails it for good. */
+function failNextDeletion() {
+  const job = jobs.claimNextJob(
+    ['discordServers.delete'],
+    { owner: 'test', leaseMs: 60_000 },
+    testDb.db
+  )!
+  jobs.markJobFailed(
+    organizationId,
+    job.id,
+    { owner: 'test', claimExpiresAt: job.claimExpiresAt! },
+    'gave up',
+    testDb.db
+  )
+}
+
+const IN_PROGRESS = /deletion from Discord is still in progress/
+
+describe('while a deletion is unfinished (SRV-21)', () => {
+  it('neither deletes nor forgets again', async () => {
+    await save(BOTH)
+    await deleteRemoved(BOTH)
+
+    await expect(deleteRemoved(BOTH)).rejects.toThrow(IN_PROGRESS)
+    await expect(forget(BOTH)).rejects.toThrow(IN_PROGRESS)
+    expect(queued()).toHaveLength(2)
+    expect(remembered()).toBe(2)
+  })
+
+  it("counts another course's deletion from the same server", async () => {
+    await save(BOTH)
+    jobs.enqueueJob(
+      organizationId,
+      {
+        kind: 'discordServers.delete',
+        payload: { courseId: 'other', guildId: serverId },
+        maxAttempts: 5,
+      },
+      testDb.db
+    )
+
+    expect(await list()).toMatchObject({ deletionInProgress: true })
+    await expect(forget(BOTH)).rejects.toThrow(IN_PROGRESS)
+    await expect(deleteRemoved(BOTH)).rejects.toThrow(IN_PROGRESS)
+  })
+
+  it('no longer counts a job that has finally failed', async () => {
+    await save(BOTH)
+    await deleteRemoved([OFFICE])
+    expect(await list()).toMatchObject({ deletionInProgress: true })
+
+    failNextDeletion()
+
+    expect(await list()).toMatchObject({ deletionInProgress: false })
+    await expect(deleteRemoved([OFFICE])).resolves.toBeDefined()
+  })
+})
+
+describe('asking SRV-13 for something already queued', () => {
+  const stored = () =>
+    courses.getCourse(organizationId, course.id, testDb.db)!.categories
+  const deleteChannel = (name: string) => {
+    const category = stored().find((entry) => entry.name === 'Week 1')!
+    return dispatch(
+      deleteDiscordChannelAction,
+      {
+        channelId: category.channels.find((entry) => entry.name === name)!.id,
+        channelName: name,
+        categoryName: 'Week 1',
+        serverId,
+      },
+      context()
+    )
+  }
+  const deleteCategory = () =>
+    dispatch(
+      deleteDiscordCategoryAction,
+      {
+        categoryId: stored().find((entry) => entry.name === 'Week 1')!.id,
+        categoryName: 'Week 1',
+        serverId,
+      },
+      context()
+    )
+  const addOffice = () =>
+    courses.addCourseChannel(
+      organizationId,
+      stored().find((entry) => entry.name === 'Week 1')!.id,
+      plain('office'),
+      testDb.db
+    )
+
+  it('refuses the same channel, leaving its row, but not another', async () => {
+    await deleteChannel('office')
+    addOffice()
+
+    await expect(deleteChannel('office')).rejects.toThrow(IN_PROGRESS)
+    expect(stored()[0]!.channels.map((entry) => entry.name)).toContain('office')
+    await deleteChannel('general')
+    expect(queued()).toHaveLength(2)
+  })
+
+  it('refuses the same category, and a channel in it', async () => {
+    await deleteCategory()
+    courses.addCourseCategory(organizationId, course.id, 'Week 1', testDb.db)
+    addOffice()
+
+    await expect(deleteCategory()).rejects.toThrow(IN_PROGRESS)
+    await expect(deleteChannel('office')).rejects.toThrow(IN_PROGRESS)
+    expect(queued()).toHaveLength(1)
+  })
+
+  it('allows it once the earlier job has finally failed', async () => {
+    await deleteChannel('office')
+    addOffice()
+    failNextDeletion()
+
+    await expect(deleteChannel('office')).resolves.toBeDefined()
   })
 })
 

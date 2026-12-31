@@ -1,7 +1,8 @@
 /**
  * WEB-91: before a sync, asks whether to delete from Discord what was removed
  * from the course (SRV-21). Deleting comes first: the sync starts once every
- * deletion job has succeeded, and not at all if one does not.
+ * deletion job has succeeded, and not at all if one does not. Nothing is asked
+ * while an earlier deletion is unfinished.
  */
 
 import { useEffect, useRef, useState } from 'react'
@@ -30,6 +31,15 @@ export interface UseSyncWithRemovalsOptions<Asked> {
   startSync: (asked: Asked) => Promise<void>
   /** The deletions to follow; each must be reported to `settled`. */
   onQueued: (deletions: QueuedRemoval[]) => void
+}
+
+/** Removals that cannot be deleted, and why, as one sentence. */
+function describeStillThere(blocked: DiscordRemovalList['blocked']) {
+  const named = blocked.map(
+    ({ reason, ...item }) =>
+      `${describeRemoval(item).replace(/^T/, 't')}: ${reason}`
+  )
+  return `Still in Discord: ${named.join('; ')}.`
 }
 
 function describeRemoval({ categoryName, channelName }: DiscordRemoval) {
@@ -86,6 +96,12 @@ export function useSyncWithRemovals<Asked>({
     () => new Map()
   )
   const [deletionFailed, setDeletionFailed] = useState(false)
+  const [inProgress, setInProgress] = useState(false)
+  /** Said when a sync starts with nothing to ask and something left. */
+  const [stillThere, setStillThere] = useState<string | undefined>(undefined)
+  // A delete request with no answer: it may or may not have been queued.
+  const [unanswered, setUnanswered] = useState(false)
+  const unansweredRef = useRef(false)
   // Set at once, so a second press cannot ask twice.
   const busyRef = useRef(false)
 
@@ -97,6 +113,10 @@ export function useSyncWithRemovals<Asked>({
     setError(undefined)
     setWaitingFor(undefined)
     setDeletionFailed(false)
+    setInProgress(false)
+    setStillThere(undefined)
+    setUnanswered(false)
+    unansweredRef.current = false
     busyRef.current = false
   }
 
@@ -127,15 +147,24 @@ export function useSyncWithRemovals<Asked>({
   /** Starts a sync, asking first if anything removed can be deleted. */
   const start = async (asked: Asked) => {
     if (courseId === undefined || !isCurrentVisit() || busyRef.current) return
+    if (unansweredRef.current) return
     busyRef.current = true
     setPreparing(true)
     setError(undefined)
     setDeletionFailed(false)
+    setInProgress(false)
+    setStillThere(undefined)
     try {
       const found = await listDiscordRemovals(organizationId, courseId)
       if (!isCurrentVisit()) return
-      const { serverId, removals } = found
+      const { serverId, removals, blocked } = found
+      // Asked now, "keep" would not stop it and "delete" would repeat it.
+      if (found.deletionInProgress) {
+        setInProgress(true)
+        return
+      }
       if (serverId === null || removals.length === 0) {
+        if (blocked.length) setStillThere(describeStillThere(blocked))
         await startSync(asked)
         return
       }
@@ -148,12 +177,27 @@ export function useSyncWithRemovals<Asked>({
         if (isCurrentVisit()) await startSync(asked)
         return
       }
-      const answer = await deleteRemovedFromDiscord(organizationId, shown)
+      const unknownOutcome = () => {
+        unansweredRef.current = true
+        setUnanswered(true)
+      }
+      let answer
+      try {
+        answer = await deleteRemovedFromDiscord(organizationId, shown)
+      } catch (caught) {
+        if (
+          caught instanceof ApiError &&
+          (caught.body.error === 'network_error' ||
+            caught.body.error === 'unreadable_response')
+        ) {
+          if (isCurrentVisit()) unknownOutcome()
+          return
+        }
+        throw caught
+      }
       if (!isCurrentVisit()) return
       // A success whose body was cut off carries no jobs to wait for.
-      if (!answer?.deletions) {
-        throw new ApiError(200, { error: 'unreadable_response' })
-      }
+      if (!answer?.deletions) return unknownOutcome()
       onQueued(answer.deletions)
       setWaitingFor(answer.deletions.map((deletion) => deletion.jobId))
     } catch (caught) {
@@ -171,9 +215,19 @@ export function useSyncWithRemovals<Asked>({
     setFinished((current) => new Map(current).set(jobId, succeeded))
   }
 
+  /** The course has been read again, so another try is allowed. */
+  const reloaded = () => {
+    unansweredRef.current = false
+    setUnanswered(false)
+  }
+
   return {
     start,
     settled,
+    reloaded,
+    inProgress,
+    stillThere,
+    unanswered,
     /** A question, request or deletion is in progress. */
     busy: preparing || waitingFor !== undefined,
     waiting: waitingFor !== undefined,

@@ -1572,6 +1572,7 @@ export function CourseEditor({
       syncBlocked:
         sync.running ||
         removals.busy ||
+        removals.unanswered ||
         deleting ||
         deletionUnfinished ||
         unconfirmedDeletionRef.current,
@@ -2050,6 +2051,7 @@ export function CourseEditor({
       setUnconfirmedDeletion(undefined)
       setDiscordDeleteError(undefined)
       sync.clearOutcome()
+      removals.reloaded()
     } catch (caught) {
       if (!(caught instanceof ApiError)) throw caught
       if (isCurrentVisit()) setDiscordDeleteError(caught)
@@ -2611,6 +2613,7 @@ export function CourseEditor({
             disabled={
               !baseline.discordEnabled ||
               removals.busy ||
+              removals.unanswered ||
               serverEditedSinceSave ||
               savedServer === undefined ||
               deleting ||
@@ -2639,6 +2642,17 @@ export function CourseEditor({
         <p role="alert" className="text-sm text-danger-700">
           Not everything could be deleted from Discord, so the sync did not
           start. The reason is shown below.
+        </p>
+      )}
+      {removals.inProgress && (
+        <p role="status" className="text-sm text-neutral-600">
+          The sync did not start: a deletion from Discord is still in progress.
+          Sync again once it has finished.
+        </p>
+      )}
+      {removals.stillThere !== undefined && (
+        <p role="status" className="text-sm break-words text-neutral-600">
+          {removals.stillThere}
         </p>
       )}
       {removals.error && (
@@ -3480,6 +3494,20 @@ export function CourseEditor({
           <p className="text-sm text-danger-700">
             No answer arrived, so it is not known whether {unconfirmedDeletion}{' '}
             is being deleted. Reload the course before saving.
+          </p>
+          <Button variant="secondary" onClick={() => void reloadCourse()}>
+            Reload course
+          </Button>
+        </div>
+      )}
+
+      {/* WEB-91 — likewise for the deletions a sync asked for. */}
+      {removals.unanswered && (
+        <div role="alert" className="flex flex-col items-start gap-2">
+          <p className="text-sm text-danger-700">
+            No answer arrived, so it is not known whether the deletion was
+            started. The sync did not start. Reload the course before trying
+            again.
           </p>
           <Button variant="secondary" onClick={() => void reloadCourse()}>
             Reload course

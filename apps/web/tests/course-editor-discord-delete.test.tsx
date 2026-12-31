@@ -170,8 +170,9 @@ describe('CourseEditor: removing from Discord (WEB-83)', () => {
     expect(final).toHaveTextContent('including any not listed here')
     expect(final).toHaveTextContent('lost permanently')
     expect(final).toHaveTextContent('Discord server “guild-1”')
-    // Unlike a channel's, a category's never starts on the deletion.
-    expect(within(final).getByRole('button', { name: 'Cancel' })).toHaveFocus()
+    expect(
+      within(final).getByRole('button', { name: 'Delete from Discord' })
+    ).toHaveFocus()
     await answer('Delete “Week 1” from Discord?', 'Cancel')
     await settle()
 

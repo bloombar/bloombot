@@ -1689,6 +1689,17 @@ The result names each role renamed, with its earlier and new name. Nothing chang
 the bot goes by the saved name. An old role of a waiting change (SRV-17) is still found only by name. A role no
 job has recorded cannot be told apart from any other.
 
+#### SRV-20 Deleting a category's last channel from Discord can leave a `temp` channel in its place
+
+Discord hides a category with no channels. A request to delete a channel from Discord (SRV-13) can also ask for a
+channel named `temp` to be left in its category. The same job creates it after the deletion, as scaffolding creates
+that placeholder (SRV-4): only when the category then holds no channel the bot can see, with the category's own
+permissions, and not listed in the course. It is created also when the channel to delete was not found, and by a
+retry whose earlier attempt had already deleted the channel. It is not created when the deletion is refused, when
+the course no longer lists the category or is deleted, or when the server is no longer connected. If Discord
+refuses it for good, the deletion still succeeds and the result says so. The result says whether it was added,
+not needed, or refused.
+
 
 ### 22. Roster Import on the Platform
 
@@ -4079,9 +4090,8 @@ deleted, says that its messages are lost permanently and, for a category, that e
 too, including any not listed in the course. It names the Discord server, and the deletion is offered only when
 one connected server can be told. Cancelling either dialog changes nothing.
 
-For a channel, the final confirmation, and the ordinary one where only that is offered, starts on its confirm
-button, so pressing Enter confirms. The key or click that answered the question before never answers the final one
-too. For a category, which takes every channel with it, both start on Cancel.
+The final confirmation, and the ordinary one where only that is offered, starts on its confirm button, so pressing
+Enter confirms. The key or click that answered the question before never answers the final one too.
 
 Once confirmed, the deletion starts immediately rather than waiting for the form to be saved, leaves other
 unsaved edits as they were, and shows its progress and any failure on the course's screen. A category or
@@ -4187,3 +4197,15 @@ starts on Cancel, a held key does nothing, and the pointer is ignored until pres
 Saving from the prompt for leaving a tab (WEB-38) asks the same, before anything is written, and cancelling stays on
 the tab. The sync button's own "Save and sync" does not ask again. Going to the Discord tab does not ask about
 unsaved changes when the only ones are rows a sync added, since that is where they are reviewed.
+
+#### WEB-90 Deleting a category's last channel from Discord asks whether to leave a `temp` channel
+
+When the channel being deleted from Discord too (WEB-83) is the only one its saved category lists, and is not
+itself named `temp`, the editor asks before the final confirmation whether to add a `temp` channel, so that people
+can still see the category (SRV-20). The answers are to add it, which is the default so that Enter chooses it, to
+leave the category empty, or to cancel the whole removal. The question says that a later sync adds the channel to
+an empty category anyway (SRV-4). The final confirmation repeats what was chosen, and the status line says whether
+the channel was added, not needed because others are there, or refused by Discord. The key or click that opened
+the question does not answer it.
+
+It is not asked when removing from Bloombot only, since the channel then stays in Discord, nor for a category.

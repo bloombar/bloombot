@@ -15262,11 +15262,10 @@ shows it.
   without applying the change, that return is not asked about; the note beside the role fields still shows.
   For the same reason the role sentence speaks of "any access the old role has".
 
-## D-164 — WEB-83: Enter confirms removing a channel
+## D-164 — WEB-83: Enter confirms removing a channel or category
 
-- **The user asked for it:** the confirm button is the default when removing a channel. This is the one exception
-  to a destructive confirmation starting on Cancel (`Modal.tsx`'s `focusConfirm`); every other one, a category's
-  included, still does.
+- **The user asked for it:** the confirm button is the default when removing a channel or a category. These are the
+  only exceptions to a destructive confirmation starting on Cancel (`Modal.tsx`'s `focusConfirm`).
 - **The first question is unchanged.** It already starts on "Remove from Bloombot only", so Enter never leads on
   its own to a deletion from Discord.
 - **The final confirmation is also `guarded`** (D-163): it follows another dialog, so a held Enter or a double-click

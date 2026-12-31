@@ -67,6 +67,8 @@ export interface ChooseOptions {
   guarded?: boolean
   /** WEB-90, as `ConfirmOptions` has it. */
   focusConfirm?: boolean
+  /** WEB-91: content under the description, such as a list (`Modal.tsx`'s `body`). */
+  body?: ReactNode
 }
 
 /** What `choose()` resolves to: the confirm button, the alternate button, or backing out (Cancel/`Escape`). */
@@ -113,6 +115,7 @@ interface Request {
   guarded?: boolean
   focusConfirm?: boolean
   altLabel?: string
+  body?: ReactNode
   promptLabel?: string
   promptValue?: string
   promptPlaceholder?: string
@@ -229,6 +232,7 @@ export function ModalProvider({ children }: { children: ReactNode }) {
         ...(options.description !== undefined
           ? { description: options.description }
           : {}),
+        ...(options.body !== undefined ? { body: options.body } : {}),
         confirmLabel: options.confirmLabel,
         altLabel: options.altLabel,
         cancelLabel: options.cancelLabel ?? 'Cancel',
@@ -324,6 +328,9 @@ export function ModalProvider({ children }: { children: ReactNode }) {
       {children}
       {renderedRequest && (
         <Modal
+          {...(renderedRequest.body !== undefined
+            ? { body: renderedRequest.body }
+            : {})}
           // `current`, not `renderedRequest` — this is the one prop that
           // actually toggles native open/close (this file's own module
           // comment on `renderedRequest`); every other prop below reads

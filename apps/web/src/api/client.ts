@@ -76,6 +76,8 @@ import type {
   TranscriptReadResult,
   TranscriptStudent,
   RecordedPermissions,
+  DiscordRemoval,
+  DiscordRemovalList,
 } from './types.js'
 import type { JoinLinkExpiryValue } from '@bloombot/schemas'
 
@@ -597,6 +599,8 @@ export interface SaveCourseInput {
   // new course starts with no Discord (WEB-80).
   discordEnabled?: boolean
   categories: SaveCourseCategoryInput[]
+  // SRV-21 — what was removed, by saved name; a rename is not a removal.
+  removed?: DiscordRemoval[]
 }
 
 export function saveCourse(
@@ -903,6 +907,43 @@ export function deleteDiscordChannel(
   }
 ): Promise<{ jobId: string }> {
   return dispatchAction(organizationId, 'discordServers.deleteChannel', input)
+}
+
+/** SRV-21: what was removed from a course that may still be in its Discord server. */
+export function listDiscordRemovals(
+  organizationId: string,
+  courseId: string
+): Promise<DiscordRemovalList> {
+  return dispatchAction(organizationId, 'discordServers.listRemovals', {
+    courseId,
+  })
+}
+
+/** SRV-21: the course, the server and the items the person was shown. */
+export interface ConfirmedRemovals {
+  courseId: string
+  serverId: string
+  items: DiscordRemoval[]
+}
+
+/** SRV-21: delete them from Discord, one job each. */
+export function deleteRemovedFromDiscord(
+  organizationId: string,
+  input: ConfirmedRemovals
+): Promise<{ deletions: (DiscordRemoval & { jobId: string })[] }> {
+  return dispatchAction(organizationId, 'discordServers.deleteRemoved', {
+    ...input,
+  })
+}
+
+/** SRV-21: keep them in Discord and stop asking. */
+export function forgetDiscordRemovals(
+  organizationId: string,
+  input: ConfirmedRemovals
+): Promise<{ forgotten: number }> {
+  return dispatchAction(organizationId, 'discordServers.forgetRemoved', {
+    ...input,
+  })
 }
 
 /**

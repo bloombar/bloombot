@@ -148,6 +148,7 @@ import type { SaveCourseCategoryInput, SaveCourseInput } from '../api/client.js'
 import { isActiveDiscordBinding } from '../api/types.js'
 import type {
   Course,
+  DiscordRemoval,
   DiscordServerBindingSummary,
   Project,
   RecordedPermissions,
@@ -186,6 +187,7 @@ import {
 import { TranscriptBrowser } from '../components/TranscriptBrowser.js'
 import { useDeleteCourse } from '../hooks/useDeleteCourse.js'
 import { useDiscordSync } from '../hooks/useDiscordSync.js'
+import { useSyncWithRemovals } from '../hooks/useSyncWithRemovals.js'
 import { useFormDirty } from '../hooks/useFormDirty.js'
 import { useUnsavedChangesGuard } from '../hooks/useUnsavedChangesGuard.js'
 import {
@@ -351,6 +353,32 @@ interface EditableCategory {
   channels: EditableChannel[]
   permissions?: RecordedPermissions | undefined
   discordName?: string
+}
+
+/**
+ * SRV-21 — the saved rows the form no longer has, by their saved names. Judged
+ * by row, so a renamed row is not one, and rows never saved are not counted.
+ * A channel gone with its category is left to the category.
+ */
+function removedRows(
+  saved: EditableCategory[],
+  now: EditableCategory[]
+): DiscordRemoval[] {
+  const kept = new Set(
+    now.flatMap((category) => [
+      category.stored?.id,
+      ...category.channels.map((channel) => channel.stored?.id),
+    ])
+  )
+  return saved.flatMap(({ stored, channels }) => {
+    if (!stored) return []
+    if (!kept.has(stored.id)) return [{ categoryName: stored.name }]
+    return channels.flatMap((channel) =>
+      channel.stored && !kept.has(channel.stored.id)
+        ? [{ categoryName: stored.name, channelName: channel.stored.name }]
+        : []
+    )
+  })
 }
 
 /** SRV-18 — a channel's permissions, unless its admins-only choice has changed since. */
@@ -773,9 +801,17 @@ export function CourseEditor({
   const [settledDeletions, setSettledDeletions] = useState<Set<string>>(
     () => new Set()
   )
-  const handleDeletionSettled = useCallback((jobId: string) => {
-    setSettledDeletions((current) => new Set(current).add(jobId))
-  }, [])
+  // WEB-91 — tells the waiting sync too. A ref, so this stays stable.
+  const removalSettledRef = useRef<(jobId: string, ok: boolean) => void>(
+    () => {}
+  )
+  const handleDeletionSettled = useCallback(
+    (jobId: string, succeeded: boolean) => {
+      setSettledDeletions((current) => new Set(current).add(jobId))
+      removalSettledRef.current(jobId, succeeded)
+    },
+    []
+  )
   const deletionUnfinished = discordDeletions.some(
     (deletion) => !settledDeletions.has(deletion.jobId)
   )
@@ -1157,6 +1193,36 @@ export function CourseEditor({
     stillQueuedHintAfterMs: 8_000,
   })
 
+  // WEB-91 — every sync goes through this, which asks first.
+  const removals = useSyncWithRemovals<EditableCategory[]>({
+    organizationId,
+    courseId,
+    isCurrentVisit,
+    savedRows: baseline.categories,
+    startSync: sync.start,
+    onQueued: (queued) => {
+      // Their status lines report back from the Discord tab, so mount it.
+      setVisitedTabs((current) => new Set(current).add('discord'))
+      setDiscordDeletions((current) => [
+        ...current,
+        ...queued.map(({ jobId, categoryName, channelName }) =>
+          channelName === undefined
+            ? {
+                jobId,
+                target: 'category' as const,
+                label: `the category “${categoryName}”`,
+              }
+            : {
+                jobId,
+                target: 'channel' as const,
+                label: `the channel “${channelName}” in “${categoryName}”`,
+              }
+        ),
+      ])
+    },
+  })
+  removalSettledRef.current = removals.settled
+
   useEffect(() => {
     let stale = false
     setBindingsStatus('loading')
@@ -1389,6 +1455,10 @@ export function CourseEditor({
           : {}),
         categories,
       }
+      // SRV-21 — worked out as the save is sent, so discarded edits and
+      // refused saves neither lose a removal nor invent one.
+      const removed = removedRows(baseline.categories, form.categories)
+      if (removed.length > 0) input.removed = removed
       const request = saveCourse(organizationId, input)
       if (courseId !== undefined) {
         trackCourseWrite(organizationId, courseId, request)
@@ -1501,6 +1571,7 @@ export function CourseEditor({
         ?.serverId,
       syncBlocked:
         sync.running ||
+        removals.busy ||
         deleting ||
         deletionUnfinished ||
         unconfirmedDeletionRef.current,
@@ -1614,7 +1685,7 @@ export function CourseEditor({
     saving,
     switchSaving,
     syncRunning: sync.running,
-    startSync: sync.start,
+    startSync: removals.start,
   }
   const latestRef = useRef(latest)
   latestRef.current = latest
@@ -2136,7 +2207,7 @@ export function CourseEditor({
       if (!saved) return
       asked = saved.categories
     }
-    await sync.start(asked)
+    await removals.start(asked)
   }
 
   // WEB-16: Cancel goes through the same unsaved-changes confirmation a
@@ -2539,6 +2610,7 @@ export function CourseEditor({
             running={sync.running}
             disabled={
               !baseline.discordEnabled ||
+              removals.busy ||
               serverEditedSinceSave ||
               savedServer === undefined ||
               deleting ||
@@ -2557,6 +2629,24 @@ export function CourseEditor({
         failure={sync.failure}
         error={sync.error}
       />
+      {/* WEB-91 — why a sync asked for did not start. */}
+      {removals.waiting && (
+        <p role="status" className="text-sm text-neutral-600">
+          The sync will start once the deletions have finished.
+        </p>
+      )}
+      {removals.deletionFailed && (
+        <p role="alert" className="text-sm text-danger-700">
+          Not everything could be deleted from Discord, so the sync did not
+          start. The reason is shown below.
+        </p>
+      )}
+      {removals.error && (
+        <div className="flex flex-col gap-1">
+          <p className="text-sm text-danger-700">The sync did not start.</p>
+          <ErrorMessage error={removals.error} />
+        </div>
+      )}
       {form.categories.map((category) => {
         // WEB-51 — a server conflict on this row takes precedence over the
         // client-side duplicate check: it is the more specific finding (it

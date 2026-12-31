@@ -553,35 +553,39 @@ function readRemovals(
   const rows = courseDiscordRemovals
     .listRemovals(organizationId, course.id, db)
     .filter((row) => row.serverId === guild.serverId)
-    .map((row) => ({
-      ...toRemoval(row),
-      declared: describeDeclaration(
-        organizationId,
-        { guildId: guild.serverId, ...toRemoval(row) },
-        db
-      ),
-    }))
+    .map((row) => {
+      const item: DiscordRemoval = toRemoval(row)
+      return {
+        item,
+        declared: describeDeclaration(
+          organizationId,
+          { guildId: guild.serverId, ...item },
+          db
+        ),
+      }
+    })
   // A category that can go takes its channels with it.
   const goingCategories = rows.filter(
-    (row) => row.channelName === undefined && row.declared === undefined
+    ({ item, declared }) =>
+      item.channelName === undefined && declared === undefined
   )
   const shown = rows.filter(
-    (row) =>
-      row.channelName === undefined ||
+    ({ item }) =>
+      item.channelName === undefined ||
       !goingCategories.some((category) =>
-        isSameRemovalTarget(category, {
-          categoryName: row.categoryName,
+        isSameRemovalTarget(category.item, {
+          categoryName: item.categoryName,
         })
       )
   )
   return {
     serverId: guild.serverId,
     serverName: guild.serverName,
-    removals: shown
-      .filter((row) => row.declared === undefined)
-      .map(({ declared: _declared, ...removal }) => removal),
-    blocked: shown.flatMap(({ declared, ...removal }) =>
-      declared === undefined ? [] : [{ ...removal, reason: declared }]
+    removals: shown.flatMap(({ item, declared }) =>
+      declared === undefined ? [item] : []
+    ),
+    blocked: shown.flatMap(({ item, declared }) =>
+      declared === undefined ? [] : [{ ...item, reason: declared }]
     ),
   }
 }
@@ -721,9 +725,10 @@ export const forgetDiscordRemovalsAction: Action<
       if (!course) throw new ActionRefusedError()
       const guildId = requireGuildId(organizationId, course, tx)
       const { removals, blocked } = readRemovals(organizationId, course, tx)
+      // The extra `reason` on a blocked one plays no part in matching.
       const items = requireStillListed(input, guildId, [
         ...removals,
-        ...blocked.map(({ reason: _reason, ...removal }) => removal),
+        ...blocked,
       ])
       courseDiscordRemovals.forgetRemovals(
         organizationId,

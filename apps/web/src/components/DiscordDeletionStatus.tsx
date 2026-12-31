@@ -22,7 +22,7 @@ export interface DiscordDeletionStatusProps {
   /** WEB-90: a `temp` channel was asked for, so say what became of it. */
   addPlaceholder?: boolean
   /** Called once the job has succeeded or failed for good. Should be stable. */
-  onSettled?: (jobId: string) => void
+  onSettled?: (jobId: string, succeeded: boolean) => void
   /** Test-only override. */
   pollIntervalMs?: number
   /** Test-only override. */
@@ -150,8 +150,8 @@ export function DiscordDeletionStatus({
     stillQueuedHintAfterMs,
   })
   useEffect(() => {
-    if (settled) onSettled?.(jobId)
-  }, [settled, jobId, onSettled])
+    if (settled) onSettled?.(jobId, job.status === 'succeeded')
+  }, [settled, job.status, jobId, onSettled])
 
   return (
     <div

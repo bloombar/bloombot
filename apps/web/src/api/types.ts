@@ -1377,3 +1377,19 @@ export interface CreatedMembershipInvitation {
   secret: string
   expiresAt: number | null
 }
+
+/** SRV-21 — a category, or a channel in it, removed from a course. */
+export interface DiscordRemoval {
+  categoryName: string
+  channelName?: string
+}
+
+/** `discordServers.listRemovals`'s result. */
+export interface DiscordRemovalList {
+  /** `null` when there is no one server to delete from. */
+  serverId: string | null
+  serverName: string | null
+  removals: DiscordRemoval[]
+  /** Cannot be deleted now, and why. */
+  blocked: (DiscordRemoval & { reason: string })[]
+}

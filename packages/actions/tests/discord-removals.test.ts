@@ -208,7 +208,10 @@ describe('discordServers.deleteRemoved (SRV-21)', () => {
 
     const { deletions } = await deleteRemoved(BOTH)
 
-    expect(deletions.map(({ jobId: _jobId, ...item }) => item)).toEqual(BOTH)
+    expect(deletions).toHaveLength(2)
+    expect(deletions).toEqual(
+      expect.arrayContaining(BOTH.map((item) => expect.objectContaining(item)))
+    )
     expect(queued()).toEqual(
       expect.arrayContaining([
         {

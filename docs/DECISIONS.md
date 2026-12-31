@@ -15288,3 +15288,22 @@ shows it.
   calls did.
 - **The question is `guarded`** (D-163), starting on adding (`choose` gained `focusConfirm`). It is judged on the
   saved course, so a channel only removed in the form still counts as listed.
+
+## D-166 — SRV-21, WEB-91: what was removed from a course is remembered
+
+- **Names, not row ids**, in `course_discord_removals`: a save replaces every row. They are compared as SRV-13
+  compares them.
+- **The editor says what was removed** (`courses.save`'s `removed`), worked out as the save is sent from the saved
+  rows the form no longer has, so discarding or a refused save needs no bookkeeping. The server counts only what it
+  stored and no longer lists.
+- **Forgetting is done in `repos/courses.ts`**, in the transaction of each write. Disabling a course forgets
+  nothing: it changes neither the listing nor the server. A removal for a server the course no longer resolves to
+  is not offered.
+- **A category covers its channels**: channels remembered in it are not shown while it can be deleted, and are
+  forgotten when it is deleted or kept. While it cannot be, they are offered singly.
+- **Any successful deletion job forgets its target**, not only one from this question.
+- **"Keep" forgets what was offered**, not what was listed as impossible to delete now.
+- **The editor waits for the jobs**, as it follows other deletions. Leaving the course drops the sync, not the
+  deletions. A removal whose job is still queued is still listed; asking again queues a second job, which finds
+  nothing.
+- **The dialog is `choose`**, which gained `body` for the list.

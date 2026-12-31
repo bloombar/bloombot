@@ -103,7 +103,8 @@
  * for good, not merely for now: they destroy messages in a live Discord server
  * with no way back, and SPEC says they are not offered to assistants.
  * `courseChannels.removeCategory`/`.removeChannel`, which only edit the
- * declaration, remain the tools an assistant has.
+ * declaration, remain the tools an assistant has. `discordServers.listRemovals`,
+ * `.deleteRemoved` and `.forgetRemoved` (SRV-21) are excluded with them.
  *
  * `discordServers.sync` (SRV-14) is excluded too: what it finds in Discord is
  * reviewed and saved by a person in the panel, and an assistant has no such

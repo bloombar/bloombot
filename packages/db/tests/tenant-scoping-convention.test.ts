@@ -393,7 +393,7 @@ function exportedFunctions(source: string): ExportedFunction[] {
 describe('TEN-2 — repo functions are scoped by organization id, structurally', () => {
   const files = readdirSync(REPOS_DIR).filter((name) => name.endsWith('.ts'))
 
-  it('found the thirty-five repo files this test is written against', () => {
+  it('found the thirty-six repo files this test is written against', () => {
     // A guard on the guard: if a new repo file appears and this list is not
     // updated, the loop below silently would not check it either.
     expect(files.sort()).toEqual(
@@ -403,6 +403,7 @@ describe('TEN-2 — repo functions are scoped by organization id, structurally',
         'cost-ledger.ts',
         'course-approval.ts',
         'course-attachments.ts',
+        'course-discord-removals.ts',
         'course-instruction-revisions.ts',
         'course-invitations.ts',
         'course-join-links.ts',

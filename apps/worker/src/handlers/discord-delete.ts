@@ -29,9 +29,12 @@
  *  - A rate limit is waited out as Discord asks, within a bounded budget.
  *  - `temp` is created only in a category that, looked at again, holds no
  *    channel, so a retry does not make a second one.
- *  - A job asking for `temp` notes in its payload the channel it is about to
- *    delete, and then that it has. A retry deletes that channel or nothing,
- *    and once it is noted as dealt with only adds `temp`.
+ *  - A category or single-channel job notes in its payload the ids it is about
+ *    to delete. A retry deletes those, under the same name, or nothing: never
+ *    a namesake made since. A job asking for `temp` also notes that the
+ *    deletion is over, and after that only adds `temp`.
+ *  - SRV-21: a category or channel deleted, or not found, is no longer
+ *    remembered as removed. A failed job leaves it remembered.
  *
  * Error messages reach the panel (and `jobs.get`) and may follow an attempt
  * that already deleted something, so none says nothing was deleted. Neither
@@ -40,6 +43,7 @@
  */
 
 import {
+  courseDiscordRemovals,
   courses,
   discordDeclarations,
   discordServers,
@@ -60,6 +64,9 @@ import { PLACEHOLDER_CHANNEL_NAME } from './discord-scaffold.js'
 
 /** Discord's own channel-type enum (API v10) for a category. */
 const CHANNEL_TYPE_GUILD_CATEGORY = 4
+
+/** In the error when `temp` failed and there was no channel to delete; `apps/web` matches it by hand. */
+const NOTHING_LEFT = 'nothing is left to delete under that name'
 
 /** Matched by hand with `@bloombot/actions`' own literal (`discord-deletions.ts`). */
 export const DISCORD_DELETE_JOB_KIND = 'discordServers.delete'
@@ -103,14 +110,19 @@ type DeletePayload = {
   /** Present when deleting the course queued this job. */
   courseDeletedAt?: number
 } & (
-  | { target: 'category'; categoryName: string }
+  | {
+      target: 'category'
+      categoryName: string
+      /** The one category that may be deleted, noted by an earlier attempt. */
+      categoryId?: string
+    }
   | {
       target: 'channel'
       categoryName: string
       channelName: string
-      /** SRV-20, as are the rest: what earlier attempts noted. */
+      /** SRV-20, as are `deletion` and `placeholderTried`. */
       addPlaceholder?: true
-      /** The category, and the one channel in it that may be deleted. */
+      /** Noted by an earlier attempt: the category, and the one channel in it that may be deleted. */
       categoryId?: string
       channelId?: string
       /** The deletion is over; only `temp` is left to do. */
@@ -165,7 +177,12 @@ function parsePayload(raw: unknown): DeletePayload {
       ...(typeof courseDeletedAt === 'number' ? { courseDeletedAt } : {}),
     }
     if (target === 'category' && isText(categoryName)) {
-      return { ...base, target, categoryName }
+      return {
+        ...base,
+        target,
+        categoryName,
+        ...(isText(categoryId) ? { categoryId } : {}),
+      }
     }
     if (target === 'channel' && isText(categoryName) && isText(channelName)) {
       return {
@@ -350,7 +367,7 @@ export function createDiscordDeleteHandler(
         stillWanted
       )
 
-    // What this job has noted for a later attempt (SRV-20).
+    // What this job has noted for a later attempt (SRV-13, SRV-20).
     let noted = payload
     const note = (fields: object) => {
       noted = { ...noted, ...fields }
@@ -423,7 +440,8 @@ export function createDiscordDeleteHandler(
       } catch (error) {
         const failure = deletionFailure(
           // `DiscordDeletionStatus` (`apps/web`) looks for these first words.
-          `discordServers.delete: could not add a “${PLACEHOLDER_CHANNEL_NAME}” channel to "${categoryName}" (the channel to delete is no longer there)`,
+          // It also looks for `NOTHING_LEFT`, where no channel was found.
+          `discordServers.delete: could not add a “${PLACEHOLDER_CHANNEL_NAME}” channel to "${categoryName}" (${report.notFound ? NOTHING_LEFT : 'the channel to delete is no longer there'})`,
           error
         )
         // The deletion stands: a job that cannot try again succeeds, and says
@@ -440,7 +458,27 @@ export function createDiscordDeleteHandler(
       }
     }
 
+    // SRV-21 — it is gone from Discord, so it is not asked about again.
+    const forgetRemoval = () => {
+      if (payload.target === 'student-channels') return
+      courseDiscordRemovals.forgetRemovals(
+        context.organizationId,
+        courseId,
+        guildId,
+        [
+          {
+            categoryName: payload.categoryName,
+            ...(payload.target === 'channel'
+              ? { channelName: payload.channelName }
+              : {}),
+          },
+        ],
+        context.db
+      )
+    }
+
     const finished = () => {
+      forgetRemoval()
       context.logger.info(
         {
           jobId: context.jobId,
@@ -548,15 +586,18 @@ export function createDiscordDeleteHandler(
     }
 
     const { categoryName } = payload
-    // SRV-20 — what an earlier attempt set out to delete, by id.
-    const aimed = payload.target === 'channel' ? payload : undefined
+    const named = (channel: DiscordChannel) =>
+      normalizeCategoryName(channel.name) ===
+      normalizeCategoryName(categoryName)
+    // What an earlier attempt set out to delete is looked for by id. A whole
+    // category must also still have its name: renamed, it is left.
     const categories = channels.filter(
       (channel) =>
         channel.type === CHANNEL_TYPE_GUILD_CATEGORY &&
-        (aimed?.categoryId
-          ? channel.id === aimed.categoryId
-          : normalizeCategoryName(channel.name) ===
-            normalizeCategoryName(categoryName))
+        (payload.categoryId === undefined
+          ? named(channel)
+          : channel.id === payload.categoryId &&
+            (payload.target === 'channel' || named(channel)))
     )
     if (categories.length > 1) {
       throw refusal(
@@ -564,7 +605,10 @@ export function createDiscordDeleteHandler(
       )
     }
     const category = categories[0]
-    if (!category) return { ...report, notFound: true }
+    if (!category) {
+      forgetRemoval()
+      return { ...report, notFound: true }
+    }
 
     const children = channels.filter(
       (channel) =>
@@ -594,7 +638,10 @@ export function createDiscordDeleteHandler(
 
     const wantsPlaceholder =
       payload.target === 'channel' && payload.addPlaceholder === true
-    if (wantsPlaceholder && targets[0]) {
+    // Noted before anything is deleted, so a retry cannot take a namesake.
+    if (payload.target === 'category') {
+      note({ categoryId: category.id })
+    } else if (targets[0]) {
       note({ categoryId: category.id, channelId: targets[0].id })
     }
 
@@ -602,11 +649,13 @@ export function createDiscordDeleteHandler(
       await deleteOne(target.id, () => {
         requireConnected()
         requireStillDeleted()
-        // A course may have declared the name again since the job was queued.
-        const found = declaredBy(
-          categoryName,
-          payload.target === 'channel' ? payload.channelName : undefined
-        )
+        // A course may have declared the name again since the job was queued:
+        // the name asked for, or what Discord calls the target now (a retry
+        // finds it by id, so it may have been renamed).
+        const single = payload.target === 'channel'
+        const found =
+          declaredBy(categoryName, single ? payload.channelName : undefined) ??
+          declaredBy(category.name, single ? target.name : undefined)
         if (found) {
           throw refusal(
             `stopped deleting ${what}: course "${found.courseTitle}" declares it again`

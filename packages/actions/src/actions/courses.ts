@@ -369,6 +369,17 @@ const saveInputSchema = z.strictObject({
   // `false` also clears `discordServerId` (see `resolveDiscordEnabled`).
   discordEnabled: z.boolean().optional(),
   categories: z.array(categoryInputSchema),
+  // SRV-21 — what the person removed, by the names the course stored. A name
+  // left out of `categories` may be a rename, so only the caller can say.
+  // Omitted records nothing.
+  removed: z
+    .array(
+      z.strictObject({
+        categoryName: z.string().min(1),
+        channelName: z.string().min(1).optional(),
+      })
+    )
+    .optional(),
 })
 type SaveInput = z.infer<typeof saveInputSchema>
 
@@ -556,7 +567,8 @@ export const saveCourseAction: Action<
           organizationId,
           entity.existingCourse.id,
           newCourse,
-          db
+          db,
+          input.removed
         )
       : courses.createCourse(organizationId, newCourse, db)
 

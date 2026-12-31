@@ -1341,9 +1341,11 @@ describe('CourseEditor Save button reflects dirtiness (WEB-43)', () => {
 
     // The form half saved cleanly, but the Instructions half — which this
     // click never sent — is still unsaved, and the button is still
-    // enabled to prove it.
-    expect(saveCourseStatus().textContent).not.toBe('Saved')
-    expect(screen.getByRole('button', { name: 'Save course' })).toBeEnabled()
+    // enabled to prove it. Waited for: it is disabled until the save ends.
+    await waitFor(() =>
+      expect(screen.getByRole('button', { name: 'Save course' })).toBeEnabled()
+    )
+    expect(saveCourseStatus().textContent).toBe('')
   })
 
   // Not asked for in the brief, and deliberately left as-is: a tab-switch

@@ -23,13 +23,19 @@
  * those. Each of its jobs carries the deletion's timestamp, and stops once
  * that is gone.
  *
+ * SRV-21: what was removed from a course earlier (`courseDiscordRemovals`)
+ * can be read, deleted from Discord or forgotten, with the same checks and the
+ * same queueing.
+ *
  * Deliberately not exposed over MCP (`apps/mcp/src/tool-surface.ts`).
  */
 
 import {
+  courseDiscordRemovals,
   courses,
   discordDeclarations,
   discordServers,
+  isSameRemovalTarget,
   jobs,
   normalizeCategoryName,
   rosterChannelAssignments,
@@ -155,6 +161,61 @@ function requireUndeclared(
   }
 }
 
+/** Refuses a second deletion of what is already queued to go (SRV-13). */
+function requireNotQueued(
+  organizationId: string,
+  target: Parameters<typeof discordDeclarations.hasUnfinishedDeletionOf>[2],
+  db: Executor
+): void {
+  if (
+    discordDeclarations.hasUnfinishedDeletionOf(
+      organizationId,
+      DISCORD_DELETE_JOB_KIND,
+      target,
+      db
+    )
+  ) {
+    throw new ActionConflictError({
+      message:
+        'Nothing was changed: a deletion from Discord is still in progress for this. Try again once it has finished.',
+    })
+  }
+}
+
+/** Whether a deletion asked for by this course, or aimed at its server, is unfinished. */
+function deletionInProgress(
+  organizationId: string,
+  courseId: string,
+  guildId: string | undefined,
+  db: Executor
+): boolean {
+  return discordDeclarations.hasUnfinishedDiscordDeletion(
+    organizationId,
+    DISCORD_DELETE_JOB_KIND,
+    { courseId, guildId },
+    db
+  )
+}
+
+/**
+ * SRV-21: refuses while any such deletion is unfinished. What it is about to
+ * delete is still remembered: asking again could delete a newcomer of the same
+ * name, and keeping it would not stop the deletion.
+ */
+function requireNoDeletionInProgress(
+  organizationId: string,
+  courseId: string,
+  guildId: string,
+  db: Executor
+): void {
+  if (deletionInProgress(organizationId, courseId, guildId, db)) {
+    throw new ActionConflictError({
+      message:
+        'Nothing was changed: a deletion from Discord is still in progress. Sync again once it has finished.',
+    })
+  }
+}
+
 /** Queue the Discord half. The payload is a snapshot: the rows are about to be gone. */
 function enqueueDeletion(
   organizationId: string,
@@ -241,8 +302,16 @@ export const deleteDiscordCategoryAction: Action<
         },
         tx
       )
+      requireNotQueued(
+        organizationId,
+        { guildId, categoryName: category.name },
+        tx
+      )
 
-      courses.removeCourseCategory(organizationId, category.id, tx)
+      // SRV-21 — deleted from Discord here, so nothing to remember.
+      courses.removeCourseCategory(organizationId, category.id, tx, {
+        remember: false,
+      })
       return enqueueDeletion(
         organizationId,
         {
@@ -312,8 +381,15 @@ export const deleteDiscordChannelAction: Action<
         },
         tx
       )
+      requireNotQueued(
+        organizationId,
+        { guildId, categoryName: category.name, channelName: channel.name },
+        tx
+      )
 
-      courses.removeCourseChannel(organizationId, channel.id, tx)
+      courses.removeCourseChannel(organizationId, channel.id, tx, {
+        remember: false,
+      })
       return enqueueDeletion(
         organizationId,
         {
@@ -502,5 +578,247 @@ export const deleteDiscordCourseAction: Action<
             )
           : null,
       }
+    }),
+}
+
+/** SRV-21 — one remembered removal: a category, or a channel in it. */
+export interface DiscordRemoval {
+  categoryName: string
+  channelName?: string
+}
+
+/** What is remembered, sorted by whether it can be deleted. */
+type RemovalRows = Omit<DiscordRemovalList, 'deletionInProgress'>
+
+export interface DiscordRemovalList {
+  /** `null` when there is no one server to delete from; both lists are then empty. */
+  serverId: string | null
+  serverName: string | null
+  /** Can be deleted now. A category covers the channels remembered in it. */
+  removals: DiscordRemoval[]
+  /** Cannot be deleted now, and why. */
+  blocked: (DiscordRemoval & { reason: string })[]
+  /** Neither can be asked for until the unfinished deletion has ended. */
+  deletionInProgress: boolean
+}
+
+function toRemoval(row: courseDiscordRemovals.CourseDiscordRemoval) {
+  return {
+    categoryName: row.categoryName,
+    ...(row.channelName === null ? {} : { channelName: row.channelName }),
+  }
+}
+
+/** What is remembered for `course`, sorted by whether SRV-13 would delete it now. */
+function readRemovals(
+  organizationId: string,
+  course: Course,
+  db: Executor
+): RemovalRows {
+  const none = { serverId: null, serverName: null, removals: [], blocked: [] }
+  if (!course.discordEnabled) return none
+  const guild = resolveGuild(organizationId, course, db)
+  if (!guild.ok) return none
+
+  const rows = courseDiscordRemovals
+    .listRemovals(organizationId, course.id, db)
+    .filter((row) => row.serverId === guild.serverId)
+    .map((row) => {
+      const item: DiscordRemoval = toRemoval(row)
+      return {
+        item,
+        declared: describeDeclaration(
+          organizationId,
+          { guildId: guild.serverId, ...item },
+          db
+        ),
+      }
+    })
+  // A category that can go takes its channels with it.
+  const goingCategories = rows.filter(
+    ({ item, declared }) =>
+      item.channelName === undefined && declared === undefined
+  )
+  const shown = rows.filter(
+    ({ item }) =>
+      item.channelName === undefined ||
+      !goingCategories.some((category) =>
+        isSameRemovalTarget(category.item, {
+          categoryName: item.categoryName,
+        })
+      )
+  )
+  return {
+    serverId: guild.serverId,
+    serverName: guild.serverName,
+    removals: shown.flatMap(({ item, declared }) =>
+      declared === undefined ? [item] : []
+    ),
+    blocked: shown.flatMap(({ item, declared }) =>
+      declared === undefined ? [] : [{ ...item, reason: declared }]
+    ),
+  }
+}
+
+const listRemovalsInputSchema = z.strictObject({
+  courseId: z.string().min(1),
+})
+type ListRemovalsInput = z.infer<typeof listRemovalsInputSchema>
+
+export const listDiscordRemovalsAction: Action<
+  'discordServers.listRemovals',
+  ListRemovalsInput,
+  ResolvedCourse,
+  DiscordRemovalList
+> = {
+  name: 'discordServers.listRemovals',
+  description:
+    'List the categories and channels removed from a course that may still be in its Discord server.',
+  inputSchema: listRemovalsInputSchema,
+  policy: {
+    descriptor: { resource: 'course', access: 'write' },
+    resolve: (input, context) =>
+      courses.getCourse(context.organizationId, input.courseId, context.db),
+  },
+  execute: ({ organizationId, entity, db }) => {
+    const found = readRemovals(organizationId, entity, db)
+    return {
+      ...found,
+      deletionInProgress: deletionInProgress(
+        organizationId,
+        entity.id,
+        found.serverId ?? undefined,
+        db
+      ),
+    }
+  },
+}
+
+const removalsInputSchema = z.strictObject({
+  courseId: z.string().min(1),
+  /** The Discord server the person was shown and confirmed. */
+  serverId: z.string().min(1),
+  /** Every item the person was shown, by name. */
+  items: z
+    .array(
+      z.strictObject({
+        categoryName: z.string().min(1),
+        channelName: z.string().min(1).optional(),
+      })
+    )
+    .min(1),
+})
+type RemovalsInput = z.infer<typeof removalsInputSchema>
+
+const removalPolicy = {
+  descriptor: { resource: 'course', access: 'write' },
+  resolve: (
+    input: RemovalsInput,
+    context: { organizationId: string; db: Executor }
+  ) => courses.getCourse(context.organizationId, input.courseId, context.db),
+} as const
+
+/**
+ * The confirmed items, each once, if the server is still the one shown and
+ * every item is still in `from` under the same name. Refused otherwise.
+ */
+function requireStillListed(
+  input: RemovalsInput,
+  serverId: string,
+  from: DiscordRemoval[]
+): DiscordRemoval[] {
+  const key = (item: {
+    categoryName: string
+    channelName?: string | undefined
+  }) => JSON.stringify([item.categoryName, item.channelName ?? null])
+  const stored = new Map(from.map((item) => [key(item), item]))
+  const confirmed = [...new Set(input.items.map(key))]
+  requireConfirmed([
+    [input.serverId, serverId],
+    ...confirmed.map((item): [string, string] => [
+      item,
+      stored.has(item) ? item : '',
+    ]),
+  ])
+  return confirmed.map((item) => stored.get(item)!)
+}
+
+export const deleteRemovedFromDiscordAction: Action<
+  'discordServers.deleteRemoved',
+  RemovalsInput,
+  ResolvedCourse,
+  { deletions: (DiscordRemoval & { jobId: string })[] }
+> = {
+  name: 'discordServers.deleteRemoved',
+  description:
+    "Delete from the course's Discord server categories and channels removed from the course earlier. Messages are lost permanently. Each deletion runs as a background job.",
+  inputSchema: removalsInputSchema,
+  policy: removalPolicy,
+  // One transaction: every item is queued, or none is.
+  execute: ({ organizationId, input, db }) =>
+    writeTransaction(db, (tx) => {
+      const course = courses.getCourse(organizationId, input.courseId, tx)
+      if (!course) throw new ActionRefusedError()
+      const guildId = requireGuildId(organizationId, course, tx)
+      requireNoDeletionInProgress(organizationId, course.id, guildId, tx)
+      const items = requireStillListed(
+        input,
+        guildId,
+        readRemovals(organizationId, course, tx).removals
+      )
+      return {
+        deletions: items.map((item) => ({
+          ...item,
+          ...enqueueDeletion(
+            organizationId,
+            {
+              courseId: course.id,
+              guildId,
+              ...(item.channelName === undefined
+                ? { target: 'category', categoryName: item.categoryName }
+                : {
+                    target: 'channel',
+                    categoryName: item.categoryName,
+                    channelName: item.channelName,
+                  }),
+            },
+            tx
+          ),
+        })),
+      }
+    }),
+}
+
+export const forgetDiscordRemovalsAction: Action<
+  'discordServers.forgetRemoved',
+  RemovalsInput,
+  ResolvedCourse,
+  { forgotten: number }
+> = {
+  name: 'discordServers.forgetRemoved',
+  description:
+    'Keep in Discord categories and channels removed from a course earlier: stop remembering them.',
+  inputSchema: removalsInputSchema,
+  policy: removalPolicy,
+  execute: ({ organizationId, input, db }) =>
+    writeTransaction(db, (tx) => {
+      const course = courses.getCourse(organizationId, input.courseId, tx)
+      if (!course) throw new ActionRefusedError()
+      const guildId = requireGuildId(organizationId, course, tx)
+      requireNoDeletionInProgress(organizationId, course.id, guildId, tx)
+      const { removals, blocked } = readRemovals(organizationId, course, tx)
+      // The extra `reason` on a blocked one plays no part in matching.
+      const items = requireStillListed(input, guildId, [
+        ...removals,
+        ...blocked,
+      ])
+      courseDiscordRemovals.forgetRemovals(
+        organizationId,
+        course.id,
+        guildId,
+        items,
+        tx
+      )
+      return { forgotten: items.length }
     }),
 }

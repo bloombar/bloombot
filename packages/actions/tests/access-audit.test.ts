@@ -121,6 +121,10 @@ const EXPECTED_DESCRIPTORS: Record<string, AccessDescriptor> = {
   'discordServers.deleteChannel': { resource: 'course', access: 'write' },
   // SRV-15: the course itself, the access `courses.softDelete` resolves.
   'discordServers.deleteCourse': { resource: 'course', access: 'write' },
+  // SRV-21: the course, the access deleting one of its channels takes.
+  'discordServers.listRemovals': { resource: 'course', access: 'write' },
+  'discordServers.deleteRemoved': { resource: 'course', access: 'write' },
+  'discordServers.forgetRemoved': { resource: 'course', access: 'write' },
   // SRV-14: the same access as the scaffold it runs.
   'discordServers.sync': { resource: 'course', access: 'write' },
   // Resolves the job itself, read — a job id belonging to another

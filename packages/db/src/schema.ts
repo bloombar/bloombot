@@ -2403,3 +2403,30 @@ export const rosterImportAcknowledgements = sqliteTable(
     index('roster_import_acknowledgements_account_id_idx').on(table.accountId),
   ]
 )
+
+// SRV-21 — a category or channel removed from a course but not yet deleted
+// from Discord, or said to be kept there. `channelName` is null for a whole
+// category. `serverId` is the Discord server the course used when it was
+// removed.
+export const courseDiscordRemovals = sqliteTable(
+  'course_discord_removals',
+  {
+    id: text('id').primaryKey(),
+    organizationId: text('organization_id')
+      .notNull()
+      .references(() => organizations.id),
+    courseId: text('course_id')
+      .notNull()
+      .references(() => courses.id),
+    serverId: text('server_id').notNull(),
+    categoryName: text('category_name').notNull(),
+    channelName: text('channel_name'),
+    removedAt: integer('removed_at').notNull(),
+  },
+  (table) => [
+    index('course_discord_removals_course_id_idx').on(table.courseId),
+    index('course_discord_removals_organization_id_idx').on(
+      table.organizationId
+    ),
+  ]
+)

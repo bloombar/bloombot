@@ -12,6 +12,7 @@
 
 import { normalizeCategoryName } from '../category-name.js'
 import type { Executor } from '../client.js'
+import { isSameRemovalTarget, type RemovalTarget } from '../removal-target.js'
 import { getCourse, listCourses } from './courses.js'
 import { listUnfinishedJobsOfKind } from './jobs.js'
 import { resolveCourseDiscordServer } from './discord-servers.js'
@@ -115,6 +116,44 @@ export function hasUnfinishedDiscordDeletion(
       return (
         payload.courseId === target.courseId ||
         (target.guildId !== undefined && payload.guildId === target.guildId)
+      )
+    }
+  )
+}
+
+/**
+ * SRV-13: whether an unfinished deletion already covers `target` in this
+ * server: the same channel or category, or a channel's whole category. A second
+ * one could delete whatever takes the name after the first. The job kind is
+ * passed in by the caller.
+ */
+export function hasUnfinishedDeletionOf(
+  organizationId: string,
+  deletionJobKind: string,
+  target: RemovalTarget & { guildId: string },
+  db: Executor
+): boolean {
+  return listUnfinishedJobsOfKind(organizationId, deletionJobKind, db).some(
+    (job) => {
+      const payload = JSON.parse(job.payload ?? '{}') as {
+        guildId?: string
+        target?: string
+        categoryName?: string
+        channelName?: string
+      }
+      const { categoryName, channelName } = payload
+      if (payload.guildId !== target.guildId || categoryName === undefined) {
+        return false
+      }
+      if (payload.target === 'category') {
+        return isSameRemovalTarget(
+          { categoryName },
+          { categoryName: target.categoryName }
+        )
+      }
+      return (
+        payload.target === 'channel' &&
+        isSameRemovalTarget({ categoryName, channelName }, target)
       )
     }
   )

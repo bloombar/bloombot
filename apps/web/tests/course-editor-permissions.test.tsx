@@ -22,6 +22,7 @@ const mocks = vi.hoisted(() => ({
   listDiscordServers: vi.fn(),
   getJobStatus: vi.fn(),
   syncCourseDiscord: vi.fn(),
+  listDiscordRemovals: vi.fn(),
 }))
 
 vi.mock('../src/api/client.js', async () => ({
@@ -102,6 +103,13 @@ const job = (status: JobStatus['status'], result: unknown = null) =>
   }) satisfies JobStatus
 
 beforeEach(() => {
+  // WEB-91 — nothing removed, so a sync starts at once.
+  mocks.listDiscordRemovals.mockResolvedValue({
+    serverId: 'guild-1',
+    serverName: null,
+    removals: [],
+    blocked: [],
+  })
   mocks.listDiscordServers.mockResolvedValue([
     {
       serverId: 'guild-1',

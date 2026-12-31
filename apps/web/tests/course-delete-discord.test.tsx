@@ -31,6 +31,7 @@ const mocks = vi.hoisted(() => ({
   softDeleteCourse: vi.fn(),
   deleteDiscordCourse: vi.fn(),
   syncCourseDiscord: vi.fn(),
+  listDiscordRemovals: vi.fn(),
   getJobStatus: vi.fn(),
 }))
 
@@ -99,6 +100,13 @@ const preview = (discord: CourseDiscordDeletionOffer = OFFER) => ({
 let listed: Course[]
 
 beforeEach(() => {
+  // WEB-91 — nothing removed, so a sync starts at once.
+  mocks.listDiscordRemovals.mockResolvedValue({
+    serverId: 'guild-1',
+    serverName: null,
+    removals: [],
+    blocked: [],
+  })
   listed = [course('course-1', 'Web Design')]
   mocks.listProjects.mockResolvedValue([PROJECT])
   mocks.listCourses.mockImplementation(() => Promise.resolve(listed))

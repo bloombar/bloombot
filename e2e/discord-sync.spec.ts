@@ -29,6 +29,10 @@ import {
   DISCORD_SYNC_JOB_KIND,
 } from '../apps/worker/src/handlers/discord-sync.js'
 import {
+  deletionJobs,
+  runDeletionJobs,
+} from './support/discord-deletion-jobs.js'
+import {
   bindDiscordServer,
   chooseDiscordServer,
 } from './support/discord-server.js'
@@ -606,6 +610,139 @@ test('a synced read-only channel travels in the exported file to an imported cou
     await page.getByRole('button', { name: `${title} 2`, exact: true }).click()
     await page.getByRole('tab', { name: 'Discord' }).click()
     await expect(note).toHaveCount(2)
+  } finally {
+    await discordServer.stop()
+  }
+})
+
+test('a sync asks about what was removed: deleted from Discord on Enter, or kept (SRV-21, WEB-91)', async ({
+  page,
+}) => {
+  const suffix = randomUUID().slice(0, 8)
+  const email = `srv21-${suffix}@example.edu`
+  const week = `Week ${suffix}`
+  const extras = `Extras ${suffix}`
+
+  const discordServer = await FakeDiscordGuildServer.start()
+  try {
+    await signIn(page, email)
+    const guildId = await bindDiscordServer(email)
+    await expect(page.getByTestId('organization-switcher')).toBeVisible()
+    const channel = (id: string, name: string, parent: string) => ({
+      id,
+      type: 0,
+      name,
+      parent_id: parent,
+    })
+    discordServer.setGuildChannels(guildId, [
+      { id: 'cat-week', type: 4, name: week, parent_id: null },
+      channel('w-general', 'general', 'cat-week'),
+      channel('w-office', 'office', 'cat-week'),
+      { id: 'cat-extras', type: 4, name: extras, parent_id: null },
+      channel('e-reading', 'reading', 'cat-extras'),
+      channel('e-unlisted', 'handmade', 'cat-extras'),
+    ])
+    const guildIds = () =>
+      (discordServer.guildChannelsFor(guildId) as { id: string }[]).map(
+        (entry) => entry.id
+      )
+
+    await navigateTo(page, 'Projects')
+    await page.getByRole('button', { name: 'New project' }).click()
+    const newProject = page.getByRole('dialog', { name: 'New project' })
+    await newProject.getByLabel('Project name').fill(`Fall ${suffix}`)
+    await newProject.getByRole('button', { name: 'Create' }).click()
+    await page
+      .getByRole('button', { name: `Fall ${suffix}`, exact: true })
+      .click()
+    await page.getByRole('button', { name: 'New course' }).click()
+    await page.getByLabel('Title').fill(`Removing ${suffix}`)
+    await chooseDiscordServer(page)
+    for (const [name, channels] of [
+      [week, ['general', 'office']],
+      [extras, ['reading']],
+    ] as const) {
+      await page.getByRole('button', { name: 'Add category' }).click()
+      await page.getByLabel('Category name').last().fill(name)
+      for (const channelName of channels) {
+        await page.getByRole('button', { name: 'Add channel' }).last().click()
+        await page.getByLabel('Channel name').last().fill(channelName)
+      }
+    }
+    const save = page.getByRole('button', { name: 'Save course' })
+    await save.click()
+    await page.getByRole('tab', { name: 'Discord' }).click()
+    const everything = guildIds()
+
+    const removeFromBloombot = async (button: string, title: string) => {
+      await page.getByRole('button', { name: button, exact: true }).click()
+      await page
+        .getByRole('dialog', { name: title })
+        .getByRole('button', { name: 'Remove from Bloombot only' })
+        .click()
+    }
+    await removeFromBloombot('Remove channel office', 'Remove office?')
+    await removeFromBloombot(`Remove category ${extras}`, `Remove ${extras}?`)
+    await save.click()
+    await expect(page.getByText('Saved', { exact: true })).toBeVisible()
+    expect(guildIds()).toEqual(everything)
+
+    // Opened by a held Enter: the repeat answers nothing.
+    const sync = page.getByRole('button', { name: 'Sync with Discord' })
+    const question = page.getByRole('dialog', {
+      name: 'Delete from Discord too?',
+    })
+    const accept = question.getByRole('button', {
+      name: 'Delete from Discord and sync',
+    })
+    await expect(sync).toBeEnabled()
+    await sync.focus()
+    await page.keyboard.down('Enter')
+    await expect(accept).toBeFocused()
+    await page.keyboard.down('Enter')
+    await page.keyboard.up('Enter')
+    await expect(question).toBeVisible()
+    await expect(question.getByRole('listitem')).toHaveText([
+      `The channel “office” in “${week}”`,
+      `The category “${extras}” and every channel in it`,
+    ])
+    expect(deletionJobs(email)).toEqual([])
+
+    await page.keyboard.press('Enter')
+    await expect(question).toBeHidden()
+    await expect.poll(() => deletionJobs(email).length).toBe(2)
+    await runDeletionJobs(email, discordServer)
+    await expect(
+      page.getByText(`Deleted the category “${extras}” from Discord.`)
+    ).toBeVisible({ timeout: 10_000 })
+    await runSyncJob(email, discordServer)
+    await expect(
+      page.getByText(/leaves out channels private to one person/)
+    ).toBeVisible({ timeout: 10_000 })
+    expect(guildIds()).toEqual(['cat-week', 'w-general'])
+
+    // Kept: it stays in Discord, comes back unsaved, and is not asked again.
+    await removeFromBloombot('Remove channel general', 'Remove general?')
+    await save.click()
+    await expect(page.getByText('Saved', { exact: true })).toBeVisible()
+    await sync.click()
+    await expect(question).toBeVisible()
+    await page.waitForTimeout(600)
+    await question
+      .getByRole('button', { name: 'Keep in Discord and sync' })
+      .click()
+    await runSyncJob(email, discordServer)
+    await expect(page.getByLabel('Channel name')).toHaveValue('general', {
+      timeout: 10_000,
+    })
+    expect(guildIds()).toEqual(['cat-week', 'w-general'])
+    expect(deletionJobs(email)).toHaveLength(2)
+
+    await page.reload()
+    await page.getByRole('tab', { name: 'Discord' }).click()
+    await sync.click()
+    await runSyncJob(email, discordServer)
+    await expect(question).toHaveCount(0)
   } finally {
     await discordServer.stop()
   }

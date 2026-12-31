@@ -15294,3 +15294,35 @@ shows it.
 - **The question is `guarded`** (D-163), starting on adding (`choose` gained `focusConfirm`). A guarded dialog
   now also keeps an ignored press from moving focus: a double-click's second press lands on another answer. It is judged on the
   saved course, so a channel only removed in the form still counts as listed.
+
+## D-166 — SRV-21, WEB-91: what was removed from a course is remembered
+
+- **Names, not row ids**, in `course_discord_removals`: a save replaces every row. They are compared as SRV-13
+  compares them.
+- **The editor says what was removed** (`courses.save`'s `removed`), worked out as the save is sent from the saved
+  rows the form no longer has, so discarding or a refused save needs no bookkeeping. The server counts only what it
+  stored and no longer lists.
+- **Forgetting is done in `repos/courses.ts`**, in the transaction of each write. Disabling a course forgets
+  nothing: it changes neither the listing nor the server. A removal for a server the course no longer resolves to
+  is not offered.
+- **A category covers its channels**: channels remembered in it are not shown while it can be deleted, and are
+  forgotten when it is deleted or kept. While it cannot be, they are offered singly.
+- **Any successful deletion job forgets its target**, not only one from this question.
+- **"Keep" forgets what was offered**, not what was listed as impossible to delete now.
+- **The editor waits for the jobs**, as it follows other deletions. Leaving the course drops the sync, not the
+  deletions.
+- **Nothing is asked while a deletion is unfinished** (the same test the sync request uses). Its targets are still
+  remembered until it runs, so "keep" would be accepted and then undone, and a second "delete" would queue a job with
+  no recorded id that could delete a newcomer of the same name. `deleteRemoved` and `forgetRemoved` check inside their
+  transaction; the list says so, so the editor does not ask. A finally failed job no longer counts.
+- **SRV-13's two actions refuse only an overlapping target** (the same one, or a channel's category), so unrelated
+  deletions can still be queued together. A course deletion (SRV-15) does not check this.
+- **A delete request with no answer blocks syncing until the course is reloaded**, with its own notice beside Save.
+  Saving stays allowed: that request removes no rows, so a save cannot write one back.
+- **The dialog is `choose`**, which gained `body` for the list.
+- **Every category and single-channel job records the target's id before deleting** (D-165 did so only with
+  `temp`), since one answer now queues several. A retry goes by that id: a recorded category that has been renamed
+  is left, as a renamed channel is. A job with no id recorded goes by name.
+- **The "declared again" check also asks about the current Discord names**, since a retry finds its target by id.
+- **Where no channel was found** and only `temp` is retried, the error and the status say nothing is left to delete
+  under that name, not that a channel was deleted.

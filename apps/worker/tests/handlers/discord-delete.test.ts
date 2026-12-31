@@ -6,7 +6,13 @@
 
 import { randomUUID } from 'node:crypto'
 
-import { accounts, courses, discordServers, jobs } from '@bloombot/db'
+import {
+  accounts,
+  courseDiscordRemovals,
+  courses,
+  discordServers,
+  jobs,
+} from '@bloombot/db'
 import { createDiscordRestClient } from '@bloombot/discord-rest'
 import { HandlerRegistry, runNextJob } from '@bloombot/jobs'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
@@ -692,6 +698,10 @@ describe('discordServers.delete: the `temp` channel left behind (SRV-20)', () =>
   it('still says on the retry that there was nothing to delete', async () => {
     discordServer.setGuildChannels(guildId, [category('cat-l', 'Labs')])
     const job = await failOnceAfterDeleting()
+    expect(stored(job.id)?.lastError).toContain(
+      '(nothing is left to delete under that name)'
+    )
+    expect(stored(job.id)?.lastError).not.toContain('no longer there')
 
     await runQueued()
 
@@ -802,4 +812,300 @@ describe('discordServers.delete: the `temp` channel left behind (SRV-20)', () =>
       placeholder: 'refused',
     })
   })
+})
+
+describe('what was remembered as removed (SRV-21)', () => {
+  const GENERAL = { categoryName: 'Week 1', channelName: 'general' }
+  const remember = (target: {
+    categoryName: string
+    channelName?: string
+  }): void => {
+    courseDiscordRemovals.rememberRemoval(
+      organizationId,
+      courseId,
+      guildId,
+      target,
+      testDb.db
+    )
+  }
+  const remembered = () =>
+    courseDiscordRemovals
+      .listRemovals(organizationId, courseId, testDb.db)
+      .map((row) => row.channelName ?? row.categoryName)
+
+  it('is forgotten once the channel is deleted, or not found', async () => {
+    remember(GENERAL)
+    remember({ categoryName: 'Week 1', channelName: 'never there' })
+    remember({ categoryName: 'Gone', channelName: 'general' })
+    remember({ categoryName: 'Week 2' })
+
+    await run({ target: 'channel', ...GENERAL })
+    await run({
+      target: 'channel',
+      categoryName: 'Week 1',
+      channelName: 'never there',
+    })
+    await run({
+      target: 'channel',
+      categoryName: 'Gone',
+      channelName: 'general',
+    })
+
+    expect(remembered()).toEqual(['Week 2'])
+  })
+
+  it('is forgotten with the channels in it once a category is deleted', async () => {
+    remember(GENERAL)
+    remember({ categoryName: 'Week 1' })
+
+    await run({ target: 'category', categoryName: 'Week 1' })
+
+    expect(remembered()).toEqual([])
+  })
+
+  it('stays when the deletion fails', async () => {
+    discordServer.setGuildChannels(guildId, [
+      category('cat-1', 'Week 1'),
+      category('cat-9', 'week1'),
+    ])
+    remember({ categoryName: 'Week 1' })
+
+    await expect(
+      run({ target: 'category', categoryName: 'Week 1' })
+    ).rejects.toThrow()
+
+    expect(remembered()).toEqual(['Week 1'])
+  })
+
+  it('is not deleted once a course lists the name again, whatever was asked', async () => {
+    remember(GENERAL)
+    const result = courses.addCourseCategory(
+      organizationId,
+      courseId,
+      'Week 1',
+      testDb.db
+    )
+    if (!result?.ok) throw new Error('not added')
+    courses.addCourseChannel(
+      organizationId,
+      result.category.id,
+      { name: 'general', adminsOnly: false },
+      testDb.db
+    )
+    expect(remembered()).toEqual([])
+
+    await expect(run({ target: 'channel', ...GENERAL })).rejects.toThrow(
+      /declares it again/
+    )
+    expect(deletedPaths()).toEqual([])
+  })
+})
+
+describe('a retry deletes only what the first attempt found (SRV-13)', () => {
+  const enqueue = (payload: Record<string, unknown>) =>
+    jobs.enqueueJob(
+      organizationId,
+      {
+        kind: DISCORD_DELETE_JOB_KIND,
+        payload: { ...payload, courseId, guildId },
+        maxAttempts: 5,
+      },
+      testDb.db
+    )
+  const attempt = async (afterDelete?: (channelId: string) => void) => {
+    const handlers = new HandlerRegistry()
+    handlers.register(
+      DISCORD_DELETE_JOB_KIND,
+      handler(afterDelete ? { afterDelete } : {})
+    )
+    await runNextJob({
+      db: testDb.db,
+      logger: createFakeLogger(),
+      handlers,
+      owner: 'test-worker',
+      leaseMs: 60_000,
+      handlerTimeoutMs: 60_000,
+      retryPolicy: { baseDelayMs: 0, backoffFactor: 1 },
+    })
+  }
+  const stored = (id: string) => jobs.getJob(organizationId, id, testDb.db)!
+  /** Everything the guild holds, as it stands, plus or instead what is given. */
+  const setGuild = (...added: unknown[]) =>
+    discordServer.setGuildChannels(guildId, [
+      ...discordServer.guildChannelsFor(guildId),
+      ...added,
+    ])
+  const lost = () => {
+    throw new Error('socket hang up')
+  }
+  const CHANNEL = {
+    target: 'channel',
+    categoryName: 'Week 1',
+    channelName: 'general',
+  }
+  const CATEGORY = { target: 'category', categoryName: 'Week 1' }
+
+  it('leaves a new channel given the deleted one’s name', async () => {
+    const job = enqueue(CHANNEL)
+    await attempt(lost)
+    expect(stored(job.id).status).toBe('pending')
+    setGuild(channel('c-new', 'general', 'cat-1'))
+
+    await attempt()
+
+    expect(deletedPaths()).toEqual(['/channels/c-general'])
+    expect(remainingIds()).toContain('c-new')
+    expect(stored(job.id).status).toBe('succeeded')
+    expect(JSON.parse(stored(job.id).result!)).toMatchObject({
+      notFound: true,
+    })
+  })
+
+  it('leaves a new category given the deleted one’s name', async () => {
+    const job = enqueue(CATEGORY)
+    await attempt((id) => {
+      if (id === 'cat-1') lost()
+    })
+    setGuild(
+      category('cat-new', 'Week 1'),
+      channel('c-new', 'general', 'cat-new')
+    )
+    const before = deletedPaths()
+
+    await attempt()
+
+    expect(deletedPaths()).toEqual(before)
+    expect(remainingIds()).toEqual(expect.arrayContaining(['cat-new', 'c-new']))
+    expect(stored(job.id).status).toBe('succeeded')
+  })
+
+  it('finishes the recorded category, whatever namesake has appeared', async () => {
+    const job = enqueue(CATEGORY)
+    await attempt(lost)
+    expect(stored(job.id).status).toBe('pending')
+    setGuild(
+      category('cat-new', 'Week 1'),
+      channel('c-new', 'general', 'cat-new')
+    )
+
+    await attempt()
+
+    expect(remainingIds()).toEqual([
+      'cat-2',
+      'c-general-2',
+      'c-loose',
+      'cat-new',
+      'c-new',
+    ])
+    expect(stored(job.id).status).toBe('succeeded')
+  })
+
+  it('leaves the recorded category once it has been renamed', async () => {
+    enqueue(CATEGORY)
+    await attempt(lost)
+    discordServer.setGuildChannels(guildId, [
+      category('cat-1', 'Archive'),
+      channel('c-office', 'office-hours', 'cat-1'),
+    ])
+
+    await attempt()
+
+    expect(remainingIds()).toEqual(['cat-1', 'c-office'])
+  })
+
+  /** Another course, on the same server, listing `categories`. */
+  const listElsewhere = (name: string, channelName: string) => {
+    const project = courses.getCourse(organizationId, courseId, testDb.db)!
+    const result = courses.createCourse(
+      organizationId,
+      {
+        projectId: project.projectId,
+        title: 'Other course',
+        enabled: false,
+        adminsRole: null,
+        studentsRole: null,
+        categories: [
+          { name, channels: [{ name: channelName, adminsOnly: false }] },
+        ],
+      },
+      testDb.db
+    )
+    if (!result.ok) throw new Error(result.conflict.message)
+  }
+  /** Attempt 1 fails to delete; then the guild is changed. */
+  const failThen = async (
+    payload: Record<string, unknown>,
+    ...guild: unknown[]
+  ) => {
+    const job = enqueue(payload)
+    discordServer.failChannelDelete(500, { message: 'boom' })
+    await attempt()
+    expect(stored(job.id).status).toBe('pending')
+    discordServer.setGuildChannels(guildId, guild)
+    return job
+  }
+
+  it('deletes nothing once a course lists the channel under its category’s new name', async () => {
+    const job = await failThen(
+      CHANNEL,
+      category('cat-1', 'Workshops'),
+      channel('c-general', 'general', 'cat-1')
+    )
+    listElsewhere('Workshops', 'general')
+
+    await attempt()
+
+    expect(remainingIds()).toEqual(['cat-1', 'c-general'])
+    expect(stored(job.id).status).toBe('failed')
+    expect(stored(job.id).lastError).toContain('declares it again')
+  })
+
+  it.each([
+    [
+      'the channel was renamed',
+      CHANNEL,
+      [category('cat-1', 'Week 1'), channel('c-general', 'lobby', 'cat-1')],
+      ['Week 1', 'lobby'],
+    ],
+    [
+      'the channel was moved',
+      CHANNEL,
+      [
+        category('cat-1', 'Week 1'),
+        category('cat-9', 'Elsewhere'),
+        channel('c-general', 'general', 'cat-9'),
+      ],
+      ['Elsewhere', 'general'],
+    ],
+    [
+      'the category was renamed',
+      CATEGORY,
+      [
+        category('cat-1', 'Workshops'),
+        channel('c-general', 'general', 'cat-1'),
+      ],
+      ['Workshops', 'general'],
+    ],
+  ] as const)(
+    'deletes nothing when %s and then listed',
+    async (_, payload, guild, [name, channelName]) => {
+      await failThen(payload, ...guild)
+      listElsewhere(name, channelName)
+      const before = remainingIds()
+
+      await attempt()
+
+      expect(remainingIds()).toEqual(before)
+    }
+  )
+
+  it.each([CHANNEL, CATEGORY])(
+    'still runs a job queued with no ids: $target',
+    async (payload) => {
+      const job = enqueue(payload)
+      await attempt()
+      expect(stored(job.id).status).toBe('succeeded')
+      expect(deletedPaths()).toContain('/channels/c-general')
+    }
+  )
 })

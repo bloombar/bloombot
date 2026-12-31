@@ -84,6 +84,7 @@ describe('runMigrations', () => {
       'course_attachments',
       'course_categories',
       'course_channels',
+      'course_discord_removals',
       'course_instruction_revisions',
       'course_invitations',
       'course_join_links',
@@ -1671,6 +1672,64 @@ describe('runMigrations', () => {
     // The migration under test: 0026 — must now refuse rather than commit
     // silently alongside an orphan it never even touches.
     expect(() => runMigrations(db as Database)).toThrow(/foreign_key_check/)
+  })
+
+  // SRV-21 — 0047 only adds a table: a course already there is left as it was.
+  it('applies 0047 to a database that already has a course, adding an empty table of removals', () => {
+    dir = mkdtempSync(join(tmpdir(), 'bloombot-db-migrate-'))
+    db = openDatabase(join(dir, 'test.db'))
+
+    const journal = JSON.parse(
+      readFileSync(join(REAL_MIGRATIONS_DIR, 'meta', '_journal.json'), 'utf8')
+    ) as { entries: { idx: number; tag: string }[] }
+    const earlier = journal.entries.filter(
+      (entry) => Number(entry.tag.slice(0, 4)) <= 46
+    )
+    const partialMigrationsDir = join(dir, 'partial-migrations')
+    mkdirSync(join(partialMigrationsDir, 'meta'), { recursive: true })
+    for (const entry of earlier) {
+      copyFileSync(
+        join(REAL_MIGRATIONS_DIR, `${entry.tag}.sql`),
+        join(partialMigrationsDir, `${entry.tag}.sql`)
+      )
+    }
+    writeFileSync(
+      join(partialMigrationsDir, 'meta', '_journal.json'),
+      JSON.stringify({ version: '7', dialect: 'sqlite', entries: earlier })
+    )
+    migrate(db, { migrationsFolder: partialMigrationsDir })
+
+    const now = Date.now()
+    db.$client
+      .prepare(
+        'insert into organizations (id, name, is_personal, created_at) values (?, ?, ?, ?)'
+      )
+      .run('org-1', 'Org A', 0, now)
+    db.$client
+      .prepare(
+        'insert into projects (id, organization_id, name, archived_at, created_at) values (?, ?, ?, null, ?)'
+      )
+      .run('project-1', 'org-1', 'Fall 2026', now)
+    db.$client
+      .prepare(
+        'insert into courses (id, organization_id, project_id, title, enabled, created_at) values (?, ?, ?, ?, ?, ?)'
+      )
+      .run('course-1', 'org-1', 'project-1', 'Web Design', 1, now)
+
+    runMigrations(db)
+
+    expect(db.$client.prepare('select title from courses').all()).toEqual([
+      { title: 'Web Design' },
+    ])
+    expect(
+      db.$client.prepare('select * from course_discord_removals').all()
+    ).toEqual([])
+    db.$client
+      .prepare(
+        'insert into course_discord_removals (id, organization_id, course_id, server_id, category_name, removed_at) values (?, ?, ?, ?, ?, ?)'
+      )
+      .run('removal-1', 'org-1', 'course-1', 'guild-1', 'Week 1', now)
+    expect(db.$client.pragma('foreign_key_check')).toEqual([])
   })
 
   // ADMIN-16 — 0042 rebuilds `course_approval_events` to widen its CHECK, so

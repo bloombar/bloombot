@@ -22,7 +22,7 @@ export interface DiscordDeletionStatusProps {
   /** WEB-90: a `temp` channel was asked for, so say what became of it. */
   addPlaceholder?: boolean
   /** Called once the job has succeeded or failed for good. Should be stable. */
-  onSettled?: (jobId: string) => void
+  onSettled?: (jobId: string, succeeded: boolean) => void
   /** Test-only override. */
   pollIntervalMs?: number
   /** Test-only override. */
@@ -52,6 +52,9 @@ const ICONS = {
 const PLACEHOLDER_ERROR =
   'discordServers.delete: could not add a “temp” channel'
 
+/** In that error when no channel was found to delete, so none is said to be. */
+const NOTHING_LEFT = '(nothing is left to delete under that name)'
+
 function sentence(
   job: Pick<JobStatus, 'status' | 'attempts' | 'lastError' | 'result'>,
   target: DiscordDeletionStatusProps['target'],
@@ -69,7 +72,10 @@ function sentence(
       running: 'Adding a “temp” channel…',
       failed: 'A “temp” channel may not have been added.',
     }[job.status]
-    return `The deletion of ${label} is done. ${after}`
+    const before = job.lastError.includes(NOTHING_LEFT)
+      ? `Looked for ${label}: nothing is left to delete under that name.`
+      : `The deletion of ${label} is done.`
+    return `${before} ${after}`
   }
   switch (job.status) {
     case 'pending':
@@ -166,8 +172,8 @@ export function DiscordDeletionStatus({
     stillQueuedHintAfterMs,
   })
   useEffect(() => {
-    if (settled) onSettled?.(jobId)
-  }, [settled, jobId, onSettled])
+    if (settled) onSettled?.(jobId, job.status === 'succeeded')
+  }, [settled, job.status, jobId, onSettled])
 
   return (
     <div

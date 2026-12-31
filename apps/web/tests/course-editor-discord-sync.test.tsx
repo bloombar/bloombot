@@ -19,6 +19,7 @@ const mocks = vi.hoisted(() => ({
   listDiscordServers: vi.fn(),
   getJobStatus: vi.fn(),
   syncCourseDiscord: vi.fn(),
+  listDiscordRemovals: vi.fn(),
   deleteDiscordChannel: vi.fn(),
   scaffoldCourseDiscord: vi.fn(),
   importRoster: vi.fn(),
@@ -94,6 +95,13 @@ const FOUND = {
 }
 
 beforeEach(() => {
+  // WEB-91 — nothing removed, so a sync starts at once.
+  mocks.listDiscordRemovals.mockResolvedValue({
+    serverId: 'guild-1',
+    serverName: null,
+    removals: [],
+    blocked: [],
+  })
   mocks.getCourse.mockResolvedValue(COURSE)
   mocks.listDiscordServers.mockResolvedValue(
     ['guild-1'].map((serverId) => ({

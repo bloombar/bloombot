@@ -137,7 +137,7 @@ export class DiscordRequestError extends Error {
    */
   readonly permanent: boolean
 
-  /** How long Discord asked to be left alone before trying again (a `429`), when it said. Set by `deleteGuildChannel` (SRV-13) and the two overwrite writes a role change uses (SRV-17). */
+  /** How long Discord asked to be left alone before trying again (a `429`), when it said. Set by `deleteGuildChannel` (SRV-13), the two overwrite writes a role change uses (SRV-17), and listing and creating channels (SRV-20). */
   retryAfterMs?: number
 
   constructor(status: number, body: unknown) {
@@ -799,9 +799,7 @@ export function createDiscordRestClient(
         `Bot ${botToken}`,
         requestOptions
       )
-      if (!response.ok) {
-        throw new DiscordRequestError(response.status, response.body)
-      }
+      if (!response.ok) throw requestError(response)
       return parseChannelList(response.body)
     },
 
@@ -937,9 +935,7 @@ export function createDiscordRestClient(
         },
         requestOptions
       )
-      if (!response.ok) {
-        throw new DiscordRequestError(response.status, response.body)
-      }
+      if (!response.ok) throw requestError(response)
       return parseChannel(response.body)
     },
 

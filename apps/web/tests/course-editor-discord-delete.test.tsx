@@ -170,14 +170,55 @@ describe('CourseEditor: removing from Discord (WEB-83)', () => {
     expect(final).toHaveTextContent('including any not listed here')
     expect(final).toHaveTextContent('lost permanently')
     expect(final).toHaveTextContent('Discord server “guild-1”')
-    // A destructive confirmation never starts focused on the deletion.
-    expect(within(final).getByRole('button', { name: 'Cancel' })).toHaveFocus()
+    expect(
+      within(final).getByRole('button', { name: 'Delete from Discord' })
+    ).toHaveFocus()
     await answer('Delete “Week 1” from Discord?', 'Cancel')
     await settle()
 
     expect(channelNames()).toEqual(['general', 'labs'])
     expect(saveButton()).toBeDisabled()
     noDeletion()
+  })
+
+  it('starts on the deletion for a channel, ignoring a held Enter', async () => {
+    await openDiscordTab()
+
+    click('Remove channel general')
+    await answer('Remove general?', 'Also delete from Discord')
+    const final = await dialog('Delete “general” from Discord?')
+    const confirm = within(final).getByRole('button', {
+      name: 'Delete from Discord',
+    })
+    expect(confirm).toHaveFocus()
+    // `false`: the key's default, pressing the button, was prevented.
+    expect(fireEvent.keyDown(confirm, { key: 'Enter', repeat: true })).toBe(
+      false
+    )
+    expect(fireEvent.keyDown(confirm, { key: 'Enter' })).toBe(true)
+    noDeletion()
+  })
+
+  it('starts on Remove for a category that is not on Discord', async () => {
+    await openDiscordTab()
+    click('Add category')
+
+    click('Remove category')
+    const ordinary = await dialog('Remove this category?')
+    expect(
+      within(ordinary).getByRole('button', { name: 'Remove' })
+    ).toHaveFocus()
+  })
+
+  it('starts on Remove for a channel that is not on Discord', async () => {
+    await openDiscordTab()
+    click('Add channel')
+
+    click('Remove channel')
+    const ordinary = await dialog('Remove this channel?')
+    expect(
+      within(ordinary).getByRole('button', { name: 'Remove' })
+    ).toHaveFocus()
   })
 
   it('deletes a category at once, leaving nothing to save', async () => {
@@ -237,6 +278,10 @@ describe('CourseEditor: removing from Discord (WEB-83)', () => {
       mocks.deleteDiscordChannel.mockResolvedValueOnce({ jobId: name })
       click(`Remove channel ${name}`)
       await answer(`Remove ${name}?`, 'Also delete from Discord')
+      // `labs` is by then the only channel left (WEB-90).
+      if (name === 'labs') {
+        await answer('Add a temp channel to “Week 1”?', 'Leave it empty')
+      }
       await answer(`Delete “${name}” from Discord?`, 'Delete from Discord')
       await waitFor(() => expect(channelNames()).not.toContain(name))
     }
@@ -651,6 +696,126 @@ describe('CourseEditor: deletion edge cases (WEB-83)', () => {
   })
 })
 
+describe('CourseEditor: deleting the only channel of a category (WEB-90)', () => {
+  const only = (name: string, extra: { private?: boolean } = {}): Course => ({
+    ...COURSE,
+    categories: [
+      {
+        id: 'cat-1',
+        name: 'Week 1',
+        channels: [{ id: 'chan-1', name, adminsOnly: false, ...extra }],
+      },
+    ],
+  })
+  const QUESTION = 'Add a temp channel to “Week 1”?'
+  const FINAL = 'Delete “general” from Discord?'
+  const start = async (name = 'general') => {
+    click(`Remove channel ${name}`)
+    await answer(`Remove ${name}?`, 'Also delete from Discord')
+  }
+  const sent = {
+    channelId: 'chan-1',
+    channelName: 'general',
+    categoryName: 'Week 1',
+    serverId: 'guild-1',
+  }
+
+  it('asks first, starting on adding it, which a held Enter does not answer', async () => {
+    await openDiscordTab(only('general'))
+    await start()
+
+    const question = await dialog(QUESTION)
+    expect(question).toHaveTextContent(
+      'Discord hides a category with no channels. A temp channel lets people see it. A later sync with Discord adds one to an empty category anyway.'
+    )
+    const add = within(question).getByRole('button', {
+      name: 'Add temp channel',
+    })
+    expect(add).toHaveFocus()
+    expect(fireEvent.keyDown(add, { key: 'Enter', repeat: true })).toBe(false)
+    expect(fireEvent.keyDown(add, { key: 'Enter' })).toBe(true)
+    noDeletion()
+  })
+
+  it.each([
+    [
+      'Add temp channel',
+      'If that leaves the category empty, a “temp” channel will be added to it.',
+      { ...sent, addPlaceholder: true },
+    ],
+    ['Leave it empty', 'No “temp” channel will be added.', sent],
+  ])('%s: repeats it, then sends it', async (button, repeated, request) => {
+    await openDiscordTab(only('general'))
+    await start()
+    await answer(QUESTION, button)
+    expect(await dialog(FINAL)).toHaveTextContent(repeated)
+    await answer(FINAL, 'Delete from Discord')
+
+    await waitFor(() => expect(channelNames()).toEqual([]))
+    expect(mocks.deleteDiscordChannel).toHaveBeenCalledWith('org-1', request)
+    // The course does not list `temp` (SRV-4).
+    expect(saveButton()).toBeDisabled()
+  })
+
+  it('Cancel drops the whole removal', async () => {
+    await openDiscordTab(only('general'))
+    await start()
+    await answer(QUESTION, 'Cancel')
+    await settle()
+
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
+    expect(channelNames()).toEqual(['general'])
+    noDeletion()
+  })
+
+  it('is not asked when removing from Bloombot only', async () => {
+    await openDiscordTab(only('general'))
+    click('Remove channel general')
+    await answer('Remove general?', 'Remove from Bloombot only')
+
+    await waitFor(() => expect(channelNames()).toEqual([]))
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
+  })
+
+  it.each(['temp', ' Temp '])(
+    'is not asked for a channel named %j',
+    async (name) => {
+      await openDiscordTab(only(name))
+      click(/^Remove channel/)
+      await answer(/^Remove .*\?$/, 'Also delete from Discord')
+
+      expect(
+        await dialog(/^Delete “.*” from Discord\?$/)
+      ).not.toHaveTextContent('temp” channel')
+    }
+  )
+
+  it('counts a private channel', async () => {
+    await openDiscordTab(only('general', { private: true }))
+    await start()
+
+    expect(await dialog(QUESTION)).toBeInTheDocument()
+  })
+
+  it('judges the saved course, not unsaved rows', async () => {
+    await openDiscordTab(only('general'))
+    click('Add channel')
+    await start()
+
+    expect(await dialog(QUESTION)).toBeInTheDocument()
+  })
+
+  it('is not asked while the saved course lists another, removed or not', async () => {
+    await openDiscordTab()
+    click('Remove channel labs')
+    await answer('Remove labs?', 'Remove from Bloombot only')
+    await waitFor(() => expect(channelNames()).toEqual(['general']))
+    await start()
+
+    expect(await dialog(FINAL)).toBeInTheDocument()
+  })
+})
+
 describe('DiscordDeletionStatus (WEB-83)', () => {
   const job = (overrides: Partial<JobStatus>): JobStatus => ({
     id: 'job-1',
@@ -684,6 +849,76 @@ describe('DiscordDeletionStatus (WEB-83)', () => {
       await screen.findByText('Deleted the category “Week 1” from Discord.')
     ).toBeInTheDocument()
   })
+
+  it.each([
+    [{ placeholder: 'added' }, ' A “temp” channel was added to the category.'],
+    [
+      { placeholder: 'not-needed' },
+      ' No “temp” channel was needed: the category has other channels.',
+    ],
+    [
+      { placeholder: 'refused' },
+      ' A “temp” channel could not be added, so the category may be hidden.',
+    ],
+    [{}, ' No “temp” channel was added.'],
+  ])(
+    'says what became of a `temp` channel asked for: %j',
+    async (result, said) => {
+      mocks.getJobStatus.mockResolvedValue(job({ result }))
+      renderWithModal(
+        <DiscordDeletionStatus
+          organizationId="org-1"
+          jobId="job-1"
+          target="channel"
+          label="the channel “general” in “Week 1”"
+          addPlaceholder
+          pollIntervalMs={5}
+        />
+      )
+
+      expect(
+        await screen.findByText(
+          `Deleted the channel “general” in “Week 1” from Discord.${said}`
+        )
+      ).toBeInTheDocument()
+    }
+  )
+
+  it.each([
+    [
+      'pending',
+      'Adding a “temp” channel did not work yet and will be tried again.',
+    ],
+    ['running', 'Adding a “temp” channel…'],
+    ['failed', 'A “temp” channel may not have been added.'],
+  ] as const)(
+    'while %s over `temp` alone, says the deletion is done',
+    async (status, said) => {
+      mocks.getJobStatus.mockResolvedValue(
+        job({
+          status,
+          lastError:
+            'discordServers.delete: could not add a “temp” channel to "Week 1": 500',
+        })
+      )
+      renderWithModal(
+        <DiscordDeletionStatus
+          organizationId="org-1"
+          jobId="job-1"
+          target="channel"
+          label="the channel “general” in “Week 1”"
+          addPlaceholder
+          pollIntervalMs={5}
+        />
+      )
+
+      expect(
+        await screen.findByText(
+          `The deletion of the channel “general” in “Week 1” is done. ${said}`
+        )
+      ).toBeInTheDocument()
+    }
+  )
 
   it('says nothing by that name was found, not that it was already gone', async () => {
     mocks.getJobStatus.mockResolvedValue(job({ result: { notFound: true } }))

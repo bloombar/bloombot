@@ -5225,8 +5225,8 @@
     permanently and, for a category, that every channel inside it goes too,
     including any not listed in the course. It names the Discord server, and the
     deletion is offered only when one connected server can be told. Cancelling
-    either dialog changes nothing. Once confirmed, the deletion starts
-    immediately rather than waiting for the form…
+    either dialog changes nothing. The final confirmation, and the ordinary one
+    where only that is offered, starts…
   section: §51 Courses Without Discord
   family: WEB
   phase: 51
@@ -5468,5 +5468,41 @@
   section: §51 Courses Without Discord
   family: WEB
   phase: 59
+  status: Done
+  review: false
+- id: SRV-20
+  title: Deleting a category's last channel from Discord can leave a `temp`
+    channel in its place
+  full: "Discord hides a category with no channels. A request to delete a channel
+    from Discord (SRV-13) can also ask for a channel named temp to be left in
+    its category. The same job creates it after the deletion, as scaffolding
+    creates that placeholder (SRV-4): only when the category then holds no
+    channel the bot can see, with the category's own permissions, and not listed
+    in the course. It is created also when the channel to delete was not found,
+    and by a retry whose earlier attempt had already deleted the channel. It is
+    not created when the deletion is refused, when the course no longer lists
+    the category or is deleted, or when the server is no longer connected. If
+    Discord refuses it for good, or…"
+  section: §21 Server Scaffolding on the Platform
+  family: SRV
+  phase: 60
+  status: Done
+  review: false
+- id: WEB-90
+  title: Deleting a category's last channel from Discord asks whether to leave a
+    `temp` channel
+  full: When the channel being deleted from Discord too (WEB-83) is the only one
+    its saved category lists, and is not itself named temp, the editor asks
+    before the final confirmation whether to add a temp channel, so that people
+    can still see the category (SRV-20). The answers are to add it, which is the
+    default so that Enter chooses it, to leave the category empty, or to cancel
+    the whole removal. The question says that a later sync adds the channel to
+    an empty category anyway (SRV-4). The final confirmation repeats what was
+    chosen, and the status line says whether the channel was added, not needed
+    because others are there, or could not be added. The key or click that
+    opened the question does not…
+  section: §51 Courses Without Discord
+  family: WEB
+  phase: 60
   status: Done
   review: false

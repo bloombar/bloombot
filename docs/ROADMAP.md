@@ -654,3 +654,10 @@ A saved category, channel or role reached Discord only if someone then remembere
 moment of saving.
 
 **In scope:** WEB-89
+
+## Phase 60 — Keeping an emptied category visible
+
+Deleting a category's last channel from Discord hid the category from everyone until a later sync. This phase asks
+whether to leave a placeholder channel in it.
+
+**In scope:** SRV-20, WEB-90

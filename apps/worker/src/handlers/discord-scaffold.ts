@@ -121,8 +121,8 @@ type CourseCategoryWithChannels = CourseWithCategories['categories'][number]
 /** Discord's own channel-type enum (API v10) — the one value this handler needs to tell a category apart from a text channel in `listGuildChannels`' own flat list. */
 const CHANNEL_TYPE_GUILD_CATEGORY = 4
 
-/** SRV-4's placeholder — a bare category (a plain string in the YAML this table mirrors, per `schema.ts`'s own `courseCategories` comment) declares no channels of its own, so while it is empty on Discord it gets exactly one, named `temp`, to keep Discord from hiding it. */
-const PLACEHOLDER_CHANNEL_NAME = 'temp'
+/** SRV-4's placeholder — a bare category (a plain string in the YAML this table mirrors, per `schema.ts`'s own `courseCategories` comment) declares no channels of its own, so while it is empty on Discord it gets exactly one, named `temp`, to keep Discord from hiding it. It is created with no permissions of its own, so it has its category's. `discord-delete.ts` (SRV-20) leaves the same one behind. */
+export const PLACEHOLDER_CHANNEL_NAME = 'temp'
 
 /** The most channels Discord lets one category hold. */
 const MAX_CHANNELS_PER_CATEGORY = 50

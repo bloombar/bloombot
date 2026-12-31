@@ -11,7 +11,7 @@
 
 import { randomUUID } from 'node:crypto'
 
-import { expect, test } from '@playwright/test'
+import { expect, test, type Page } from '@playwright/test'
 
 import {
   accounts,
@@ -59,6 +59,36 @@ function renameChannel(
   }
 }
 
+/** Saves a new course on the bound server, leaving its Discord tab open. */
+async function createDiscordCourse(
+  page: Page,
+  suffix: string,
+  categories: [name: string, channels: string[]][]
+): Promise<void> {
+  await navigateTo(page, 'Projects')
+  await page.getByRole('button', { name: 'New project' }).click()
+  const newProject = page.getByRole('dialog', { name: 'New project' })
+  await newProject.getByLabel('Project name').fill(`Fall ${suffix}`)
+  await newProject.getByRole('button', { name: 'Create' }).click()
+  await page
+    .getByRole('button', { name: `Fall ${suffix}`, exact: true })
+    .click()
+
+  await page.getByRole('button', { name: 'New course' }).click()
+  await page.getByLabel('Title').fill(`Deleting ${suffix}`)
+  await chooseDiscordServer(page)
+  for (const [name, channels] of categories) {
+    await page.getByRole('button', { name: 'Add category' }).click()
+    await page.getByLabel('Category name').last().fill(name)
+    for (const channelName of channels) {
+      await page.getByRole('button', { name: 'Add channel' }).last().click()
+      await page.getByLabel('Channel name').last().fill(channelName)
+    }
+  }
+  await page.getByRole('button', { name: 'Save course' }).click()
+  await page.getByRole('tab', { name: 'Discord' }).click()
+}
+
 test('removing from Bloombot only leaves Discord alone; deleting from Discord removes a channel and a category, and cancelling deletes nothing (SRV-13, WEB-83)', async ({
   page,
 }) => {
@@ -94,30 +124,10 @@ test('removing from Bloombot only leaves Discord alone; deleting from Discord re
       )
     const everything = guildIds()
 
-    await navigateTo(page, 'Projects')
-    await page.getByRole('button', { name: 'New project' }).click()
-    const newProject = page.getByRole('dialog', { name: 'New project' })
-    await newProject.getByLabel('Project name').fill(`Fall ${suffix}`)
-    await newProject.getByRole('button', { name: 'Create' }).click()
-    await page
-      .getByRole('button', { name: `Fall ${suffix}`, exact: true })
-      .click()
-
-    await page.getByRole('button', { name: 'New course' }).click()
-    await page.getByLabel('Title').fill(`Deleting ${suffix}`)
-    await chooseDiscordServer(page)
-    const declare = async (name: string, channels: string[]) => {
-      await page.getByRole('button', { name: 'Add category' }).click()
-      await page.getByLabel('Category name').last().fill(name)
-      for (const channelName of channels) {
-        await page.getByRole('button', { name: 'Add channel' }).last().click()
-        await page.getByLabel('Channel name').last().fill(channelName)
-      }
-    }
-    await declare(keep, ['local-only', 'by-discord', 'general'])
-    await declare(doomed, ['general'])
-    await page.getByRole('button', { name: 'Save course' }).click()
-    await page.getByRole('tab', { name: 'Discord' }).click()
+    await createDiscordCourse(page, suffix, [
+      [keep, ['local-only', 'by-discord', 'general']],
+      [doomed, ['general']],
+    ])
 
     const save = page.getByRole('button', { name: 'Save course' })
     const remove = (name: string) =>
@@ -156,7 +166,9 @@ test('removing from Bloombot only leaves Discord alone; deleting from Discord re
       .click()
     const final = dialog(`Delete “${doomed}” from Discord?`)
     await expect(final).toContainText(`Discord server “${guildId}”`)
-    await expect(final.getByRole('button', { name: 'Cancel' })).toBeFocused()
+    await expect(
+      final.getByRole('button', { name: 'Delete from Discord' })
+    ).toBeFocused()
     await page.keyboard.press('Escape')
     await expect(final).toBeHidden()
     await page.setViewportSize(viewport)
@@ -171,9 +183,11 @@ test('removing from Bloombot only leaves Discord alone; deleting from Discord re
     await dialog('Remove by-discord?')
       .getByRole('button', { name: 'Also delete from Discord' })
       .click()
-    await dialog('Delete “by-discord” from Discord?')
-      .getByRole('button', { name: 'Delete from Discord' })
-      .click()
+    // That dialog ignores the pointer for its first half second.
+    const refused = dialog('Delete “by-discord” from Discord?')
+    await expect(refused).toBeVisible()
+    await page.waitForTimeout(600)
+    await refused.getByRole('button', { name: 'Delete from Discord' }).click()
     await expect(
       page.getByText(/changed since the page was loaded\. Reload/)
     ).toBeVisible()
@@ -181,14 +195,23 @@ test('removing from Bloombot only leaves Discord alone; deleting from Discord re
     expect(deletionJobs(email)).toEqual([])
     renameChannel(email, `Deleting ${suffix}`, 'by-hand', 'by-discord')
 
-    // A channel, from Discord too — without pressing Save.
+    // A channel, from Discord too — without pressing Save. An Enter held from
+    // the first question does not answer the second; pressed again, it does.
     await remove('by-discord').click()
     await dialog('Remove by-discord?')
       .getByRole('button', { name: 'Also delete from Discord' })
-      .click()
-    await dialog('Delete “by-discord” from Discord?')
-      .getByRole('button', { name: 'Delete from Discord' })
-      .click()
+      .focus()
+    await page.keyboard.down('Enter')
+    const channelFinal = dialog('Delete “by-discord” from Discord?')
+    await expect(
+      channelFinal.getByRole('button', { name: 'Delete from Discord' })
+    ).toBeFocused()
+    // Down again without an up is a repeat, as from a held key.
+    await page.keyboard.down('Enter')
+    await page.keyboard.up('Enter')
+    await expect(channelFinal).toBeVisible()
+    expect(deletionJobs(email)).toEqual([])
+    await page.keyboard.press('Enter')
     await expect(remove('by-discord')).toHaveCount(0)
     await expect(save).toBeDisabled()
     await runDeletionJobs(email, discordServer)
@@ -204,9 +227,11 @@ test('removing from Bloombot only leaves Discord alone; deleting from Discord re
     await dialog(`Remove ${doomed}?`)
       .getByRole('button', { name: 'Also delete from Discord' })
       .click()
-    await dialog(`Delete “${doomed}” from Discord?`)
-      .getByRole('button', { name: 'Delete from Discord' })
-      .click()
+    const categoryFinal = dialog(`Delete “${doomed}” from Discord?`)
+    await expect(
+      categoryFinal.getByRole('button', { name: 'Delete from Discord' })
+    ).toBeFocused()
+    await page.keyboard.press('Enter')
     await expect(page.getByLabel('Category name')).toHaveCount(1)
     await runDeletionJobs(email, discordServer)
     await expect(
@@ -219,6 +244,77 @@ test('removing from Bloombot only leaves Discord alone; deleting from Discord re
     await expect(page.getByLabel('Category name')).toHaveValue(keep)
     await expect(page.getByLabel('Category name')).toHaveCount(1)
     await expect(page.getByLabel('Channel name')).toHaveValue('general')
+  } finally {
+    await discordServer.stop()
+  }
+})
+
+test("deleting a category's last channel from Discord leaves a `temp` channel, by Enter (SRV-20, WEB-90)", async ({
+  page,
+}) => {
+  const suffix = randomUUID().slice(0, 8)
+  const email = `srv20-${suffix}@example.edu`
+  const lone = `Lone ${suffix}`
+
+  const discordServer = await FakeDiscordGuildServer.start()
+  try {
+    await signIn(page, email)
+    const guildId = await bindDiscordServer(email)
+    await expect(page.getByTestId('organization-switcher')).toBeVisible()
+    discordServer.setGuildChannels(guildId, [
+      { id: 'cat-lone', type: 4, name: lone, parent_id: null },
+      { id: 'l-solo', type: 0, name: 'solo', parent_id: 'cat-lone' },
+    ])
+    await createDiscordCourse(page, suffix, [[lone, ['solo']]])
+
+    await page
+      .getByRole('button', { name: 'Remove channel solo', exact: true })
+      .click()
+    // A double-click: its second press lands on the next question, and must
+    // neither answer it nor move what `Enter` will.
+    await page
+      .getByRole('dialog', { name: 'Remove solo?' })
+      .getByRole('button', { name: 'Also delete from Discord' })
+      .dblclick({ delay: 50 })
+    const question = page.getByRole('dialog', {
+      name: `Add a temp channel to “${lone}”?`,
+    })
+    await expect(
+      question.getByRole('button', { name: 'Add temp channel' })
+    ).toBeFocused()
+    await page.keyboard.press('Enter')
+    const final = page.getByRole('dialog', {
+      name: 'Delete “solo” from Discord?',
+    })
+    await expect(final).toContainText('a “temp” channel will be added')
+    await expect(
+      final.getByRole('button', { name: 'Delete from Discord' })
+    ).toBeFocused()
+    await page.keyboard.press('Enter')
+    await expect(page.getByLabel('Channel name')).toHaveCount(0)
+
+    await runDeletionJobs(email, discordServer)
+    await expect(
+      page.getByText(
+        `Deleted the channel “solo” in “${lone}” from Discord. A “temp” channel was added to the category.`
+      )
+    ).toBeVisible({ timeout: 10_000 })
+    expect(
+      (
+        discordServer.guildChannelsFor(guildId) as {
+          name: string
+          parent_id: string | null
+        }[]
+      ).map((entry) => [entry.name, entry.parent_id])
+    ).toEqual([
+      [lone, null],
+      ['temp', 'cat-lone'],
+    ])
+
+    // The course does not list `temp`.
+    await page.reload()
+    await expect(page.getByLabel('Category name')).toHaveValue(lone)
+    await expect(page.getByLabel('Channel name')).toHaveCount(0)
   } finally {
     await discordServer.stop()
   }

@@ -421,6 +421,10 @@ describe('CourseEditor: saving a change Discord lacks (WEB-89)', () => {
     fireEvent.click(
       await screen.findByRole('button', { name: 'Also delete from Discord' })
     )
+    // The category's only channel (WEB-90).
+    fireEvent.click(
+      await screen.findByRole('button', { name: 'Leave it empty' })
+    )
     fireEvent.click(
       await screen.findByRole('button', { name: 'Delete from Discord' })
     )

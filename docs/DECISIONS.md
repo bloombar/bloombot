@@ -15261,3 +15261,36 @@ shows it.
   asks nothing. The editor cannot tell whether the saved name was ever used on Discord, so if a job did use it
   without applying the change, that return is not asked about; the note beside the role fields still shows.
   For the same reason the role sentence speaks of "any access the old role has".
+
+## D-164 — WEB-83: Enter confirms removing a channel or category
+
+- **The user asked for it:** the confirm button is the default when removing a channel or a category. These are the
+  only exceptions to a destructive confirmation starting on Cancel (`Modal.tsx`'s `focusConfirm`).
+- **The first question is unchanged.** It already starts on "Remove from Bloombot only", so Enter never leads on
+  its own to a deletion from Discord.
+- **The final confirmation is also `guarded`** (D-163): it follows another dialog, so a held Enter or a double-click
+  there would otherwise delete at once, for good. A fresh Enter works immediately; the pointer after 500 ms.
+
+## D-165 — SRV-20, WEB-90: a deletion can leave a `temp` channel
+
+- **The deletion job creates it**, not a second job: "after the deletion" then needs no ordering between jobs, and
+  a retry is the same job.
+- **Shared with scaffolding: the name only.** SRV-4's placeholder is a create with a name and a parent, with no
+  overwrites (so the category's apply). Scaffolding posts no notice in it, whatever SRV-4 says, so neither does
+  this. The bot's access to the category is not repaired: a refusal is reported.
+- **One, not two**: every try looks at the server again and creates only in an empty category. The job notes in
+  its payload that it tried, so an answer lost after Discord created it is still reported as added.
+- **A failure to be retried fails the attempt**, though the channel is already deleted, and the panel says the
+  deletion is done (it knows from the start of the job's error). On the last attempt the job succeeds instead,
+  with `refused`. A process that dies then still leaves it failed.
+- **A retry never widens the deletion.** The job notes the category and channel ids before deleting, and that it
+  is done straight after. Before that note a retry deletes only that id, still under the same name; after it,
+  nothing is deleted, and a disconnected server, deleted course or unlisted category just means no `temp`. A job
+  without the flag retries as before.
+- **The report says nothing** where it is not created for SRV-20's reasons or the category is not in Discord.
+  The editor then says none was added.
+- **Listing and creating channels carry a `429`'s wait** (`discord-rest`), which only deletion and overwrite
+  calls did.
+- **The question is `guarded`** (D-163), starting on adding (`choose` gained `focusConfirm`). A guarded dialog
+  now also keeps an ignored press from moving focus: a double-click's second press lands on another answer. It is judged on the
+  saved course, so a channel only removed in the form still counts as listed.

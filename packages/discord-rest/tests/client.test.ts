@@ -785,6 +785,32 @@ describe('deleteGuildChannel (SRV-13)', () => {
     ).rejects.toMatchObject({ retryAfterMs: 2000 })
   })
 
+  it('carries it for listing and creating channels too (SRV-20)', async () => {
+    const limited = createDiscordRestClient({
+      clientId: 'unused',
+      clientSecret: 'unused',
+      apiBase: server.baseUrl,
+      oauthBase: server.baseUrl,
+      fetchFn: () =>
+        Promise.resolve(
+          new Response('{"retry_after":0.5}', {
+            status: 429,
+            headers: { 'Content-Type': 'application/json' },
+          })
+        ),
+    })
+
+    await expect(
+      limited.listGuildChannels('bot-token', 'guild-1')
+    ).rejects.toMatchObject({ retryAfterMs: 500 })
+    await expect(
+      limited.createGuildChannel('bot-token', 'guild-1', {
+        name: 'temp',
+        parentId: 'cat-1',
+      })
+    ).rejects.toMatchObject({ retryAfterMs: 500 })
+  })
+
   it('throws DiscordRequestError for a 403', async () => {
     server.respondToChannelDelete({
       status: 403,

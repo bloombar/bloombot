@@ -41,6 +41,10 @@ export interface ConfirmOptions {
   cancelLabel?: string
   /** WEB-15: renders the confirm button destructive, and moves initial focus to Cancel instead of it (`Modal.tsx`'s own module comment). */
   destructive?: boolean
+  /** WEB-83: starts focus on the confirm button even so, making `Enter` confirm. */
+  focusConfirm?: boolean
+  /** WEB-89, as `ChooseOptions` has it. */
+  guarded?: boolean
 }
 
 /**
@@ -61,6 +65,8 @@ export interface ChooseOptions {
   cancelLabel?: string
   /** WEB-89: the click or key press that opened the question cannot answer it (`Modal.tsx`'s `guarded`). */
   guarded?: boolean
+  /** WEB-90, as `ConfirmOptions` has it. */
+  focusConfirm?: boolean
 }
 
 /** What `choose()` resolves to: the confirm button, the alternate button, or backing out (Cancel/`Escape`). */
@@ -105,6 +111,7 @@ interface Request {
   cancelLabel?: string
   destructive?: boolean
   guarded?: boolean
+  focusConfirm?: boolean
   altLabel?: string
   promptLabel?: string
   promptValue?: string
@@ -212,6 +219,8 @@ export function ModalProvider({ children }: { children: ReactNode }) {
         confirmLabel: options.confirmLabel ?? 'Confirm',
         cancelLabel: options.cancelLabel ?? 'Cancel',
         destructive: options.destructive ?? false,
+        focusConfirm: options.focusConfirm ?? false,
+        guarded: options.guarded ?? false,
       }).then((result) => result === true),
     choose: (options) =>
       show({
@@ -224,6 +233,7 @@ export function ModalProvider({ children }: { children: ReactNode }) {
         altLabel: options.altLabel,
         cancelLabel: options.cancelLabel ?? 'Cancel',
         guarded: options.guarded ?? false,
+        focusConfirm: options.focusConfirm ?? false,
       }).then((result) => {
         if (result === true) return 'confirm'
         return result === ALT_RESULT ? 'alt' : 'cancel'
@@ -331,6 +341,7 @@ export function ModalProvider({ children }: { children: ReactNode }) {
             : {})}
           destructive={renderedRequest.destructive ?? false}
           guarded={renderedRequest.guarded ?? false}
+          focusConfirm={renderedRequest.focusConfirm ?? false}
           {...(renderedRequest.altLabel !== undefined
             ? { altLabel: renderedRequest.altLabel }
             : {})}

@@ -513,6 +513,10 @@ describe('CourseEditor: Sync with Discord (WEB-84)', () => {
     fireEvent.click(
       await screen.findByRole('button', { name: 'Also delete from Discord' })
     )
+    // The category's only channel (WEB-90).
+    fireEvent.click(
+      await screen.findByRole('button', { name: 'Leave it empty' })
+    )
     fireEvent.click(
       await screen.findByRole('button', { name: 'Delete from Discord' })
     )

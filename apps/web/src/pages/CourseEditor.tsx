@@ -134,7 +134,7 @@ import {
   type KeyboardEvent,
 } from 'react'
 
-import { normalizeCategoryName } from '@bloombot/schemas'
+import { normalizeCategoryName, normalizeChannelName } from '@bloombot/schemas'
 
 import {
   ApiError,
@@ -760,7 +760,13 @@ export function CourseEditor({
     ApiError | undefined
   >(undefined)
   const [discordDeletions, setDiscordDeletions] = useState<
-    { jobId: string; target: 'category' | 'channel'; label: string }[]
+    {
+      jobId: string
+      target: 'category' | 'channel'
+      label: string
+      /** WEB-90. */
+      addPlaceholder?: boolean
+    }[]
   >([])
   // SRV-14 — those jobs that have finished; until then a sync would read what
   // is about to be deleted.
@@ -1801,12 +1807,14 @@ export function CourseEditor({
     note: string
     stored: StoredRow | undefined
     finalDescription: (serverLabel: string) => string
+    /** WEB-90: the category that deleting this from Discord would empty. */
+    emptiedCategory?: string | undefined
   }): Promise<
     | { how: 'bloombot' }
     | { how: 'cancel' }
-    | { how: 'discord'; serverId: string }
+    | { how: 'discord'; serverId: string; addPlaceholder: boolean }
   > => {
-    const { title, note, stored, finalDescription } = options
+    const { title, note, stored, finalDescription, emptiedCategory } = options
     // Only a saved row, in a course saved as using Discord, has anything
     // there; and only when one connected server can be told is it offered.
     // Nor while a sync runs: it could re-create or re-list what is deleted.
@@ -1835,6 +1843,7 @@ export function CourseEditor({
         description: `${note}This takes effect once the form is saved.${why}`,
         confirmLabel: 'Remove',
         destructive: true,
+        focusConfirm: true,
       })
       return confirmed ? { how: 'bloombot' } : { how: 'cancel' }
     }
@@ -1847,14 +1856,39 @@ export function CourseEditor({
     })
     if (choice === 'confirm') return { how: 'bloombot' }
     if (choice === 'cancel') return { how: 'cancel' }
+
+    // WEB-90 — Discord hides an empty category.
+    let addPlaceholder = false
+    let chosen = ''
+    if (emptiedCategory !== undefined) {
+      const left = await choose({
+        title: `Add a temp channel to “${emptiedCategory}”?`,
+        description:
+          'Discord hides a category with no channels. A temp channel lets people see it. A later sync with Discord adds one to an empty category anyway.',
+        confirmLabel: 'Add temp channel',
+        altLabel: 'Leave it empty',
+        focusConfirm: true,
+        guarded: true,
+      })
+      if (left === 'cancel') return { how: 'cancel' }
+      addPlaceholder = left === 'confirm'
+      chosen = addPlaceholder
+        ? ' If that leaves the category empty, a “temp” channel will be added to it.'
+        : ' No “temp” channel will be added.'
+    }
+
     const confirmed = await confirm({
       title: `Delete “${stored.name}” from Discord?`,
-      description: finalDescription(server.serverName ?? server.serverId),
+      description: `${finalDescription(server.serverName ?? server.serverId)}${chosen}`,
       confirmLabel: 'Delete from Discord',
       destructive: true,
+      focusConfirm: true,
+      // With Enter deleting, the key or click that answered the question
+      // before must not answer this one too.
+      guarded: true,
     })
     return confirmed
-      ? { how: 'discord', serverId: server.serverId }
+      ? { how: 'discord', serverId: server.serverId, addPlaceholder }
       : { how: 'cancel' }
   }
 
@@ -1869,7 +1903,11 @@ export function CourseEditor({
     // `undefined`: a success whose body was cut off (`dispatchAction` reads
     // `result` off whatever it could parse).
     request: () => Promise<{ jobId: string } | undefined>,
-    deletion: { target: 'category' | 'channel'; label: string },
+    deletion: {
+      target: 'category' | 'channel'
+      label: string
+      addPlaceholder?: boolean
+    },
     without: (state: FormState) => FormState
   ) => {
     // No answer: the deletion may or may not have been accepted.
@@ -2021,10 +2059,23 @@ export function CourseEditor({
     channel: EditableChannel
   ) => {
     const { key, name, stored } = channel
+    // WEB-90 — judged on the saved course, which is what Discord is deleted by.
+    const savedCategory = baseline.categories.find(
+      (entry) => entry.stored?.id === category.stored?.id
+    )
+    const emptiedCategory =
+      stored !== undefined &&
+      savedCategory?.channels.length === 1 &&
+      savedCategory.channels[0]?.stored?.id === stored.id &&
+      // SRV-4's placeholder is not replaced by itself.
+      normalizeChannelName(stored.name) !== 'temp'
+        ? savedCategory.stored?.name
+        : undefined
     const answer = await askRemoval({
       title: `Remove ${name || 'this channel'}?`,
       note: '',
       stored,
+      emptiedCategory,
       finalDescription: (serverLabel) =>
         `The channel “${stored?.name}” in the category “${category.stored?.name}” will be deleted from the Discord server “${serverLabel}”, and its messages lost permanently. This starts immediately and cannot be undone.`,
     })
@@ -2044,7 +2095,8 @@ export function CourseEditor({
     else if (stored && category.stored) {
       // A saved channel is always inside a saved category.
       const categoryName = category.stored.name
-      const { serverId } = answer
+      const { serverId, addPlaceholder } = answer
+      const asked = addPlaceholder ? { addPlaceholder } : {}
       await deleteFromDiscord(
         () =>
           deleteDiscordChannel(organizationId, {
@@ -2052,10 +2104,12 @@ export function CourseEditor({
             channelName: stored.name,
             categoryName,
             serverId,
+            ...asked,
           }),
         {
           target: 'channel',
           label: `the channel “${stored.name}” in “${categoryName}”`,
+          ...asked,
         },
         without
       )
@@ -3154,6 +3208,7 @@ export function CourseEditor({
                     jobId={deletion.jobId}
                     target={deletion.target}
                     label={deletion.label}
+                    addPlaceholder={deletion.addPlaceholder ?? false}
                   />
                 ))}
 

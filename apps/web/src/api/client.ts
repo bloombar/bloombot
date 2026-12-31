@@ -898,6 +898,8 @@ export function deleteDiscordChannel(
     channelName: string
     categoryName: string
     serverId: string
+    /** SRV-20: leave a `temp` channel if this empties the category. */
+    addPlaceholder?: boolean
   }
 ): Promise<{ jobId: string }> {
   return dispatchAction(organizationId, 'discordServers.deleteChannel', input)

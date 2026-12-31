@@ -171,9 +171,11 @@ test('removing from Bloombot only leaves Discord alone; deleting from Discord re
     await dialog('Remove by-discord?')
       .getByRole('button', { name: 'Also delete from Discord' })
       .click()
-    await dialog('Delete “by-discord” from Discord?')
-      .getByRole('button', { name: 'Delete from Discord' })
-      .click()
+    // That dialog ignores the pointer for its first half second.
+    const refused = dialog('Delete “by-discord” from Discord?')
+    await expect(refused).toBeVisible()
+    await page.waitForTimeout(600)
+    await refused.getByRole('button', { name: 'Delete from Discord' }).click()
     await expect(
       page.getByText(/changed since the page was loaded\. Reload/)
     ).toBeVisible()
@@ -181,14 +183,23 @@ test('removing from Bloombot only leaves Discord alone; deleting from Discord re
     expect(deletionJobs(email)).toEqual([])
     renameChannel(email, `Deleting ${suffix}`, 'by-hand', 'by-discord')
 
-    // A channel, from Discord too — without pressing Save.
+    // A channel, from Discord too — without pressing Save. An Enter held from
+    // the first question does not answer the second; pressed again, it does.
     await remove('by-discord').click()
     await dialog('Remove by-discord?')
       .getByRole('button', { name: 'Also delete from Discord' })
-      .click()
-    await dialog('Delete “by-discord” from Discord?')
-      .getByRole('button', { name: 'Delete from Discord' })
-      .click()
+      .focus()
+    await page.keyboard.down('Enter')
+    const channelFinal = dialog('Delete “by-discord” from Discord?')
+    await expect(
+      channelFinal.getByRole('button', { name: 'Delete from Discord' })
+    ).toBeFocused()
+    // Down again without an up is a repeat, as from a held key.
+    await page.keyboard.down('Enter')
+    await page.keyboard.up('Enter')
+    await expect(channelFinal).toBeVisible()
+    expect(deletionJobs(email)).toEqual([])
+    await page.keyboard.press('Enter')
     await expect(remove('by-discord')).toHaveCount(0)
     await expect(save).toBeDisabled()
     await runDeletionJobs(email, discordServer)

@@ -4079,6 +4079,10 @@ deleted, says that its messages are lost permanently and, for a category, that e
 too, including any not listed in the course. It names the Discord server, and the deletion is offered only when
 one connected server can be told. Cancelling either dialog changes nothing.
 
+For a channel, the final confirmation, and the ordinary one where only that is offered, starts on its confirm
+button, so pressing Enter confirms. The key or click that answered the question before never answers the final one
+too. For a category, which takes every channel with it, both start on Cancel.
+
 Once confirmed, the deletion starts immediately rather than waiting for the form to be saved, leaves other
 unsaved edits as they were, and shows its progress and any failure on the course's screen. A category or
 channel that was never saved, or a course without Discord, has nothing in Discord to delete, so only the

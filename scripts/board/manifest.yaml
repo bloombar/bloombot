@@ -5225,8 +5225,8 @@
     permanently and, for a category, that every channel inside it goes too,
     including any not listed in the course. It names the Discord server, and the
     deletion is offered only when one connected server can be told. Cancelling
-    either dialog changes nothing. Once confirmed, the deletion starts
-    immediately rather than waiting for the form…
+    either dialog changes nothing. For a channel, the final confirmation, and
+    the ordinary one where only that is…
   section: §51 Courses Without Discord
   family: WEB
   phase: 51

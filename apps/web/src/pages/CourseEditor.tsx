@@ -1801,12 +1801,14 @@ export function CourseEditor({
     note: string
     stored: StoredRow | undefined
     finalDescription: (serverLabel: string) => string
+    /** Whether `Enter` confirms; otherwise focus starts on Cancel. */
+    enterConfirms: boolean
   }): Promise<
     | { how: 'bloombot' }
     | { how: 'cancel' }
     | { how: 'discord'; serverId: string }
   > => {
-    const { title, note, stored, finalDescription } = options
+    const { title, note, stored, finalDescription, enterConfirms } = options
     // Only a saved row, in a course saved as using Discord, has anything
     // there; and only when one connected server can be told is it offered.
     // Nor while a sync runs: it could re-create or re-list what is deleted.
@@ -1835,6 +1837,7 @@ export function CourseEditor({
         description: `${note}This takes effect once the form is saved.${why}`,
         confirmLabel: 'Remove',
         destructive: true,
+        focusConfirm: enterConfirms,
       })
       return confirmed ? { how: 'bloombot' } : { how: 'cancel' }
     }
@@ -1852,6 +1855,10 @@ export function CourseEditor({
       description: finalDescription(server.serverName ?? server.serverId),
       confirmLabel: 'Delete from Discord',
       destructive: true,
+      focusConfirm: enterConfirms,
+      // With Enter deleting, the key or click that answered the question
+      // before must not answer this one too.
+      guarded: enterConfirms,
     })
     return confirmed
       ? { how: 'discord', serverId: server.serverId }
@@ -1958,6 +1965,7 @@ export function CourseEditor({
       title: `Remove ${name || 'this category'}?`,
       note: 'Every channel inside it is removed too. ',
       stored,
+      enterConfirms: false,
       finalDescription: (serverLabel) =>
         `The category “${stored?.name}” and every channel inside it, including any not listed here, will be deleted from the Discord server “${serverLabel}”, and their messages lost permanently. This starts immediately and cannot be undone.`,
     })
@@ -2025,6 +2033,7 @@ export function CourseEditor({
       title: `Remove ${name || 'this channel'}?`,
       note: '',
       stored,
+      enterConfirms: true,
       finalDescription: (serverLabel) =>
         `The channel “${stored?.name}” in the category “${category.stored?.name}” will be deleted from the Discord server “${serverLabel}”, and its messages lost permanently. This starts immediately and cannot be undone.`,
     })

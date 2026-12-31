@@ -41,6 +41,10 @@ export interface ConfirmOptions {
   cancelLabel?: string
   /** WEB-15: renders the confirm button destructive, and moves initial focus to Cancel instead of it (`Modal.tsx`'s own module comment). */
   destructive?: boolean
+  /** WEB-83: starts focus on the confirm button even so, making `Enter` confirm. */
+  focusConfirm?: boolean
+  /** WEB-89, as `ChooseOptions` has it. */
+  guarded?: boolean
 }
 
 /**
@@ -105,6 +109,7 @@ interface Request {
   cancelLabel?: string
   destructive?: boolean
   guarded?: boolean
+  focusConfirm?: boolean
   altLabel?: string
   promptLabel?: string
   promptValue?: string
@@ -212,6 +217,8 @@ export function ModalProvider({ children }: { children: ReactNode }) {
         confirmLabel: options.confirmLabel ?? 'Confirm',
         cancelLabel: options.cancelLabel ?? 'Cancel',
         destructive: options.destructive ?? false,
+        focusConfirm: options.focusConfirm ?? false,
+        guarded: options.guarded ?? false,
       }).then((result) => result === true),
     choose: (options) =>
       show({
@@ -331,6 +338,7 @@ export function ModalProvider({ children }: { children: ReactNode }) {
             : {})}
           destructive={renderedRequest.destructive ?? false}
           guarded={renderedRequest.guarded ?? false}
+          focusConfirm={renderedRequest.focusConfirm ?? false}
           {...(renderedRequest.altLabel !== undefined
             ? { altLabel: renderedRequest.altLabel }
             : {})}

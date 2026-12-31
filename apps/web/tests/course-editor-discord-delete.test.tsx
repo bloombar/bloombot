@@ -170,7 +170,7 @@ describe('CourseEditor: removing from Discord (WEB-83)', () => {
     expect(final).toHaveTextContent('including any not listed here')
     expect(final).toHaveTextContent('lost permanently')
     expect(final).toHaveTextContent('Discord server “guild-1”')
-    // A destructive confirmation never starts focused on the deletion.
+    // Unlike a channel's, a category's never starts on the deletion.
     expect(within(final).getByRole('button', { name: 'Cancel' })).toHaveFocus()
     await answer('Delete “Week 1” from Discord?', 'Cancel')
     await settle()
@@ -178,6 +178,35 @@ describe('CourseEditor: removing from Discord (WEB-83)', () => {
     expect(channelNames()).toEqual(['general', 'labs'])
     expect(saveButton()).toBeDisabled()
     noDeletion()
+  })
+
+  it('starts on the deletion for a channel, ignoring a held Enter', async () => {
+    await openDiscordTab()
+
+    click('Remove channel general')
+    await answer('Remove general?', 'Also delete from Discord')
+    const final = await dialog('Delete “general” from Discord?')
+    const confirm = within(final).getByRole('button', {
+      name: 'Delete from Discord',
+    })
+    expect(confirm).toHaveFocus()
+    // `false`: the key's default, pressing the button, was prevented.
+    expect(fireEvent.keyDown(confirm, { key: 'Enter', repeat: true })).toBe(
+      false
+    )
+    expect(fireEvent.keyDown(confirm, { key: 'Enter' })).toBe(true)
+    noDeletion()
+  })
+
+  it('starts on Remove for a channel that is not on Discord', async () => {
+    await openDiscordTab()
+    click('Add channel')
+
+    click('Remove channel')
+    const ordinary = await dialog('Remove this channel?')
+    expect(
+      within(ordinary).getByRole('button', { name: 'Remove' })
+    ).toHaveFocus()
   })
 
   it('deletes a category at once, leaving nothing to save', async () => {

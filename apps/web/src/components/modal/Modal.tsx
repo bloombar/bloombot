@@ -22,7 +22,8 @@
  *    to the browser's own "first focusable element" default.** A
  *    destructive confirm's default focus lands on Cancel, never on the
  *    destructive button itself — accidentally pressing `Enter` the instant
- *    the dialog opens must never run the destructive action.
+ *    the dialog opens must never run the destructive action. The one
+ *    exception is a caller that asks for it (`focusConfirm`, WEB-83).
  *  - **`Escape` closes a cancellable dialog** (confirm, prompt, choice) —
  *    for a choice it means "stay here", the same answer Cancel gives. The
  *    native dialog's own `cancel` event already fires for it; this
@@ -70,6 +71,8 @@ export interface ModalProps {
    * pressed again after a short wait. `Escape` still works at once.
    */
   guarded?: boolean
+  /** WEB-83 — focus starts on the confirm button even when `destructive` or `guarded`, so `Enter` confirms. */
+  focusConfirm?: boolean
   /**
    * Arbitrary content between the description and the buttons — the one
    * escape hatch this component offers, for a dialog whose middle is not a
@@ -104,6 +107,7 @@ export function Modal({
   cancelLabel,
   destructive = false,
   guarded = false,
+  focusConfirm = false,
   body,
   confirmDisabled = false,
   altLabel,
@@ -142,7 +146,7 @@ export function Modal({
       // the field regardless, but is pinned explicitly rather than relied
       // on so a later reorder of this markup cannot silently change it.
       if (kind === 'prompt') promptRef.current?.focus()
-      else if (destructive || guarded || confirmDisabled)
+      else if (confirmDisabled || ((destructive || guarded) && !focusConfirm))
         cancelRef.current?.focus()
       else confirmRef.current?.focus()
     } else if (!open && dialog.open) {
@@ -153,7 +157,7 @@ export function Modal({
     // effect then would yank focus back to Cancel mid-interaction. It is read
     // only at the moment the dialog opens, which is the only moment initial
     // focus means anything.
-  }, [open, kind, destructive, guarded])
+  }, [open, kind, destructive, guarded, focusConfirm])
 
   const id = useId()
   const titleId = `${id}-title`

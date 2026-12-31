@@ -39,6 +39,12 @@ import {
   type CourseServerResolutionRefusal,
 } from './discord-servers.js'
 import {
+  forgetCourseRemovals,
+  forgetListedRemovals,
+  rememberRemoval,
+} from './course-discord-removals.js'
+import { isSameRemovalTarget, type RemovalTarget } from '../removal-target.js'
+import {
   conversations,
   courseCategories,
   courseChannels,
@@ -680,6 +686,109 @@ function pendingRoleColumns(
     adminsRoleUsed: admins.used,
     studentsRoleUsed: students.used,
   }
+}
+
+/** SRV-21 — the columns that say which Discord server a course uses. */
+type CourseDiscordSettings = Pick<Course, 'discordEnabled' | 'discordServerId'>
+
+/** SRV-21 — one course's Discord settings, as stored now. */
+function readDiscordSettings(
+  organizationId: string,
+  courseId: string,
+  tx: Executor
+): CourseDiscordSettings | undefined {
+  return tx
+    .select(courseColumns)
+    .from(courses)
+    .where(
+      and(
+        eq(courses.id, courseId),
+        eq(courses.organizationId, organizationId),
+        isNull(courses.deletedAt)
+      )
+    )
+    .get()
+}
+
+/**
+ * SRV-21 — keeps the remembered removals in step with a write just made, in
+ * its transaction. `before` is the course's Discord settings as they were,
+ * or `undefined` for a write that cannot change them; `removed` is what the
+ * write is known to have taken away, already checked against what was
+ * stored. Turning Discord off or changing server forgets
+ * everything, and so does listing a name again for that name.
+ */
+function settleRemovals(
+  organizationId: string,
+  courseId: string,
+  before: CourseDiscordSettings | undefined,
+  removed: RemovalTarget[],
+  tx: Executor
+): void {
+  const after = readDiscordSettings(organizationId, courseId, tx)
+  if (!after?.discordEnabled) {
+    forgetCourseRemovals(organizationId, courseId, tx)
+    return
+  }
+  const was = before ?? after
+  if (!was.discordEnabled) return
+
+  const bindings = tx
+    .select()
+    .from(discordServerBindings)
+    .where(
+      and(
+        eq(discordServerBindings.organizationId, organizationId),
+        isNull(discordServerBindings.removedAt)
+      )
+    )
+    .all()
+  const server = pickCourseServerId(was.discordServerId, bindings)
+  if (was.discordServerId !== after.discordServerId) {
+    // As `pendingRoleColumns`: naming the server a `null` meant is no change.
+    const bothNamed =
+      was.discordServerId !== null && after.discordServerId !== null
+    if (
+      bothNamed ||
+      server !== pickCourseServerId(after.discordServerId, bindings)
+    ) {
+      forgetCourseRemovals(organizationId, courseId, tx)
+      return
+    }
+  }
+  // A course whose server cannot be told has nowhere to delete from.
+  if (server !== undefined) {
+    for (const target of removed) {
+      rememberRemoval(organizationId, courseId, server, target, tx)
+    }
+  }
+  forgetListedRemovals(
+    organizationId,
+    courseId,
+    loadCourseCategories(organizationId, courseId, tx),
+    tx
+  )
+}
+
+/**
+ * SRV-21 — of what a save says it removed, what the course really stored,
+ * under the stored names. Whether each is still listed afterwards is
+ * `settleRemovals`' to see.
+ */
+function storedRemovals(
+  stored: CourseCategoryWithChannels[],
+  stated: RemovalTarget[]
+): RemovalTarget[] {
+  const rows: RemovalTarget[] = stored.flatMap((category) => [
+    { categoryName: category.name },
+    ...category.channels.map((channel) => ({
+      categoryName: category.name,
+      channelName: channel.name,
+    })),
+  ])
+  return rows.filter((row) =>
+    stated.some((target) => isSameRemovalTarget(row, target))
+  )
 }
 
 /** SRV-17 — what a sync read of one role, which must still hold for it to write. */
@@ -1715,7 +1824,10 @@ export function updateCourse(
   organizationId: string,
   courseId: string,
   input: NewCourse,
-  db: Database
+  db: Database,
+  // SRV-21 — the rows the person removed, by their stored names. Only the
+  // client can tell a removal from a rename.
+  removed: RemovalTarget[] = []
 ): SaveCourseResult | undefined {
   // DATA-9 — a soft-deleted course cannot be updated.
   const existing = db
@@ -1817,7 +1929,8 @@ export function updateCourse(
     const privacy = resolvePrivacy(stored, input.categories)
     if (!privacy.ok) return privacy
 
-    // SRV-17 — read before the row below is overwritten.
+    // SRV-17/SRV-21 — read before the row below is overwritten.
+    const before = readDiscordSettings(organizationId, courseId, tx)
     const pendingRoles = pendingRoleColumns(
       organizationId,
       courseId,
@@ -1864,6 +1977,13 @@ export function updateCourse(
       organizationId,
       courseId,
       resolvePermissions(stored, privacy.categories)
+    )
+    settleRemovals(
+      organizationId,
+      courseId,
+      before,
+      storedRemovals(stored, removed),
+      tx
     )
 
     return { ok: true, course: { ...courseRow, categories } }
@@ -2028,7 +2148,8 @@ export function updateCourseSettings(
       if (conflictFound) return { ok: false, conflict: conflictFound }
     }
 
-    // SRV-17 — read before the row below is overwritten.
+    // SRV-17/SRV-21 — read before the row below is overwritten.
+    const before = readDiscordSettings(organizationId, courseId, tx)
     const pendingRoles = pendingRoleColumns(
       organizationId,
       courseId,
@@ -2069,6 +2190,7 @@ export function updateCourseSettings(
     // would give every category and channel a new id even when their
     // contents end up identical.
     const categories = loadCourseCategories(organizationId, courseId, tx)
+    settleRemovals(organizationId, courseId, before, [], tx)
     return { ok: true, course: { ...courseRow, categories } }
   })
 }
@@ -2358,6 +2480,7 @@ export function addCourseCategory(
       createdAt: Date.now(),
     }
     tx.insert(courseCategories).values(categoryRow).run()
+    settleRemovals(organizationId, courseId, undefined, [], tx)
 
     return { ok: true, category: { ...categoryRow, channels: [] } }
   })
@@ -2434,6 +2557,9 @@ export function renameCourseCategory(
       )
     }
 
+    // SRV-21 — a rename lists a name, and removes none.
+    settleRemovals(organizationId, course.id, undefined, [], tx)
+
     return {
       ok: true,
       category: { ...updated, channels: resolved.category.channels },
@@ -2471,7 +2597,9 @@ export function removeCourseCategory(
   organizationId: string,
   categoryId: string,
   // SRV-13: also called inside a caller's transaction (a savepoint).
-  db: TransactingExecutor
+  db: TransactingExecutor,
+  // SRV-21 — `false` from SRV-13's delete, which deletes it from Discord too.
+  { remember = true }: { remember?: boolean } = {}
 ): RemoveCourseCategoryResult | undefined {
   return writeTransaction(db, (tx) => {
     const resolved = getCourseCategory(organizationId, categoryId, tx)
@@ -2492,6 +2620,13 @@ export function removeCourseCategory(
         )
       )
       .run()
+    settleRemovals(
+      organizationId,
+      resolved.course.id,
+      undefined,
+      remember ? [{ categoryName: resolved.category.name }] : [],
+      tx
+    )
     return { removedChannelCount: deletedChannels.changes }
   })
 }
@@ -2574,6 +2709,7 @@ export function addCourseChannel(
       createdAt: Date.now(),
     }
     tx.insert(courseChannels).values(channelRow).run()
+    settleRemovals(organizationId, resolved.course.id, undefined, [], tx)
     return {
       ok: true,
       channel: shareWithNamesakes(organizationId, channelRow, tx),
@@ -2701,6 +2837,12 @@ export function updateCourseChannel(
       .get()
     if (!updated || update.name === undefined) return updated
 
+    // SRV-21 — a rename lists a name, and removes none.
+    const resolved = getCourseChannel(organizationId, channelId, tx)
+    if (resolved) {
+      settleRemovals(organizationId, resolved.course.id, undefined, [], tx)
+    }
+
     // SRV-16 — the new name may now match another row of the category.
     return shareWithNamesakes(organizationId, updated, tx)
   })
@@ -2718,18 +2860,38 @@ export function updateCourseChannel(
 export function removeCourseChannel(
   organizationId: string,
   channelId: string,
-  db: Executor
+  // SRV-13: also called inside a caller's transaction (a savepoint).
+  db: TransactingExecutor,
+  // SRV-21 — as `removeCourseCategory`'s.
+  { remember = true }: { remember?: boolean } = {}
 ): boolean {
-  const result = db
-    .delete(courseChannels)
-    .where(
-      and(
-        eq(courseChannels.id, channelId),
-        eq(courseChannels.organizationId, organizationId)
+  return writeTransaction(db, (tx) => {
+    const resolved = getCourseChannel(organizationId, channelId, tx)
+    const result = tx
+      .delete(courseChannels)
+      .where(
+        and(
+          eq(courseChannels.id, channelId),
+          eq(courseChannels.organizationId, organizationId)
+        )
       )
-    )
-    .run()
-  return result.changes > 0
+      .run()
+    if (resolved && remember) {
+      settleRemovals(
+        organizationId,
+        resolved.course.id,
+        undefined,
+        [
+          {
+            categoryName: resolved.category.name,
+            channelName: resolved.channel.name,
+          },
+        ],
+        tx
+      )
+    }
+    return result.changes > 0
+  })
 }
 
 /** What `enableCourse` reports: `undefined` for TEN-2/TEN-5, matching `updateCourse`. */

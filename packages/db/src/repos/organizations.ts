@@ -33,6 +33,7 @@ import {
   courseApprovalEvents,
   courseAttachments,
   courseCategories,
+  courseDiscordRemovals,
   courseChannels,
   courseInstructionRevisions,
   courseInvitations,
@@ -468,6 +469,10 @@ export function deleteOrganizationData(
     // holds itself to for the identical two tables, one course at a time.
     tx.delete(courseSelfEnrolmentIntents)
       .where(eq(courseSelfEnrolmentIntents.organizationId, organizationId))
+      .run()
+    // SRV-21
+    tx.delete(courseDiscordRemovals)
+      .where(eq(courseDiscordRemovals.organizationId, organizationId))
       .run()
     tx.delete(courseWebSources)
       .where(eq(courseWebSources.organizationId, organizationId))

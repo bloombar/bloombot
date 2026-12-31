@@ -48,6 +48,7 @@ import {
   courseApprovalEvents,
   courseAttachments,
   courseCategories,
+  courseDiscordRemovals,
   courseChannels,
   courseInstructionRevisions,
   courseInvitations,
@@ -374,6 +375,15 @@ function emptyCourse(
       and(
         eq(enrolments.organizationId, organizationId),
         eq(enrolments.courseId, courseId)
+      )
+    )
+    .run()
+  // SRV-21
+  tx.delete(courseDiscordRemovals)
+    .where(
+      and(
+        eq(courseDiscordRemovals.organizationId, organizationId),
+        eq(courseDiscordRemovals.courseId, courseId)
       )
     )
     .run()

@@ -122,6 +122,10 @@ describe('MCP-2 — the tool surface is chosen, not derived', () => {
       'discordServers.deleteCategory',
       'discordServers.deleteChannel',
       'discordServers.deleteCourse',
+      // SRV-21
+      'discordServers.listRemovals',
+      'discordServers.deleteRemoved',
+      'discordServers.forgetRemoved',
     ]) {
       expect(registered).toContain(name)
       expect(exposed).not.toContain(name)

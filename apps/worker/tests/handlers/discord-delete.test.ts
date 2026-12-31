@@ -6,7 +6,13 @@
 
 import { randomUUID } from 'node:crypto'
 
-import { accounts, courses, discordServers, jobs } from '@bloombot/db'
+import {
+  accounts,
+  courseDiscordRemovals,
+  courses,
+  discordServers,
+  jobs,
+} from '@bloombot/db'
 import { createDiscordRestClient } from '@bloombot/discord-rest'
 import { HandlerRegistry, runNextJob } from '@bloombot/jobs'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
@@ -656,5 +662,92 @@ describe('discordServers.delete: the `temp` channel left behind (SRV-20)', () =>
     expect(stored(job.id)?.status).toBe('succeeded')
     expect(result(job.id)).not.toHaveProperty('placeholder')
     expect(creations()).toEqual([])
+  })
+})
+
+describe('what was remembered as removed (SRV-21)', () => {
+  const GENERAL = { categoryName: 'Week 1', channelName: 'general' }
+  const remember = (target: {
+    categoryName: string
+    channelName?: string
+  }): void => {
+    courseDiscordRemovals.rememberRemoval(
+      organizationId,
+      courseId,
+      guildId,
+      target,
+      testDb.db
+    )
+  }
+  const remembered = () =>
+    courseDiscordRemovals
+      .listRemovals(organizationId, courseId, testDb.db)
+      .map((row) => row.channelName ?? row.categoryName)
+
+  it('is forgotten once the channel is deleted, or not found', async () => {
+    remember(GENERAL)
+    remember({ categoryName: 'Week 1', channelName: 'never there' })
+    remember({ categoryName: 'Gone', channelName: 'general' })
+    remember({ categoryName: 'Week 2' })
+
+    await run({ target: 'channel', ...GENERAL })
+    await run({
+      target: 'channel',
+      categoryName: 'Week 1',
+      channelName: 'never there',
+    })
+    await run({
+      target: 'channel',
+      categoryName: 'Gone',
+      channelName: 'general',
+    })
+
+    expect(remembered()).toEqual(['Week 2'])
+  })
+
+  it('is forgotten with the channels in it once a category is deleted', async () => {
+    remember(GENERAL)
+    remember({ categoryName: 'Week 1' })
+
+    await run({ target: 'category', categoryName: 'Week 1' })
+
+    expect(remembered()).toEqual([])
+  })
+
+  it('stays when the deletion fails', async () => {
+    discordServer.setGuildChannels(guildId, [
+      category('cat-1', 'Week 1'),
+      category('cat-9', 'week1'),
+    ])
+    remember({ categoryName: 'Week 1' })
+
+    await expect(
+      run({ target: 'category', categoryName: 'Week 1' })
+    ).rejects.toThrow()
+
+    expect(remembered()).toEqual(['Week 1'])
+  })
+
+  it('is not deleted once a course lists the name again, whatever was asked', async () => {
+    remember(GENERAL)
+    const result = courses.addCourseCategory(
+      organizationId,
+      courseId,
+      'Week 1',
+      testDb.db
+    )
+    if (!result?.ok) throw new Error('not added')
+    courses.addCourseChannel(
+      organizationId,
+      result.category.id,
+      { name: 'general', adminsOnly: false },
+      testDb.db
+    )
+    expect(remembered()).toEqual([])
+
+    await expect(run({ target: 'channel', ...GENERAL })).rejects.toThrow(
+      /declares it again/
+    )
+    expect(deletedPaths()).toEqual([])
   })
 })

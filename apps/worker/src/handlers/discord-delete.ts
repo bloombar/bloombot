@@ -29,6 +29,8 @@
  *  - A rate limit is waited out as Discord asks, within a bounded budget.
  *  - `temp` is created only in a category that, looked at again, holds no
  *    channel, so a retry does not make a second one.
+ *  - SRV-21: a category or channel deleted, or not found, is no longer
+ *    remembered as removed. A failed job leaves it remembered.
  *
  * Error messages reach the panel (and `jobs.get`) and may follow an attempt
  * that already deleted something, so none says nothing was deleted. Neither
@@ -37,6 +39,7 @@
  */
 
 import {
+  courseDiscordRemovals,
   courses,
   discordDeclarations,
   discordServers,
@@ -410,7 +413,27 @@ export function createDiscordDeleteHandler(
       }
     }
 
+    // SRV-21 — it is gone from Discord, so it is not asked about again.
+    const forgetRemoval = () => {
+      if (payload.target === 'student-channels') return
+      courseDiscordRemovals.forgetRemovals(
+        context.organizationId,
+        courseId,
+        guildId,
+        [
+          {
+            categoryName: payload.categoryName,
+            ...(payload.target === 'channel'
+              ? { channelName: payload.channelName }
+              : {}),
+          },
+        ],
+        context.db
+      )
+    }
+
     const finished = () => {
+      forgetRemoval()
       context.logger.info(
         {
           jobId: context.jobId,
@@ -512,7 +535,10 @@ export function createDiscordDeleteHandler(
       )
     }
     const category = categories[0]
-    if (!category) return { ...report, notFound: true }
+    if (!category) {
+      forgetRemoval()
+      return { ...report, notFound: true }
+    }
 
     const children = channels.filter(
       (channel) =>

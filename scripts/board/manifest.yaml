@@ -5522,7 +5522,7 @@
   section: §21 Server Scaffolding on the Platform
   family: SRV
   phase: 61
-  status: Backlog
+  status: In progress
   review: false
 - id: WEB-91
   title: A sync asks whether to delete from Discord what was removed from the course
@@ -5539,5 +5539,5 @@
   section: §51 Courses Without Discord
   family: WEB
   phase: 61
-  status: Backlog
+  status: In progress
   review: false

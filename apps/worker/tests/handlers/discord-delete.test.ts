@@ -698,6 +698,10 @@ describe('discordServers.delete: the `temp` channel left behind (SRV-20)', () =>
   it('still says on the retry that there was nothing to delete', async () => {
     discordServer.setGuildChannels(guildId, [category('cat-l', 'Labs')])
     const job = await failOnceAfterDeleting()
+    expect(stored(job.id)?.lastError).toContain(
+      '(nothing is left to delete under that name)'
+    )
+    expect(stored(job.id)?.lastError).not.toContain('no longer there')
 
     await runQueued()
 
@@ -1008,6 +1012,92 @@ describe('a retry deletes only what the first attempt found (SRV-13)', () => {
 
     expect(remainingIds()).toEqual(['cat-1', 'c-office'])
   })
+
+  /** Another course, on the same server, listing `categories`. */
+  const listElsewhere = (name: string, channelName: string) => {
+    const project = courses.getCourse(organizationId, courseId, testDb.db)!
+    const result = courses.createCourse(
+      organizationId,
+      {
+        projectId: project.projectId,
+        title: 'Other course',
+        enabled: false,
+        adminsRole: null,
+        studentsRole: null,
+        categories: [
+          { name, channels: [{ name: channelName, adminsOnly: false }] },
+        ],
+      },
+      testDb.db
+    )
+    if (!result.ok) throw new Error(result.conflict.message)
+  }
+  /** Attempt 1 fails to delete; then the guild is changed. */
+  const failThen = async (
+    payload: Record<string, unknown>,
+    ...guild: unknown[]
+  ) => {
+    const job = enqueue(payload)
+    discordServer.failChannelDelete(500, { message: 'boom' })
+    await attempt()
+    expect(stored(job.id).status).toBe('pending')
+    discordServer.setGuildChannels(guildId, guild)
+    return job
+  }
+
+  it('deletes nothing once a course lists the channel under its category’s new name', async () => {
+    const job = await failThen(
+      CHANNEL,
+      category('cat-1', 'Workshops'),
+      channel('c-general', 'general', 'cat-1')
+    )
+    listElsewhere('Workshops', 'general')
+
+    await attempt()
+
+    expect(remainingIds()).toEqual(['cat-1', 'c-general'])
+    expect(stored(job.id).status).toBe('failed')
+    expect(stored(job.id).lastError).toContain('declares it again')
+  })
+
+  it.each([
+    [
+      'the channel was renamed',
+      CHANNEL,
+      [category('cat-1', 'Week 1'), channel('c-general', 'lobby', 'cat-1')],
+      ['Week 1', 'lobby'],
+    ],
+    [
+      'the channel was moved',
+      CHANNEL,
+      [
+        category('cat-1', 'Week 1'),
+        category('cat-9', 'Elsewhere'),
+        channel('c-general', 'general', 'cat-9'),
+      ],
+      ['Elsewhere', 'general'],
+    ],
+    [
+      'the category was renamed',
+      CATEGORY,
+      [
+        category('cat-1', 'Workshops'),
+        channel('c-general', 'general', 'cat-1'),
+      ],
+      ['Workshops', 'general'],
+    ],
+  ] as const)(
+    'deletes nothing when %s and then listed',
+    async (_, payload, guild, [name, channelName]) => {
+      await failThen(payload, ...guild)
+      listElsewhere(name, channelName)
+      const before = remainingIds()
+
+      await attempt()
+
+      expect(remainingIds()).toEqual(before)
+    }
+  )
 
   it.each([CHANNEL, CATEGORY])(
     'still runs a job queued with no ids: $target',

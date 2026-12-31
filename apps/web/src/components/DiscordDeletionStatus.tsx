@@ -52,6 +52,9 @@ const ICONS = {
 const PLACEHOLDER_ERROR =
   'discordServers.delete: could not add a “temp” channel'
 
+/** In that error when no channel was found to delete, so none is said to be. */
+const NOTHING_LEFT = '(nothing is left to delete under that name)'
+
 function sentence(
   job: Pick<JobStatus, 'status' | 'attempts' | 'lastError' | 'result'>,
   target: DiscordDeletionStatusProps['target'],
@@ -69,7 +72,10 @@ function sentence(
       running: 'Adding a “temp” channel…',
       failed: 'A “temp” channel may not have been added.',
     }[job.status]
-    return `The deletion of ${label} is done. ${after}`
+    const before = job.lastError.includes(NOTHING_LEFT)
+      ? `Looked for ${label}: nothing is left to delete under that name.`
+      : `The deletion of ${label} is done.`
+    return `${before} ${after}`
   }
   switch (job.status) {
     case 'pending':

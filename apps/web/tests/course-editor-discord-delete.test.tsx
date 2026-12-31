@@ -920,6 +920,33 @@ describe('DiscordDeletionStatus (WEB-83)', () => {
     }
   )
 
+  it('does not say a channel was deleted when none was found to delete', async () => {
+    mocks.getJobStatus.mockResolvedValue(
+      job({
+        status: 'pending',
+        lastError:
+          'discordServers.delete: could not add a “temp” channel to "Week 1" (nothing is left to delete under that name): 500',
+      })
+    )
+    renderWithModal(
+      <DiscordDeletionStatus
+        organizationId="org-1"
+        jobId="job-1"
+        target="channel"
+        label="the channel “general” in “Week 1”"
+        addPlaceholder
+        pollIntervalMs={5}
+      />
+    )
+
+    expect(
+      await screen.findByText(
+        'Looked for the channel “general” in “Week 1”: nothing is left to delete under that name. Adding a “temp” channel did not work yet and will be tried again.'
+      )
+    ).toBeInTheDocument()
+    expect(screen.queryByText(/The deletion of/)).not.toBeInTheDocument()
+  })
+
   it('says nothing by that name was found, not that it was already gone', async () => {
     mocks.getJobStatus.mockResolvedValue(job({ result: { notFound: true } }))
     show()

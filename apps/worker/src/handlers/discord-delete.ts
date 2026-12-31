@@ -65,6 +65,9 @@ import { PLACEHOLDER_CHANNEL_NAME } from './discord-scaffold.js'
 /** Discord's own channel-type enum (API v10) for a category. */
 const CHANNEL_TYPE_GUILD_CATEGORY = 4
 
+/** In the error when `temp` failed and there was no channel to delete; `apps/web` matches it by hand. */
+const NOTHING_LEFT = 'nothing is left to delete under that name'
+
 /** Matched by hand with `@bloombot/actions`' own literal (`discord-deletions.ts`). */
 export const DISCORD_DELETE_JOB_KIND = 'discordServers.delete'
 
@@ -437,7 +440,8 @@ export function createDiscordDeleteHandler(
       } catch (error) {
         const failure = deletionFailure(
           // `DiscordDeletionStatus` (`apps/web`) looks for these first words.
-          `discordServers.delete: could not add a “${PLACEHOLDER_CHANNEL_NAME}” channel to "${categoryName}" (the channel to delete is no longer there)`,
+          // It also looks for `NOTHING_LEFT`, where no channel was found.
+          `discordServers.delete: could not add a “${PLACEHOLDER_CHANNEL_NAME}” channel to "${categoryName}" (${report.notFound ? NOTHING_LEFT : 'the channel to delete is no longer there'})`,
           error
         )
         // The deletion stands: a job that cannot try again succeeds, and says
@@ -645,11 +649,13 @@ export function createDiscordDeleteHandler(
       await deleteOne(target.id, () => {
         requireConnected()
         requireStillDeleted()
-        // A course may have declared the name again since the job was queued.
-        const found = declaredBy(
-          categoryName,
-          payload.target === 'channel' ? payload.channelName : undefined
-        )
+        // A course may have declared the name again since the job was queued:
+        // the name asked for, or what Discord calls the target now (a retry
+        // finds it by id, so it may have been renamed).
+        const single = payload.target === 'channel'
+        const found =
+          declaredBy(categoryName, single ? payload.channelName : undefined) ??
+          declaredBy(category.name, single ? target.name : undefined)
         if (found) {
           throw refusal(
             `stopped deleting ${what}: course "${found.courseTitle}" declares it again`

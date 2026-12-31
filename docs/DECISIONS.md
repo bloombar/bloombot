@@ -15316,3 +15316,6 @@ shows it.
 - **Every category and single-channel job records the target's id before deleting** (D-165 did so only with
   `temp`), since one answer now queues several. A retry goes by that id: a recorded category that has been renamed
   is left, as a renamed channel is. A job with no id recorded goes by name.
+- **The "declared again" check also asks about the current Discord names**, since a retry finds its target by id.
+- **Where no channel was found** and only `temp` is retried, the error and the status say nothing is left to delete
+  under that name, not that a channel was deleted.

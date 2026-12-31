@@ -270,10 +270,12 @@ test("deleting a category's last channel from Discord leaves a `temp` channel, b
     await page
       .getByRole('button', { name: 'Remove channel solo', exact: true })
       .click()
+    // A double-click: its second press lands on the next question, and must
+    // neither answer it nor move what `Enter` will.
     await page
       .getByRole('dialog', { name: 'Remove solo?' })
       .getByRole('button', { name: 'Also delete from Discord' })
-      .click()
+      .dblclick({ delay: 50 })
     const question = page.getByRole('dialog', {
       name: `Add a temp channel to “${lone}”?`,
     })

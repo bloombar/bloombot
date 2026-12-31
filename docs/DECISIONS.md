@@ -15280,11 +15280,17 @@ shows it.
   this. The bot's access to the category is not repaired: a refusal is reported.
 - **One, not two**: every try looks at the server again and creates only in an empty category. The job notes in
   its payload that it tried, so an answer lost after Discord created it is still reported as added.
-- **A failure to be retried fails the attempt**, though the channel is already deleted. If attempts run out, the
-  job's error says the channel is gone and `temp` was not added.
+- **A failure to be retried fails the attempt**, though the channel is already deleted, and the panel says the
+  deletion is done (it knows from the start of the job's error). On the last attempt the job succeeds instead,
+  with `refused`. A process that dies then still leaves it failed.
+- **A retry never widens the deletion.** The job notes the category and channel ids before deleting, and that it
+  is done straight after. Before that note a retry deletes only that id, still under the same name; after it,
+  nothing is deleted, and a disconnected server, deleted course or unlisted category just means no `temp`. A job
+  without the flag retries as before.
 - **The report says nothing** where it is not created for SRV-20's reasons or the category is not in Discord.
   The editor then says none was added.
 - **Listing and creating channels carry a `429`'s wait** (`discord-rest`), which only deletion and overwrite
   calls did.
-- **The question is `guarded`** (D-163), starting on adding (`choose` gained `focusConfirm`). It is judged on the
+- **The question is `guarded`** (D-163), starting on adding (`choose` gained `focusConfirm`). A guarded dialog
+  now also keeps an ignored press from moving focus: a double-click's second press lands on another answer. It is judged on the
   saved course, so a channel only removed in the form still counts as listed.

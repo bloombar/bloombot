@@ -726,7 +726,7 @@ describe('CourseEditor: deleting the only channel of a category (WEB-90)', () =>
 
     const question = await dialog(QUESTION)
     expect(question).toHaveTextContent(
-      'Discord hides a category with no channels. A temp channel keeps it visible. A later sync with Discord adds one to an empty category anyway.'
+      'Discord hides a category with no channels. A temp channel lets people see it. A later sync with Discord adds one to an empty category anyway.'
     )
     const add = within(question).getByRole('button', {
       name: 'Add temp channel',
@@ -858,7 +858,7 @@ describe('DiscordDeletionStatus (WEB-83)', () => {
     ],
     [
       { placeholder: 'refused' },
-      ' Discord refused to add a “temp” channel, so the category may be hidden.',
+      ' A “temp” channel could not be added, so the category may be hidden.',
     ],
     [{}, ' No “temp” channel was added.'],
   ])(
@@ -879,6 +879,42 @@ describe('DiscordDeletionStatus (WEB-83)', () => {
       expect(
         await screen.findByText(
           `Deleted the channel “general” in “Week 1” from Discord.${said}`
+        )
+      ).toBeInTheDocument()
+    }
+  )
+
+  it.each([
+    [
+      'pending',
+      'Adding a “temp” channel did not work yet and will be tried again.',
+    ],
+    ['running', 'Adding a “temp” channel…'],
+    ['failed', 'A “temp” channel may not have been added.'],
+  ] as const)(
+    'while %s over `temp` alone, says the deletion is done',
+    async (status, said) => {
+      mocks.getJobStatus.mockResolvedValue(
+        job({
+          status,
+          lastError:
+            'discordServers.delete: could not add a “temp” channel to "Week 1": 500',
+        })
+      )
+      renderWithModal(
+        <DiscordDeletionStatus
+          organizationId="org-1"
+          jobId="job-1"
+          target="channel"
+          label="the channel “general” in “Week 1”"
+          addPlaceholder
+          pollIntervalMs={5}
+        />
+      )
+
+      expect(
+        await screen.findByText(
+          `The deletion of the channel “general” in “Week 1” is done. ${said}`
         )
       ).toBeInTheDocument()
     }

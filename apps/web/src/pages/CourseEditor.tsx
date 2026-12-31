@@ -1864,7 +1864,7 @@ export function CourseEditor({
       const left = await choose({
         title: `Add a temp channel to “${emptiedCategory}”?`,
         description:
-          'Discord hides a category with no channels. A temp channel keeps it visible. A later sync with Discord adds one to an empty category anyway.',
+          'Discord hides a category with no channels. A temp channel lets people see it. A later sync with Discord adds one to an empty category anyway.',
         confirmLabel: 'Add temp channel',
         altLabel: 'Leave it empty',
         focusConfirm: true,

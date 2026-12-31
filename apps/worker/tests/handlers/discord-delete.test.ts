@@ -480,13 +480,13 @@ describe('discordServers.delete: the `temp` channel left behind (SRV-20)', () =>
       retryPolicy: { baseDelayMs: 0, backoffFactor: 1 },
     })
   }
-  const enqueue = () =>
+  const enqueue = (maxAttempts = 5) =>
     jobs.enqueueJob(
       organizationId,
       {
         kind: DISCORD_DELETE_JOB_KIND,
         payload: { ...payload, courseId, guildId },
-        maxAttempts: 5,
+        maxAttempts,
       },
       testDb.db
     )
@@ -562,7 +562,8 @@ describe('discordServers.delete: the `temp` channel left behind (SRV-20)', () =>
     await runQueued()
 
     expect(result(job.id)).toMatchObject({
-      notFound: true,
+      notFound: false,
+      deletedChannelCount: 1,
       placeholder: 'added',
     })
     expect(inLabs()).toEqual(['temp'])
@@ -656,5 +657,149 @@ describe('discordServers.delete: the `temp` channel left behind (SRV-20)', () =>
     expect(stored(job.id)?.status).toBe('succeeded')
     expect(result(job.id)).not.toHaveProperty('placeholder')
     expect(creations()).toEqual([])
+  })
+
+  /** As a person might in Discord between two attempts. */
+  const addByHand = (...added: unknown[]) =>
+    discordServer.setGuildChannels(guildId, [
+      ...discordServer.guildChannelsFor(guildId),
+      ...added,
+    ])
+  /** Attempt 1 deletes `solo`, then fails to create `temp`. */
+  const failOnceAfterDeleting = async (maxAttempts?: number) => {
+    const job = enqueue(maxAttempts)
+    discordServer.failNextChannelCreate(500, { message: 'boom' })
+    await runQueued()
+    expect(stored(job.id)?.status).toBe('pending')
+    return job
+  }
+
+  it('deletes nothing on a retry made only to add `temp`', async () => {
+    const job = await failOnceAfterDeleting()
+    addByHand(channel('c-new', 'solo', 'cat-l'))
+
+    await runQueued()
+
+    expect(deletedPaths()).toEqual(['/channels/c-solo'])
+    expect(inLabs()).toEqual(['solo'])
+    expect(result(job.id)).toMatchObject({
+      notFound: false,
+      deletedChannelCount: 1,
+      placeholder: 'not-needed',
+    })
+  })
+
+  it('still says on the retry that there was nothing to delete', async () => {
+    discordServer.setGuildChannels(guildId, [category('cat-l', 'Labs')])
+    const job = await failOnceAfterDeleting()
+
+    await runQueued()
+
+    expect(result(job.id)).toMatchObject({
+      notFound: true,
+      deletedChannelCount: 0,
+      placeholder: 'added',
+    })
+  })
+
+  it.each([
+    ['is renamed', [category('cat-l', 'Workshops')]],
+    ['has a namesake', [category('cat-l', 'Labs'), category('cat-l2', 'Labs')]],
+  ])(
+    'adds it to the same category on a retry when that %s',
+    async (_, categories) => {
+      await failOnceAfterDeleting()
+      discordServer.setGuildChannels(guildId, categories)
+
+      await runQueued()
+
+      expect(inLabs()).toEqual(['temp'])
+    }
+  )
+
+  it.each([
+    [
+      'the server was disconnected',
+      () => {
+        discordServers.removeDiscordServerBinding(
+          organizationId,
+          guildId,
+          testDb.db
+        )
+      },
+    ],
+    [
+      'the category is no longer listed',
+      () => {
+        courses.removeCourseCategory(organizationId, labsId, testDb.db)
+      },
+    ],
+    [
+      'the course was deleted',
+      () => {
+        const { id } = accounts.createAccount(
+          organizationId,
+          { email: 'deleter@example.edu', displayName: 'D', role: 'owner' },
+          testDb.db
+        )
+        courses.softDeleteCourse(organizationId, courseId, id, testDb.db)
+      },
+    ],
+  ])(
+    'succeeds, creating nothing, when %s before the retry',
+    async (_, change) => {
+      const job = await failOnceAfterDeleting()
+      change()
+      const before = discordServer.requests.length
+
+      await runQueued()
+
+      expect(stored(job.id)?.status).toBe('succeeded')
+      expect(result(job.id)).toMatchObject({ deletedChannelCount: 1 })
+      expect(result(job.id)).not.toHaveProperty('placeholder')
+      expect(discordServer.requests).toHaveLength(before)
+    }
+  )
+
+  it('retries a failed deletion on that same channel only', async () => {
+    const job = enqueue()
+    discordServer.failChannelDelete(500, { message: 'boom' })
+    await runQueued()
+    addByHand(channel('c-new', 'solo', 'cat-l'))
+
+    await runQueued()
+
+    expect(deletedPaths()).toEqual(['/channels/c-solo', '/channels/c-solo'])
+    expect(inLabs()).toEqual(['solo'])
+    expect(result(job.id)).toMatchObject({ placeholder: 'not-needed' })
+  })
+
+  it('leaves a new namesake when the answer to the deletion was lost', async () => {
+    const job = enqueue()
+    await runQueued({
+      afterDelete: () => {
+        throw new Error('socket hang up')
+      },
+    })
+    addByHand(channel('c-new', 'solo', 'cat-l'))
+
+    await runQueued()
+
+    expect(deletedPaths()).toEqual(['/channels/c-solo'])
+    expect(inLabs()).toEqual(['solo'])
+    expect(result(job.id)).toMatchObject({ notFound: true })
+  })
+
+  it('succeeds, saying it was not added, once attempts run out', async () => {
+    const job = await failOnceAfterDeleting(2)
+    discordServer.failNextChannelCreate(500, { message: 'boom' })
+
+    await runQueued()
+
+    expect(stored(job.id)).toMatchObject({ status: 'succeeded', attempts: 2 })
+    expect(result(job.id)).toMatchObject({
+      deletedChannelCount: 1,
+      placeholder: 'refused',
+    })
   })
 })

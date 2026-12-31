@@ -382,6 +382,22 @@ describe('a guarded choice (WEB-89)', () => {
     expect(button('Cancel')).toHaveFocus()
   })
 
+  // WEB-90 — or a double-click's second press moves what `Enter` answers.
+  it('does not let an ignored press move focus', async () => {
+    const { button } = await openSecond()
+    const other = button('Other')
+    // `false`: the event's default, taking focus, was prevented.
+    at(499)
+    expect(fireEvent.pointerDown(other)).toBe(false)
+    expect(fireEvent.mouseDown(other, { detail: 2 })).toBe(false)
+
+    // A later click of a double-click stays ignored after the wait.
+    at(500)
+    expect(fireEvent.pointerDown(other)).toBe(true)
+    expect(fireEvent.mouseDown(other, { detail: 2 })).toBe(false)
+    expect(fireEvent.mouseDown(other, { detail: 1 })).toBe(true)
+  })
+
   it('ignores the pointer until the wait is over', async () => {
     const { onResult, button } = await openSecond()
     at(499)

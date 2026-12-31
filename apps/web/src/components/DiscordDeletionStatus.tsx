@@ -48,13 +48,29 @@ const ICONS = {
   ),
 }
 
+/** How the worker's error begins when only `temp` is left to do (SRV-20). */
+const PLACEHOLDER_ERROR =
+  'discordServers.delete: could not add a “temp” channel'
+
 function sentence(
-  job: Pick<JobStatus, 'status' | 'attempts' | 'result'>,
+  job: Pick<JobStatus, 'status' | 'attempts' | 'lastError' | 'result'>,
   target: DiscordDeletionStatusProps['target'],
   label: string,
   addPlaceholder: boolean
 ): string {
   const retrying = job.attempts > 0
+  if (
+    job.status !== 'succeeded' &&
+    job.lastError?.startsWith(PLACEHOLDER_ERROR)
+  ) {
+    const after = {
+      pending:
+        'Adding a “temp” channel did not work yet and will be tried again.',
+      running: 'Adding a “temp” channel…',
+      failed: 'A “temp” channel may not have been added.',
+    }[job.status]
+    return `The deletion of ${label} is done. ${after}`
+  }
   switch (job.status) {
     case 'pending':
       return retrying
@@ -95,7 +111,7 @@ function placeholderSentence(job: Pick<JobStatus, 'result'>): string {
     case 'not-needed':
       return ' No “temp” channel was needed: the category has other channels.'
     case 'refused':
-      return ' Discord refused to add a “temp” channel, so the category may be hidden.'
+      return ' A “temp” channel could not be added, so the category may be hidden.'
     default:
       return ' No “temp” channel was added.'
   }

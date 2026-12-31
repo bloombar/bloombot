@@ -205,9 +205,15 @@ export function Modal({
               if (event.repeat && (event.key === 'Enter' || event.key === ' '))
                 event.preventDefault()
             },
-            onPointerDownCapture: () => {
+            onPointerDownCapture: (event) => {
               pressedRef.current =
                 performance.now() - openedAtRef.current >= GUARD_MS
+              if (!pressedRef.current) event.preventDefault()
+            },
+            // An ignored press must not move what `Enter` will answer either.
+            onMouseDownCapture: (event) => {
+              if (!pressedRef.current || event.detail > 1)
+                event.preventDefault()
             },
             onClickCapture: (event) => {
               // `detail` above 1 is the later click of a double-click.

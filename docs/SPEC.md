@@ -1454,8 +1454,10 @@ same channel in it (a category with no channels, or only private ones, declares 
 as using it. Nor is anything deleted when a channel about to go is recorded by roster import as a student's own
 in another course that is not deleted (that import need not list the category it uses); the failure names the
 category and that course, never the channel. The job asks these again immediately before each deletion, on every attempt, and fails without
-retrying if any now holds; what an earlier attempt deleted stays deleted. A rate limit is waited out as Discord
-asks, within a bound, or left to a later attempt. The job keeps a count of deleted channels, not their names.
+retrying if any now holds; what an earlier attempt deleted stays deleted. A category or channel job records the Discord id it is about to delete,
+and a retry deletes only that one, under the same name, never a namesake made since. A rate limit is waited out
+as Discord asks, within a bound, or left to a later attempt. The job keeps a count of deleted channels, not their
+names.
 The action is not offered to assistants over MCP.
 
 #### SRV-14 A course's categories and channels can be synced with Discord
@@ -1696,10 +1698,11 @@ channel named `temp` to be left in its category. The same job creates it after t
 that placeholder (SRV-4): only when the category then holds no channel the bot can see, with the category's own
 permissions, and not listed in the course. It is created also when the channel to delete was not found, and by a
 retry whose earlier attempt had already deleted the channel. It is not created when the deletion is refused, when
-the course no longer lists the category or is deleted, or when the server is no longer connected. If Discord
-refuses it for good, the deletion still succeeds and the result says so. The result says whether it was added,
-not needed, or refused. Where it was not created for one of the reasons above, or Discord has no category by
-that name, it says none of these.
+the course no longer lists the category or is deleted, or when the server is no longer connected. If Discord refuses
+it for good, or it still fails on the job's last attempt, the deletion succeeds and the result says so. Before the
+channel is deleted, a retry deletes only the channel first found; afterwards, a retry only adds `temp`. The result
+says whether it was added, not needed, or refused. Where it was not created for one of the reasons above, or Discord
+has no category by that name, it says none of these.
 
 #### SRV-21 What was removed from a course is remembered until it is deleted from Discord or kept
 
@@ -4225,7 +4228,7 @@ itself named `temp`, the editor asks before the final confirmation whether to ad
 can still see the category (SRV-20). The answers are to add it, which is the default so that Enter chooses it, to
 leave the category empty, or to cancel the whole removal. The question says that a later sync adds the channel to
 an empty category anyway (SRV-4). The final confirmation repeats what was chosen, and the status line says whether
-the channel was added, not needed because others are there, or refused by Discord. The key or click that opened
+the channel was added, not needed because others are there, or could not be added. The key or click that opened
 the question does not answer it.
 
 It is not asked when removing from Bloombot only, since the channel then stays in Discord, nor for a category.

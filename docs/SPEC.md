@@ -1701,6 +1701,25 @@ refuses it for good, the deletion still succeeds and the result says so. The res
 not needed, or refused. Where it was not created for one of the reasons above, or Discord has no category by
 that name, it says none of these.
 
+#### SRV-21 What was removed from a course is remembered until it is deleted from Discord or kept
+
+Removing a category or channel from a course leaves it in Discord (SRV-12). For a course that uses Discord, each
+such removal is remembered with the server, the category name and, for a channel, its name: when a save says a
+stored row was removed, and when a row is removed by its id. A save that lists a changed name for a row is a
+rename, not a removal, and only the client can tell, so a save that does not say so records nothing. A row removed
+together with its category is covered by the category. What is said to be removed counts only if the course stored
+it until then and does not list it afterwards.
+
+A removal is forgotten when the course lists that name again, when it has been deleted from Discord or was not
+found there, when a person chooses to keep it, and when the course's server changes or Discord is turned off. A new,
+duplicated or imported course has none, and an export carries none. Nothing removed before this shipped is known.
+
+A person with the same access as editing the course can read what is remembered, ask for some or all of it to be
+deleted from Discord, or have it forgotten. The request names each one and the server, as the person confirmed
+them, and is refused if any is no longer remembered. Each deletion follows SRV-13 in full, with its checks when
+asked and again before each deletion, and runs as its own job. One that could not be deleted now, because another
+course lists it, say, is reported with the reason and not offered. None of this is offered to assistants over MCP.
+
 
 ### 22. Roster Import on the Platform
 
@@ -4210,3 +4229,18 @@ the channel was added, not needed because others are there, or refused by Discor
 the question does not answer it.
 
 It is not asked when removing from Bloombot only, since the channel then stays in Discord, nor for a category.
+
+#### WEB-91 A sync asks whether to delete from Discord what was removed from the course
+
+When a sync is asked for (WEB-84), by its button or by "Save and sync" (WEB-89), and the saved course has removals
+that can be deleted (SRV-21), the editor asks before starting it. The question names the server and every category
+and channel, says that messages are lost permanently and that a category's channels all go with it, including any
+not listed, and offers three answers: delete them and sync, which is the default so that Enter chooses it; keep them
+and sync; or cancel, which starts neither. A save already made stays made. The key or click that opened the question
+does not answer it, and there is no second confirmation.
+
+Deleting comes first and the sync starts once every deletion has finished, since a sync would list again what is
+still there. If a deletion is refused or fails, the sync does not start and the screen says why; what was not
+deleted is asked about again next time. Keeping them forgets the removals, so they are not asked about again, and the
+question says that the sync may list them again here as unsaved rows. Removals that cannot be deleted are named with
+the reason. With nothing to ask, a sync starts at once, as before.

@@ -661,3 +661,10 @@ Deleting a category's last channel from Discord hid the category from everyone u
 whether to leave a placeholder channel in it.
 
 **In scope:** SRV-20, WEB-90
+
+## Phase 61 — Deleting from Discord what a course no longer lists
+
+A category or channel removed from Bloombot only stayed in Discord, and the next sync listed it again. This phase
+remembers such removals and asks at the next sync whether to delete them from Discord too.
+
+**In scope:** SRV-21, WEB-91

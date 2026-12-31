@@ -65,6 +65,8 @@ export interface ChooseOptions {
   cancelLabel?: string
   /** WEB-89: the click or key press that opened the question cannot answer it (`Modal.tsx`'s `guarded`). */
   guarded?: boolean
+  /** WEB-90, as `ConfirmOptions` has it. */
+  focusConfirm?: boolean
 }
 
 /** What `choose()` resolves to: the confirm button, the alternate button, or backing out (Cancel/`Escape`). */
@@ -231,6 +233,7 @@ export function ModalProvider({ children }: { children: ReactNode }) {
         altLabel: options.altLabel,
         cancelLabel: options.cancelLabel ?? 'Cancel',
         guarded: options.guarded ?? false,
+        focusConfirm: options.focusConfirm ?? false,
       }).then((result) => {
         if (result === true) return 'confirm'
         return result === ALT_RESULT ? 'alt' : 'cancel'

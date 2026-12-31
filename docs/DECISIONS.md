@@ -15270,3 +15270,21 @@ shows it.
   its own to a deletion from Discord.
 - **The final confirmation is also `guarded`** (D-163): it follows another dialog, so a held Enter or a double-click
   there would otherwise delete at once, for good. A fresh Enter works immediately; the pointer after 500 ms.
+
+## D-165 — SRV-20, WEB-90: a deletion can leave a `temp` channel
+
+- **The deletion job creates it**, not a second job: "after the deletion" then needs no ordering between jobs, and
+  a retry is the same job.
+- **Shared with scaffolding: the name only.** SRV-4's placeholder is a create with a name and a parent, with no
+  overwrites (so the category's apply). Scaffolding posts no notice in it, whatever SRV-4 says, so neither does
+  this. The bot's access to the category is not repaired: a refusal is reported.
+- **One, not two**: every try looks at the server again and creates only in an empty category. The job notes in
+  its payload that it tried, so an answer lost after Discord created it is still reported as added.
+- **A failure to be retried fails the attempt**, though the channel is already deleted. If attempts run out, the
+  job's error says the channel is gone and `temp` was not added.
+- **The report says nothing** where it is not created for SRV-20's reasons or the category is not in Discord.
+  The editor then says none was added.
+- **Listing and creating channels carry a `429`'s wait** (`discord-rest`), which only deletion and overwrite
+  calls did.
+- **The question is `guarded`** (D-163), starting on adding (`choose` gained `focusConfirm`). It is judged on the
+  saved course, so a channel only removed in the form still counts as listed.

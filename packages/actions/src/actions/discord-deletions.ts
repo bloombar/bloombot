@@ -165,7 +165,12 @@ function enqueueDeletion(
     courseDeletedAt?: number
   } & (
     | { target: 'category'; categoryName: string }
-    | { target: 'channel'; categoryName: string; channelName: string }
+    | {
+        target: 'channel'
+        categoryName: string
+        channelName: string
+        addPlaceholder?: true
+      }
     /** `listedCategoryNames` have jobs of their own, so this one leaves them. */
     | { target: 'student-channels'; listedCategoryNames: string[] }
   ),
@@ -257,6 +262,8 @@ const deleteChannelInputSchema = z.strictObject({
   channelName: z.string().min(1),
   categoryName: z.string().min(1),
   serverId: z.string().min(1),
+  /** SRV-20 — leave a `temp` channel if this empties the category. */
+  addPlaceholder: z.boolean().optional(),
 })
 type DeleteChannelInput = z.infer<typeof deleteChannelInputSchema>
 
@@ -315,6 +322,7 @@ export const deleteDiscordChannelAction: Action<
           guildId,
           categoryName: category.name,
           channelName: channel.name,
+          ...(input.addPlaceholder ? { addPlaceholder: true as const } : {}),
         },
         tx
       )

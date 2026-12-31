@@ -7,7 +7,9 @@
  * the course) and checked nothing else declares it; this handler works from
  * what they snapshotted into the payload.
  *
- * This is the only caller of `DiscordRestClient#deleteGuildChannel`. Rules:
+ * This is the only caller of `DiscordRestClient#deleteGuildChannel`. It
+ * creates one thing: when a channel deletion asks for it (SRV-20), the `temp`
+ * channel that keeps an emptied category visible (SRV-4). Rules:
  *
  *  - Names are matched as `discord-scaffold.ts` matches them. More than one
  *    match means the target is uncertain: nothing is deleted.
@@ -25,6 +27,8 @@
  *  - Immediately before every deletion, on every attempt: the server is still
  *    this organization's, and no course has declared the target again since.
  *  - A rate limit is waited out as Discord asks, within a bounded budget.
+ *  - `temp` is created only in a category that, looked at again, holds no
+ *    channel, so a retry does not make a second one.
  *
  * Error messages reach the panel (and `jobs.get`) and may follow an attempt
  * that already deleted something, so none says nothing was deleted. Neither
@@ -48,6 +52,8 @@ import {
   type DiscordChannel,
   type DiscordRestClient,
 } from '@bloombot/discord-rest'
+
+import { PLACEHOLDER_CHANNEL_NAME } from './discord-scaffold.js'
 
 /** Discord's own channel-type enum (API v10) for a category. */
 const CHANNEL_TYPE_GUILD_CATEGORY = 4
@@ -80,6 +86,12 @@ export interface DiscordDeleteReport {
   deletedChannelCount: number
   /** For `student-channels`: categories this attempt deleted once they were empty. */
   deletedCategoryCount?: number
+  /**
+   * SRV-20, when a `temp` channel was asked for. Absent if there was nowhere
+   * or no reason to add it: the category is gone from Discord or the course,
+   * the course is deleted, or the server disconnected.
+   */
+  placeholder?: 'added' | 'not-needed' | 'refused'
 }
 
 type DeletePayload = {
@@ -89,7 +101,15 @@ type DeletePayload = {
   courseDeletedAt?: number
 } & (
   | { target: 'category'; categoryName: string }
-  | { target: 'channel'; categoryName: string; channelName: string }
+  | {
+      target: 'channel'
+      categoryName: string
+      channelName: string
+      /** SRV-20. */
+      addPlaceholder?: true
+      /** An earlier attempt got as far as creating it. */
+      placeholderTried?: true
+    }
   | {
       target: 'student-channels'
       courseDeletedAt: number
@@ -121,6 +141,8 @@ function parsePayload(raw: unknown): DeletePayload {
     courseDeletedAt,
     listedCategoryNames,
     categoryIds,
+    addPlaceholder,
+    placeholderTried,
   } = payload
   // A stamp that cannot be read must not be mistaken for none.
   const stampOk =
@@ -135,7 +157,14 @@ function parsePayload(raw: unknown): DeletePayload {
       return { ...base, target, categoryName }
     }
     if (target === 'channel' && isText(categoryName) && isText(channelName)) {
-      return { ...base, target, categoryName, channelName }
+      return {
+        ...base,
+        target,
+        categoryName,
+        channelName,
+        ...(addPlaceholder === true ? { addPlaceholder } : {}),
+        ...(placeholderTried === true ? { placeholderTried } : {}),
+      }
     }
     if (
       target === 'student-channels' &&
@@ -254,19 +283,19 @@ export function createDiscordDeleteHandler(
     }
 
     /**
-     * Deletes one channel or category, waiting out rate limits. `stillWanted`
-     * runs as late as it can, and again after any wait; it throws to stop the
-     * job. One already gone counts as deleted (the client treats `404` so).
+     * Makes one Discord call, waiting out rate limits. `before` runs as late
+     * as it can, and again after any wait; what it throws passes through,
+     * while a failure of `call` is described by `failed`.
      */
-    const deleteOne = async (
-      id: string,
-      stillWanted: () => void
-    ): Promise<void> => {
+    const waitingOutRateLimits = async <T>(
+      call: () => Promise<T>,
+      failed: (error: unknown) => Error,
+      before?: () => void
+    ): Promise<T> => {
       for (;;) {
-        stillWanted()
+        before?.()
         try {
-          await deps.discordRestClient.deleteGuildChannel(deps.botToken, id)
-          return
+          return await call()
         } catch (error) {
           const waitMs =
             error instanceof DiscordRequestError && error.status === 429
@@ -279,15 +308,105 @@ export function createDiscordDeleteHandler(
             await new Promise((resolve) => setTimeout(resolve, waitMs))
             continue
           }
+          throw failed(error)
+        }
+      }
+    }
+
+    /**
+     * Deletes one channel or category. `stillWanted` throws to stop the job.
+     * One already gone counts as deleted (the client treats `404` so).
+     */
+    const deleteOne = (id: string, stillWanted: () => void): Promise<void> =>
+      waitingOutRateLimits(
+        () => deps.discordRestClient.deleteGuildChannel(deps.botToken, id),
+        (error) => {
           const soFar =
             payload.target === 'channel'
               ? ''
               : ` (${report.deletedChannelCount} channels deleted by this attempt${context.attempts > 1 ? '; earlier attempts may have deleted others' : ''})`
-          throw deletionFailure(
+          return deletionFailure(
             `discordServers.delete: could not finish deleting ${what}${soFar}`,
             error
           )
+        },
+        stillWanted
+      )
+
+    /**
+     * SRV-20: creates `temp` if the deletion left `categoryId` empty, and
+     * says what happened. Every try looks at the server again.
+     */
+    const leavePlaceholder = async (
+      categoryId: string,
+      categoryName: string
+    ): Promise<DiscordDeleteReport['placeholder']> => {
+      const stillWanted = () =>
+        discordServers.getActiveDiscordServerBinding(
+          context.organizationId,
+          guildId,
+          context.db
+        ) !== undefined &&
+        // A deleted course reads as none.
+        courses
+          .getCourse(context.organizationId, courseId, context.db)
+          ?.categories.some(
+            (listed) =>
+              normalizeCategoryName(listed.name) ===
+              normalizeCategoryName(categoryName)
+          ) === true
+
+      const attempt = async () => {
+        const now = await list()
+        if (!now.some((channel) => channel.id === categoryId)) return undefined
+        const inside = now.filter(
+          (channel) =>
+            channel.type !== CHANNEL_TYPE_GUILD_CATEGORY &&
+            channel.parentId === categoryId
+        )
+        const tried =
+          payload.target === 'channel' && payload.placeholderTried === true
+        if (inside.length > 0) {
+          // An earlier attempt's creation whose answer never arrived.
+          return tried &&
+            inside.every(
+              (channel) =>
+                normalizeChannelName(channel.name) === PLACEHOLDER_CHANNEL_NAME
+            )
+            ? 'added'
+            : 'not-needed'
         }
+        // Nothing is awaited between this check and the request.
+        if (!stillWanted()) return undefined
+        jobs.updateRunningJobPayload(
+          context.organizationId,
+          context.jobId,
+          { ...payload, placeholderTried: true },
+          context.db
+        )
+        await deps.discordRestClient.createGuildChannel(
+          deps.botToken,
+          guildId,
+          { name: PLACEHOLDER_CHANNEL_NAME, parentId: categoryId }
+        )
+        return 'added'
+      }
+
+      try {
+        return await waitingOutRateLimits(attempt, (error) => error as Error)
+      } catch (error) {
+        // Refused for good: the deletion still stands.
+        if (error instanceof DiscordRequestError && error.permanent) {
+          context.logger.warn(
+            { jobId: context.jobId, status: error.status },
+            'apps/worker: Discord refused the placeholder channel'
+          )
+          return 'refused'
+        }
+        throw deletionFailure(
+          `discordServers.delete: could not add a “${PLACEHOLDER_CHANNEL_NAME}” channel to "${categoryName}" (the channel to delete is no longer there)`,
+          error
+        )
       }
     }
 
@@ -412,7 +531,8 @@ export function createDiscordDeleteHandler(
           `stopped: the category "${categoryName}" has ${targets.length} channels named "${payload.channelName}", so which one is meant is uncertain`
         )
       }
-      if (targets.length === 0) return { ...report, notFound: true }
+      // Not the end: `temp` may still be wanted (SRV-20).
+      if (targets.length === 0) report.notFound = true
     } else {
       targets = [...children, category]
     }
@@ -438,6 +558,11 @@ export function createDiscordDeleteHandler(
         )
       })
       if (target !== category) report.deletedChannelCount += 1
+    }
+
+    if (payload.target === 'channel' && payload.addPlaceholder) {
+      const placeholder = await leavePlaceholder(category.id, categoryName)
+      if (placeholder) report.placeholder = placeholder
     }
 
     return finished()

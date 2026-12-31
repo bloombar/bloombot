@@ -19,6 +19,8 @@ export interface DiscordDeletionStatusProps {
   target: 'category' | 'channel' | 'student-channels'
   /** What is being deleted, e.g. `the category “Week 1”`. */
   label: string
+  /** WEB-90: a `temp` channel was asked for, so say what became of it. */
+  addPlaceholder?: boolean
   /** Called once the job has succeeded or failed for good. Should be stable. */
   onSettled?: (jobId: string) => void
   /** Test-only override. */
@@ -49,7 +51,8 @@ const ICONS = {
 function sentence(
   job: Pick<JobStatus, 'status' | 'attempts' | 'result'>,
   target: DiscordDeletionStatusProps['target'],
-  label: string
+  label: string,
+  addPlaceholder: boolean
 ): string {
   const retrying = job.attempts > 0
   switch (job.status) {
@@ -61,15 +64,40 @@ function sentence(
       return `Deleting ${label} from Discord…`
     case 'succeeded':
       if (target === 'student-channels') return studentSentence(job)
-      if ((job.result as { notFound?: boolean } | null)?.notFound !== true) {
-        return `Deleted ${label} from Discord.`
-      }
-      // Not "already gone": a rename in Discord looks the same from here.
-      return `Looked for ${label}: no ${target} with that name was found in Discord. If it was renamed in Discord, it is still there.${
-        job.attempts > 1 ? ' An earlier attempt may have deleted it.' : ''
-      }`
+      return (
+        deletedSentence(job, target, label) +
+        (addPlaceholder ? placeholderSentence(job) : '')
+      )
     case 'failed':
       return `Could not finish deleting ${label} from Discord. Discord may still have all or part of it — check there.`
+  }
+}
+
+function deletedSentence(
+  job: Pick<JobStatus, 'attempts' | 'result'>,
+  target: DiscordDeletionStatusProps['target'],
+  label: string
+): string {
+  if ((job.result as { notFound?: boolean } | null)?.notFound !== true) {
+    return `Deleted ${label} from Discord.`
+  }
+  // Not "already gone": a rename in Discord looks the same from here.
+  return `Looked for ${label}: no ${target} with that name was found in Discord. If it was renamed in Discord, it is still there.${
+    job.attempts > 1 ? ' An earlier attempt may have deleted it.' : ''
+  }`
+}
+
+/** SRV-20: the job says nothing when there was nowhere to add it. */
+function placeholderSentence(job: Pick<JobStatus, 'result'>): string {
+  switch ((job.result as { placeholder?: string } | null)?.placeholder) {
+    case 'added':
+      return ' A “temp” channel was added to the category.'
+    case 'not-needed':
+      return ' No “temp” channel was needed: the category has other channels.'
+    case 'refused':
+      return ' Discord refused to add a “temp” channel, so the category may be hidden.'
+    default:
+      return ' No “temp” channel was added.'
   }
 }
 
@@ -94,6 +122,7 @@ export function DiscordDeletionStatus({
   jobId,
   target,
   label,
+  addPlaceholder = false,
   onSettled,
   pollIntervalMs = 2_000,
   stillQueuedHintAfterMs = 8_000,
@@ -134,7 +163,7 @@ export function DiscordDeletionStatus({
         className="flex items-start gap-1.5 text-neutral-700 [&>svg]:mt-0.5"
       >
         {ICONS[job.status]}
-        {sentence(job, target, label)}
+        {sentence(job, target, label, addPlaceholder)}
       </p>
       {job.status === 'failed' && job.lastError && (
         <p className="text-danger-700">{job.lastError}</p>

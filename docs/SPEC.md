@@ -1698,7 +1698,8 @@ permissions, and not listed in the course. It is created also when the channel t
 retry whose earlier attempt had already deleted the channel. It is not created when the deletion is refused, when
 the course no longer lists the category or is deleted, or when the server is no longer connected. If Discord
 refuses it for good, the deletion still succeeds and the result says so. The result says whether it was added,
-not needed, or refused.
+not needed, or refused. Where it was not created for one of the reasons above, or Discord has no category by
+that name, it says none of these.
 
 
 ### 22. Roster Import on the Platform

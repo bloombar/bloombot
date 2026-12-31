@@ -125,6 +125,7 @@ const deleteChannel = (
     channelName?: string
     categoryName?: string
     serverId?: string
+    addPlaceholder?: boolean
   } = {}
 ) => {
   const stored = courses.getCourseChannel(organizationId, channelId, testDb.db)!
@@ -183,6 +184,25 @@ describe('discordServers.deleteCategory (SRV-13)', () => {
       categoryName: 'Week 1',
     })
   })
+
+  it.each([
+    [true, { addPlaceholder: true }],
+    [false, {}],
+  ])(
+    'carries a request for a `temp` channel to the job (SRV-20): %s',
+    async (addPlaceholder, carried) => {
+      await deleteChannel(officeHours().id, { addPlaceholder })
+
+      expect(JSON.parse(queued()[0]!.payload!)).toEqual({
+        target: 'channel',
+        courseId: course.id,
+        guildId: serverId,
+        categoryName: 'Week 1',
+        channelName: 'office hours',
+        ...carried,
+      })
+    }
+  )
 
   it('changes nothing when the job cannot be queued', async () => {
     testDb.db.$client.exec(

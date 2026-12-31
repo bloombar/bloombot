@@ -6,7 +6,7 @@
 
 import { randomUUID } from 'node:crypto'
 
-import { courses, discordServers, jobs } from '@bloombot/db'
+import { accounts, courses, discordServers, jobs } from '@bloombot/db'
 import { createDiscordRestClient } from '@bloombot/discord-rest'
 import { HandlerRegistry, runNextJob } from '@bloombot/jobs'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
@@ -65,6 +65,7 @@ function handler(
     rateLimitBudgetMs?: number
     rateLimitMinWaitMs?: number
     afterDelete?: (channelId: string) => void
+    afterCreate?: () => void
   } = {}
 ) {
   const client = createDiscordRestClient({
@@ -84,6 +85,11 @@ function handler(
       async deleteGuildChannel(token, channelId) {
         await client.deleteGuildChannel(token, channelId)
         options.afterDelete?.(channelId)
+      },
+      async createGuildChannel(token, guild, input) {
+        const created = await client.createGuildChannel(token, guild, input)
+        options.afterCreate?.()
+        return created
       },
     },
     botToken: 'bot-token',
@@ -422,5 +428,233 @@ describe('discordServers.delete through the queue', () => {
     )
     expect(failed?.lastError).toMatch(/Manage Channels/)
     expect(failed?.lastError).not.toContain('ada-lovelace')
+  })
+})
+
+describe('discordServers.delete: the `temp` channel left behind (SRV-20)', () => {
+  const payload = {
+    target: 'channel',
+    categoryName: 'Labs',
+    channelName: 'solo',
+    addPlaceholder: true,
+  }
+  let labsId: string
+
+  beforeEach(() => {
+    const added = courses.addCourseCategory(
+      organizationId,
+      courseId,
+      'Labs',
+      testDb.db
+    )
+    if (!added?.ok) throw new Error('setup: could not declare the category')
+    labsId = added.category.id
+    discordServer.setGuildChannels(guildId, [
+      category('cat-l', 'Labs'),
+      channel('c-solo', 'solo', 'cat-l'),
+    ])
+  })
+
+  const inLabs = () =>
+    (
+      discordServer.guildChannelsFor(guildId) as {
+        name: string
+        parent_id: string | null
+      }[]
+    )
+      .filter((entry) => entry.parent_id === 'cat-l')
+      .map((entry) => entry.name)
+  const creations = () =>
+    discordServer.requests.filter((request) => request.method === 'POST')
+
+  const runQueued = async (options: Parameters<typeof handler>[0] = {}) => {
+    const handlers = new HandlerRegistry()
+    handlers.register(DISCORD_DELETE_JOB_KIND, handler(options))
+    await runNextJob({
+      db: testDb.db,
+      logger: createFakeLogger(),
+      handlers,
+      owner: 'test-worker',
+      leaseMs: 60_000,
+      handlerTimeoutMs: 60_000,
+      retryPolicy: { baseDelayMs: 0, backoffFactor: 1 },
+    })
+  }
+  const enqueue = () =>
+    jobs.enqueueJob(
+      organizationId,
+      {
+        kind: DISCORD_DELETE_JOB_KIND,
+        payload: { ...payload, courseId, guildId },
+        maxAttempts: 5,
+      },
+      testDb.db
+    )
+  const stored = (id: string) => jobs.getJob(organizationId, id, testDb.db)
+  const result = (id: string) =>
+    JSON.parse(stored(id)?.result ?? 'null') as Record<string, unknown>
+
+  it('adds `temp` to the emptied category, with no permissions of its own', async () => {
+    await expect(run(payload)).resolves.toMatchObject({
+      deletedChannelCount: 1,
+      placeholder: 'added',
+    })
+
+    expect(inLabs()).toEqual(['temp'])
+    expect(creations().map((request) => request.body)).toEqual([
+      { name: 'temp', type: 0, parent_id: 'cat-l' },
+    ])
+  })
+
+  it.each([undefined, false])(
+    'adds nothing when the flag is %s',
+    async (addPlaceholder) => {
+      const report = await run({ ...payload, addPlaceholder })
+
+      expect(report).not.toHaveProperty('placeholder')
+      expect(inLabs()).toEqual([])
+      expect(creations()).toEqual([])
+    }
+  )
+
+  it('is not needed while the category holds another channel, listed or not', async () => {
+    discordServer.setGuildChannels(guildId, [
+      category('cat-l', 'Labs'),
+      channel('c-solo', 'solo', 'cat-l'),
+      channel('c-hand', 'handmade', 'cat-l'),
+    ])
+
+    await expect(run(payload)).resolves.toMatchObject({
+      placeholder: 'not-needed',
+    })
+    expect(creations()).toEqual([])
+  })
+
+  it('adds it when the channel to delete was not found', async () => {
+    discordServer.setGuildChannels(guildId, [category('cat-l', 'Labs')])
+
+    await expect(run(payload)).resolves.toMatchObject({
+      notFound: true,
+      placeholder: 'added',
+    })
+    expect(inLabs()).toEqual(['temp'])
+  })
+
+  it('adds nothing, and says none of the three, without the category in Discord', async () => {
+    discordServer.setGuildChannels(guildId, [])
+
+    const report = await run(payload)
+
+    expect(report).toMatchObject({ notFound: true })
+    expect(report).not.toHaveProperty('placeholder')
+    expect(creations()).toEqual([])
+  })
+
+  it('adds it on a retry, the channel having been deleted earlier', async () => {
+    const job = enqueue()
+    discordServer.failNextChannelCreate(500, { message: 'boom' })
+
+    await runQueued()
+    expect(stored(job.id)?.status).toBe('pending')
+    expect(stored(job.id)?.lastError).toMatch(
+      /could not add a “temp” channel to "Labs"/
+    )
+    await runQueued()
+
+    expect(result(job.id)).toMatchObject({
+      notFound: true,
+      placeholder: 'added',
+    })
+    expect(inLabs()).toEqual(['temp'])
+  })
+
+  it('creates one only when an answer is lost, and still reports it added', async () => {
+    const job = enqueue()
+    let lose = true
+
+    await runQueued({
+      afterCreate: () => {
+        if (!lose) return
+        lose = false
+        throw new Error('socket hang up')
+      },
+    })
+    await runQueued()
+
+    expect(inLabs()).toEqual(['temp'])
+    expect(creations()).toHaveLength(1)
+    expect(result(job.id)).toMatchObject({ placeholder: 'added' })
+  })
+
+  it('succeeds and says so when Discord refuses it for good', async () => {
+    const job = enqueue()
+    discordServer.failNextChannelCreate(403, { message: 'Missing Permissions' })
+
+    await runQueued()
+
+    expect(stored(job.id)).toMatchObject({ status: 'succeeded', attempts: 1 })
+    expect(result(job.id)).toMatchObject({
+      deletedChannelCount: 1,
+      placeholder: 'refused',
+    })
+  })
+
+  it('waits out a rate limit, looking at the server again', async () => {
+    const job = enqueue()
+    discordServer.failNextChannelCreate(429, { retry_after: 0.05 })
+
+    await runQueued()
+
+    expect(stored(job.id)).toMatchObject({ status: 'succeeded', attempts: 1 })
+    expect(result(job.id)).toMatchObject({ placeholder: 'added' })
+    expect(inLabs()).toEqual(['temp'])
+  })
+
+  it('leaves a rate limit past its budget to a later attempt', async () => {
+    const job = enqueue()
+    discordServer.failNextChannelCreate(429, { retry_after: 0.2 })
+
+    await runQueued({ rateLimitBudgetMs: 100 })
+
+    expect(stored(job.id)).toMatchObject({ status: 'pending', attempts: 1 })
+    expect(inLabs()).toEqual([])
+  })
+
+  it.each([
+    [
+      'the course was deleted',
+      () => {
+        const { id } = accounts.createAccount(
+          organizationId,
+          { email: 'deleter@example.edu', displayName: 'D', role: 'owner' },
+          testDb.db
+        )
+        courses.softDeleteCourse(organizationId, courseId, id, testDb.db)
+      },
+    ],
+    [
+      'the category is no longer listed',
+      () => {
+        courses.removeCourseCategory(organizationId, labsId, testDb.db)
+      },
+    ],
+    [
+      'the server was disconnected',
+      () => {
+        discordServers.removeDiscordServerBinding(
+          organizationId,
+          guildId,
+          testDb.db
+        )
+      },
+    ],
+  ])('adds nothing when %s after the deletion', async (_, change) => {
+    const job = enqueue()
+
+    await runQueued({ afterDelete: change })
+
+    expect(stored(job.id)?.status).toBe('succeeded')
+    expect(result(job.id)).not.toHaveProperty('placeholder')
+    expect(creations()).toEqual([])
   })
 })

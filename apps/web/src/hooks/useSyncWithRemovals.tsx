@@ -39,7 +39,7 @@ function describeStillThere(blocked: DiscordRemovalList['blocked']) {
     ({ reason, ...item }) =>
       `${describeRemoval(item).replace(/^T/, 't')}: ${reason}`
   )
-  return `Still in Discord: ${named.join('; ')}.`
+  return `Not deleted from Discord: ${named.join('; ')}.`
 }
 
 function describeRemoval({ categoryName, channelName }: DiscordRemoval) {

@@ -4249,7 +4249,7 @@ Deleting comes first and the sync starts once every deletion has finished, since
 still there. If a deletion is refused or fails, the sync does not start and the screen says why; what was not
 deleted is asked about again next time. Keeping them forgets the removals, so they are not asked about again, and
 the question says that the sync may list them again here as unsaved rows. Removals that cannot be deleted are named
-with the reason. With nothing to ask, a sync starts at once, as before, and the screen names what cannot be deleted
-as still in Discord, and why. While an earlier deletion is unfinished nothing is asked and no sync starts: the
+with the reason. With nothing to ask, a sync starts at once, as before, and the screen names what was not deleted
+from Discord, and why. While an earlier deletion is unfinished nothing is asked and no sync starts: the
 screen says to sync again once it has finished. If a request to delete gets no readable answer, the screen says it
 is not known whether the deletion was started, and nothing more can be asked until the course is reloaded.

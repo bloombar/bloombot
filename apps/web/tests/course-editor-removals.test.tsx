@@ -415,7 +415,7 @@ describe('the question a sync asks (WEB-91)', () => {
     expect(screen.queryByRole('dialog', { name: QUESTION })).toBeNull()
     expect(
       screen.getByText(
-        'Still in Discord: the category “Old” and every channel in it: course “Other” still declares it; the channel “office” in “Week 1”: course “Third” still declares it.'
+        'Not deleted from Discord: the category “Old” and every channel in it: course “Other” still declares it; the channel “office” in “Week 1”: course “Third” still declares it.'
       )
     ).toHaveAttribute('role', 'status')
   })
